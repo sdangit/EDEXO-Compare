@@ -400,6 +400,11 @@ export interface FirstDiscoveryBacklogDTO {
 export interface GalaxySystemDTO {
   /** Position in the bio index; what the map's tiles and picking carry. */
   ordinal: number;
+  /**
+   * The main star's class as the galaxy index recorded it (STAR_CLASSES key: "K", "N", "W" …); null when it did not
+   * (the card may then show a predicted one, Options → Star predictions "All stars").
+   */
+  mainStar?: string | null;
   id64: string;
   name: string;
   x: number;
@@ -501,6 +506,12 @@ export interface GalaxyFindDTO {
     mine: boolean;
     /** Known only from a route plotted in the game (plan 1.3.3 R-2): its tag ("Plotted in-game, not visited · …"). */
     plotted?: string;
+    /**
+     * Known to nothing, placed from its name (owner 2026-12-01, queue item 5; server/systemFromName.ts): its address
+     * gives the position — the system's own place ("predicted", exact for `exact` of such systems), or its boxel's
+     * centre ("boxel", up to `withinLy` off). Shown with ≈.
+     */
+    fromName?: { how: "predicted" | "seen" | "boxel"; exact: number | null; withinLy: number };
   }[];
   /** The index scan stopped at its time budget: there may be more. */
   partial: boolean;

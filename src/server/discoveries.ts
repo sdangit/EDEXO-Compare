@@ -28,6 +28,7 @@
  * applies to anything he can sell again.
  */
 import { bodyFeatures, directParent, type BodyFeatureKey } from "../shared/bodyFeatures.js";
+import { almostTouching, knownTwinsOf, sharedPositions, type StarOrbit } from "../shared/closeStars.js";
 import { greenGiantForRecord, greenMarkToAsk, type GreenGiantSources } from "./greenGiants.js";
 import type {
   BodyExoState,
@@ -115,7 +116,15 @@ export function buildDiscoveries(
   projectRoot: string,
   /** The commander's green gas giant calls and EDAstro's K10 systems (server/greenGiants.ts). */
   green?: Omit<GreenGiantSources, "greenCodexBodies" | "k10Systems">,
+  /**
+   * One list only (1.4.4 plan §1a: My discoveries asks for the tab it shows): the others come back empty and their
+   * rows, features and green giant checks are not built. The system counters every list relies on are kept.
+   */
+  only?: "systems" | "bodies" | "stars",
 ): DiscoveriesDTO {
+  const wantSystems = !only || only === "systems";
+  const wantBodies = !only || only === "bodies";
+  const wantStars = !only || only === "stars";
   const greenSrc: GreenGiantSources = {
     marks: { get: () => null },
     ...green,
@@ -128,6 +137,8 @@ export function buildDiscoveries(
   for (const [k, r] of store.explorationScans) scans.set(k, r);
 
   const stars: DiscoveryStarRow[] = [];
+  // Each system's stars with their orbits, for "Almost touching" (shared/closeStars.ts).
+  const orbits = new Map<number, (StarOrbit & { row: DiscoveryStarRow })[]>();
   const bodies: DiscoveryBodyRow[] = [];
   /** systemAddress -> accumulating row. */
   const systems = new Map<number, DiscoverySystemRow>();
@@ -188,11 +199,11 @@ export function buildDiscoveries(
   // the other bodies per system, and the arrival star's row and first-discovery flag.
   const honk = new Map<
     number,
-    { bodies: HonkBody[]; arrivalRow: DiscoveryStarRow | null; arrivalFd: boolean }
+    { bodies: HonkBody[]; arrival: boolean; arrivalRow: DiscoveryStarRow | null; arrivalFd: boolean }
   >();
   const honkOf = (addr: number) => {
     let h = honk.get(addr);
-    if (!h) honk.set(addr, (h = { bodies: [], arrivalRow: null, arrivalFd: false }));
+    if (!h) honk.set(addr, (h = { bodies: [], arrival: false, arrivalRow: null, arrivalFd: false }));
     return h;
   };
 
@@ -222,11 +233,20 @@ export function buildDiscoveries(
       // star" when filtering a system list.
       if (sys.primaryStarType == null || rec.bodyId === 0) sys.primaryStarType = rec.starType;
       const sp = directParent(rec.parents);
-      const starHits = bodyFeatures(
-        rec,
-        sp && sp.kind !== "Null" ? (scans.get(bodyKey(addr, sp.id)) ?? null) : null,
-      );
+      const starHits =
+        wantStars || wantSystems
+          ? bodyFeatures(rec, sp && sp.kind !== "Null" ? (scans.get(bodyKey(addr, sp.id)) ?? null) : null)
+          : [];
       addFeatureKeys(sys, starHits);
+      const arrivalStar = !((rec.distanceFromArrivalLs ?? 0) > 0);
+      if (!wantStars) {
+        if (arrivalStar) {
+          const h = honkOf(addr);
+          h.arrival = true;
+          h.arrivalFd = firstDiscoverer;
+        } else honkOf(addr).bodies.push({ kind: "star", stellarMass: rec.stellarMass ?? 1, starType: rec.starType });
+        continue;
+      }
       stars.push({
         key,
         ...(starHits.length
@@ -248,8 +268,20 @@ export function buildDiscoveries(
         estimatedCredits: Math.round(v.value),
         scannedAt: at || null,
       });
-      if (!((rec.distanceFromArrivalLs ?? 0) > 0)) {
+      const row = stars[stars.length - 1]!;
+      const list = orbits.get(addr) ?? orbits.set(addr, []).get(addr)!;
+      list.push({
+        key,
+        row,
+        name: rec.bodyName,
+        barycentre: sp?.kind === "Null" ? sp.id : null,
+        semiMajorAxisM: rec.semiMajorAxis ?? null,
+        eccentricity: rec.eccentricity ?? null,
+        radiusM: rec.radius ?? null,
+      });
+      if (arrivalStar) {
         const h = honkOf(addr);
+        h.arrival = true;
         h.arrivalRow = stars[stars.length - 1]!;
         h.arrivalFd = firstDiscoverer;
       } else {
@@ -306,9 +338,14 @@ export function buildDiscoveries(
     if (dssComplete) sys.dssMapped += 1;
     if (footfall) sys.firstFootfalls += 1;
 
+    if (!wantBodies && !wantSystems) continue;
     const dp = directParent(rec.parents);
     const parentRec = dp && dp.kind !== "Null" ? (scans.get(bodyKey(addr, dp.id)) ?? null) : null;
     const hits = bodyFeatures(rec, parentRec);
+    if (!wantBodies) {
+      addFeatureKeys(sys, hits);
+      continue;
+    }
     const features = hits.map((f) => f.label);
     const greenGiant = greenGiantForRecord(rec, greenSrc);
     const askMark = greenMarkToAsk(rec, greenGiant, greenSrc.marks);
@@ -354,17 +391,33 @@ export function buildDiscoveries(
     if (row) row.soldExobiologyCredits = Math.round(tally.credits);
   }
   for (const [addr, h] of honk) {
-    if (!h.arrivalRow) continue;
+    if (!h.arrival) continue;
     const credits = systemHonkCredits(h.bodies, h.arrivalFd);
-    h.arrivalRow.estimatedCredits += credits;
+    if (h.arrivalRow) h.arrivalRow.estimatedCredits += credits;
     const row = systems.get(addr);
     if (row) row.estimatedCredits += credits;
   }
   for (const row of systems.values()) row.estimatedCredits = Math.round(row.estimatedCredits);
 
+  // Stars almost touching their partner, and systems sharing their position (owner 2026-12-02; shared/closeStars.ts).
+  for (const list of orbits.values())
+    for (const [key, t] of almostTouching(list)) {
+      const o = list.find((x) => x.key === key);
+      if (o) o.row.touching = t;
+    }
+  const ownTwins = wantStars
+    ? sharedPositions(
+        [...store.systemPositions].map(([addr, p]) => [addr, systems.get(addr)?.name ?? String(addr), p] as [number, string, typeof p]),
+      )
+    : new Map<number, string[]>();
+  for (const r of stars) {
+    const others = [...new Set([...knownTwinsOf(r.systemAddress), ...(ownTwins.get(r.systemAddress) ?? [])])];
+    if (others.length) r.sharedPosition = others;
+  }
+
   return {
     generatedAt: new Date().toISOString(),
-    systems: [...systems.values()],
+    systems: wantSystems ? [...systems.values()] : [],
     bodies,
     stars,
   };

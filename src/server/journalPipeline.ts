@@ -32,6 +32,7 @@ import {
 import { backfillCommanderPosition } from "./commanderPositionBackfill.js";
 import { journalFolderIsReadable, makeReplayLineApplier } from "./journalReplayGuards.js";
 import { collectGarbageSoon } from "./collectGarbage.js";
+import { applyManualSold } from "./manualSold.js";
 
 export type JournalPipelineDeps = {
   store: GameStateStore;
@@ -50,6 +51,8 @@ export type JournalPipelineDeps = {
 
 /** A cached start saves the cache again once it replayed this much journal (about 3,000 lines). */
 const SAVE_CACHE_AFTER_REPLAYED_BYTES = 1 << 20;
+/** How long after the first push the sold-scan archive is read when nothing asked sooner (lazySoldScans.ts). */
+const SOLD_ARCHIVE_READ_AFTER_MS = 3_000;
 
 export function createJournalPipeline({
   store,
@@ -244,6 +247,12 @@ export function createJournalPipeline({
       store.resetFootTravelRuntime();
       releaseSampleSessionFileAfterReplay(projectRoot);
       loadOrganicSampleSessionFromDisk(projectRoot, store, getCachedSpeciesDatabase());
+      // Data he marked sold that no sale named (manualSold.ts): a replay brings the rows back, the marks take them out.
+      try {
+        applyManualSold(store);
+      } catch (e) {
+        console.warn("[edexo-compare] manual sold marks not applied:", e);
+      }
       journalBootProgress = null;
       refreshLiveHudFromJournalDir();
       pushFlush();
@@ -333,6 +342,18 @@ export function createJournalPipeline({
         bootMark("position backfill");
         finishReplay();
         bootMark("session + first push");
+        /*
+          The sold-scan archive came as an unread blob (lazySoldScans.ts, 1.4.4 §5b): read once the first page has had
+          its turn, so no later screen waits for it (~0.5 s on the owner's cache). Sooner if something asks.
+        */
+        if (!store.soldExplorationScans.isRead) {
+          setTimeout(() => {
+            if (store.soldExplorationScans.isRead) return;
+            const t = performance.now();
+            store.soldExplorationScans.read();
+            if (!quietConsole) console.info(`Sold scan archive read after the first push: ${Math.round(performance.now() - t)} ms`);
+          }, SOLD_ARCHIVE_READ_AFTER_MS).unref?.();
+        }
         /*
           A short session since the last save is replayed again on the next start instead of serialising the whole
           store now (~0.4 s on this thread, review 2026-11-07 §4.1): the cache's manifest stays the old one, so the

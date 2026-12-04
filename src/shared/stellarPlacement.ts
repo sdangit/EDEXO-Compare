@@ -72,6 +72,76 @@ export const SCATTER_WITHIN_LY = 4_000;
 export const placementKnown = (code: MassCode): boolean => SCATTER_SHARE[code] != null;
 
 /**
+ * Between 4,000 and 22,000 ly from the centre the kind goes by the zone far more than by the crowding (2026-11-30,
+ * docs/perf/ggg-study-23112026/forge_kind_zone.py on forge_scatter.py's one sector in eight): mass code d boxels 4,000
+ * to 10,000 ly out are scatter for 71-97 %, where {@link SCATTER_SHARE} (one figure for the whole band) called them
+ * normal. Judged on the other half of the sectors, the kind is right for d 97.1 % (was 95.0), e 87.2 % (72.6), c 92.0 %
+ * (90.8); 4,000-7,000 ly d 90.6 % (9.4), c 96.7 % (3.3), b 89.7 % (10.3). Per mass code, one entry per zone below
+ * {@link KIND_ZONE_TO}: the share of scatter boxels by the highest listed number (buckets as SCATTER_SHARE's, 30
+ * boxels and more), and the zone's share over all of them. The set holds boxels up to number 300; the 1,000 bucket of
+ * d and e (and 511 from 10,000 ly) is from the boxels of the route exports (forge_kind_check.ts). A bucket not
+ * measured takes the zone's share where most of the zone is scatter, else the crowding figure.
+ */
+const KIND_ZONE_TO = [7000, 10000, 13000, 16000, 19000, NORMAL_FROM_LY] as const;
+type ZoneKind = { pooled: number; by: readonly (readonly [upTo: number, scatter: number])[] };
+const ZONE_SCATTER: Partial<Record<MassCode, readonly ZoneKind[]>> = {
+  b: [
+    { pooled: 0.89, by: [[63, 0.96], [127, 0.97]] },
+    { pooled: 0.31, by: [[15, 0.44], [31, 0.26], [63, 0.3], [127, 0.32], [255, 0.31]] },
+    { pooled: 0.16, by: [[15, 0.16], [31, 0.17], [63, 0.15], [127, 0.17], [255, 0.17]] },
+    { pooled: 0.17, by: [[15, 0.09], [31, 0.14], [63, 0.19], [127, 0.22], [255, 0.17]] },
+    { pooled: 0.08, by: [[15, 0.08], [31, 0.07], [63, 0.11], [127, 0.14]] },
+    { pooled: 0, by: [[15, 0], [31, 0], [63, 0]] },
+  ],
+  c: [
+    { pooled: 0.97, by: [[15, 0.82], [31, 0.95], [63, 0.97], [127, 0.98], [255, 1]] },
+    { pooled: 0.51, by: [[15, 0.75], [31, 0.79], [63, 0.53], [127, 0.48], [255, 0.5]] },
+    { pooled: 0.14, by: [[15, 0.1], [31, 0.08], [63, 0.08], [127, 0.12], [255, 0.19]] },
+    { pooled: 0.08, by: [[15, 0], [31, 0.02], [63, 0.04], [127, 0.1], [255, 0.2]] },
+    { pooled: 0.08, by: [[15, 0.05], [31, 0.06], [63, 0.06], [127, 0.08], [255, 0.31]] },
+    { pooled: 0, by: [[15, 0], [31, 0], [63, 0], [127, 0]] },
+  ],
+  d: [
+    { pooled: 0.92, by: [[31, 0.61], [63, 0.9], [127, 0.97], [255, 0.95], [1000, 0.84]] },
+    { pooled: 0.8, by: [[15, 0.89], [31, 0.82], [63, 0.83], [127, 0.82], [255, 0.71], [1000, 0.84]] },
+    { pooled: 0.09, by: [[15, 0.16], [31, 0.25], [63, 0.09], [127, 0.07], [255, 0.06], [511, 0.06], [1000, 0.37]] },
+    { pooled: 0.02, by: [[15, 0.01], [31, 0.01], [63, 0.02], [127, 0.02], [255, 0.03], [511, 0.06], [1000, 0.37]] },
+    { pooled: 0.02, by: [[15, 0.01], [31, 0.01], [63, 0.02], [127, 0.02], [255, 0.03], [511, 0.02], [1000, 0.68]] },
+    { pooled: 0, by: [[15, 0], [31, 0], [63, 0], [127, 0], [255, 0], [511, 0.02], [1000, 0.68]] },
+  ],
+  e: [
+    { pooled: 0.98, by: [[127, 0.99], [255, 0.98], [1000, 0.95]] },
+    { pooled: 0.75, by: [[63, 0.97], [127, 0.72], [255, 0.64], [1000, 0.95]] },
+    { pooled: 0.2, by: [[31, 0.35], [63, 0.22], [127, 0.17], [255, 0.17], [511, 0.11], [1000, 0.94]] },
+    { pooled: 0.1, by: [[15, 0.04], [31, 0.05], [63, 0.05], [127, 0.1], [255, 0.34], [511, 0.11], [1000, 0.94]] },
+    { pooled: 0.07, by: [[15, 0.02], [31, 0.02], [63, 0.05], [127, 0.13], [255, 0.24]] },
+    { pooled: 0.01, by: [[15, 0], [31, 0], [63, 0.01], [127, 0]] },
+  ],
+  f: [
+    { pooled: 1, by: [] },
+    { pooled: 0.8, by: [] },
+    { pooled: 0.51, by: [] },
+    { pooled: 0.3, by: [] },
+    { pooled: 0.12, by: [] },
+    { pooled: 0.06, by: [[15, 0]] },
+  ],
+};
+const KIND_BUCKETS = [15, 31, 63, 127, 255, 511, 1000] as const;
+
+/** The share of scatter boxels for this mass code and crowding at this distance from the centre; null: not measured. */
+function zoneScatter(code: MassCode, highest: number, fromCentre: number): number | null {
+  const zones = ZONE_SCATTER[code];
+  const z = KIND_ZONE_TO.findIndex((to) => fromCentre < to);
+  const bucket = KIND_BUCKETS.find((u) => highest <= u);
+  if (!zones || z < 0 || bucket == null) return null;
+  const zone = zones[z]!;
+  const hit = zone.by.find(([u]) => u === bucket);
+  if (hit) return hit[1];
+  if (bucket <= 255 || zone.pooled > 0.5) return zone.pooled;
+  return null;
+}
+
+/**
  * With no real position to read the kind from. `at`, a place in the boxel (light years): far from the galaxy's
  * centre the boxel is normal and close to it scatter, whatever its size. Between, or with no place given: the
  * likelier kind of a boxel this crowded, and the share of its systems that would then be exact. A wrong kind leaves
@@ -85,16 +155,19 @@ export function likelyBoxelKind(
   at?: Vec3,
 ): { kind: BoxelKind; exact: number } | null {
   if (!placementKnown(code) || !(highest >= 0)) return null;
+  // g places every system anywhere: its two kinds are one, at any size (owner 2026-11-30: his g boxel listed to 2,608).
+  if (code === "g") return { kind: "normal", exact: PLACEMENT_EXACT_KNOWN_KIND };
+  let zoned: number | null = null;
   if (at) {
     const fromCentre = Math.hypot(at[0] - CENTRE_X, at[2] - CENTRE_Z);
     if (fromCentre >= NORMAL_FROM_LY) return { kind: "normal", exact: PLACEMENT_EXACT_KNOWN_KIND };
-    // g places every system anywhere: its two kinds are one.
-    if (fromCentre < SCATTER_WITHIN_LY)
-      return { kind: code === "g" ? "normal" : "scatter", exact: PLACEMENT_EXACT_KNOWN_KIND };
+    if (fromCentre < SCATTER_WITHIN_LY) return { kind: "scatter", exact: PLACEMENT_EXACT_KNOWN_KIND };
+    // Between: the zone's share at this crowding (ZONE_SCATTER), where it is measured.
+    zoned = zoneScatter(code, highest, fromCentre);
   }
   const row = SCATTER_SHARE[code]?.find(([upTo]) => highest <= upTo);
-  if (!row) return null;
-  const scatter = row[1];
+  if (!row && zoned == null) return null;
+  const scatter = zoned ?? row![1];
   const likelier = Math.max(scatter, 1 - scatter);
   const fine = code === "a" || code === "b";
   const exact = PLACEMENT_EXACT_KNOWN_KIND * (likelier + (fine ? 0 : (1 - likelier) / 2));
@@ -214,15 +287,19 @@ export interface BoxelPlacement {
  * The predicted position of every system 0 to `upTo` of a boxel, light years; null for a mass code that is not
  * predicted. `known`: real positions (visited, plotted, looked up), which set the chain right for the systems
  * after them. The answer holds a prediction for the known ones too, so a caller can compare. `kind`: the boxel's
- * kind, from {@link boxelKindFrom} or {@link likelyBoxelKind}.
+ * kind, from {@link boxelKindFrom} or {@link likelyBoxelKind}. `notRolled`: system numbers the dice do not place
+ * (catalogue stars, server/boxelCatalogue.ts): with a known position, such a system takes its cell and is the one
+ * the next system sees, and it gets no prediction and no dice position (its star is not the dice's either).
+ * Measured: docs/boxel-star-placement-23112026.md §3m (mass code d misses 1,422 → 133).
  */
 export function predictBoxelPositions(
   frame: BoxelFrame,
   upTo: number,
   known?: ReadonlyMap<number, Vec3>,
   kind: BoxelKind = "normal",
+  notRolled?: ReadonlySet<number>,
 ): Map<number, Vec3> | null {
-  return predictBoxelPlacement(frame, upTo, known, kind)?.positions ?? null;
+  return predictBoxelPlacement(frame, upTo, known, kind, notRolled)?.positions ?? null;
 }
 
 /** {@link predictBoxelPositions}, with where each system's dice stand after its placement. */
@@ -231,6 +308,7 @@ export function predictBoxelPlacement(
   upTo: number,
   known?: ReadonlyMap<number, Vec3>,
   kind: BoxelKind = "normal",
+  notRolled?: ReadonlySet<number>,
 ): BoxelPlacement | null {
   if (!placementKnown(frame.code) || !(upTo >= 0)) return null;
   const mc = MASS_CODE_LETTERS.indexOf(frame.code);
@@ -244,7 +322,19 @@ export function predictBoxelPlacement(
   let prev: readonly number[] = [0, 0, 0];
   const out = new Map<number, Vec3>();
   const after = new Map<number, number>();
+  const stepsOf = (p: Vec3 | undefined): number[] | null => {
+    const steps = p?.map((q, i) => Math.round((q - frame.origin[i]!) * STEPS_PER_LY));
+    return steps && steps.every((s) => s >= 0 && s < boxelSteps) ? steps : null;
+  };
   for (let n = 0; n <= upTo; n++) {
+    // A catalogue star: not placed by the dice, but where it is, it takes its cell and the next system starts from it.
+    const fixed = notRolled?.has(n) ? stepsOf(known?.get(n)) : null;
+    if (fixed) {
+      const cell = fixed.map((s) => Math.floor(s / stepsPerCell));
+      taken.add(key(cell));
+      prev = cell;
+      continue;
+    }
     const v = systemRolls(frame.base | (BigInt(n) << frame.shift));
     const phase = (mc === 0 ? v[2]! : v[1]!) % 100 <= 50 ? 7 : 8;
     // g goes anywhere, always, and so does every system of a scatter boxel; the rest roll for it. The first try's
@@ -277,9 +367,8 @@ export function predictBoxelPlacement(
     out.set(n, [along(0), along(1), along(2)]);
     after.set(n, cellAt + 6);
     // The real position, when known, is what the next system sees.
-    const real = known?.get(n);
-    const steps = real?.map((p, i) => Math.round((p - frame.origin[i]!) * STEPS_PER_LY));
-    if (steps && steps.every((s) => s >= 0 && s < boxelSteps)) {
+    const steps = stepsOf(known?.get(n));
+    if (steps) {
       cell = steps.map((s) => Math.floor(s / stepsPerCell));
       // Which try it was says how it was placed: its offsets follow that try's cell rolls.
       anywhere = false;
@@ -306,18 +395,27 @@ export function predictBoxelPlacement(
 export function boxelKindFrom(
   frame: BoxelFrame,
   known: ReadonlyMap<number, Vec3>,
+  notRolled?: ReadonlySet<number>,
 ): { kind: BoxelKind; checked: number; hits: number } | null {
   if (!placementKnown(frame.code) || !known.size) return null;
   let upTo = -1;
-  for (const n of known.keys()) if (Number.isInteger(n) && n > upTo) upTo = n;
+  let checked = 0;
+  for (const n of known.keys()) {
+    if (Number.isInteger(n) && n > upTo) upTo = n;
+    if (!notRolled?.has(n)) checked++;
+  }
+  // A catalogue star tells nothing about the kind: the dice do not place it.
+  if (!checked) return null;
   const score = (kind: BoxelKind): number => {
-    const guess = predictBoxelPositions(frame, upTo, known, kind);
+    const guess = predictBoxelPositions(frame, upTo, known, kind, notRolled);
     let hits = 0;
-    for (const [n, real] of known) if (guess?.get(n)?.every((v, i) => v === real[i])) hits++;
+    for (const [n, real] of known) if (!notRolled?.has(n) && guess?.get(n)?.every((v, i) => v === real[i])) hits++;
     return hits;
   };
   const normal = score("normal");
   const scatter = score("scatter");
+  // g places every system anywhere: its two kinds are one, and the seen positions still say whether the dice fit.
+  if (frame.code === "g") return { kind: "normal", checked, hits: normal };
   if (normal === scatter) return null;
-  return { kind: scatter > normal ? "scatter" : "normal", checked: known.size, hits: Math.max(normal, scatter) };
+  return { kind: scatter > normal ? "scatter" : "normal", checked, hits: Math.max(normal, scatter) };
 }

@@ -5,6 +5,9 @@
  * edexoBootstrap and the tests.
  */
 import type { SpanshSystemHit } from "./spanshSystemHydration.js";
+import type { StarPredictionMode } from "../shared/starPredictions.js";
+import type { ProcgenChecksStatusDTO } from "../shared/procgenChecks.js";
+import type { NamedStarPrediction } from "./procgenChecks.js";
 import type { SearchEdsmSystemsResult } from "./edsmSystemHydration.js";
 import type { GreenGiantVerdict } from "../shared/greenGasGiant.js";
 import type { OwnGreenGiant } from "./galaxyLayers.js";
@@ -53,6 +56,8 @@ import type { EdsmCatchUpScope } from "./edsmCatchUp.js";
 import type { BackupService } from "./backupService.js";
 import type { BookmarksService } from "./bookmarks.js";
 import type { NotifySettingsDTO, RecordRowDTO } from "../shared/notices.js";
+import type { EddnFind } from "../shared/eddnWatchRules.js";
+import type { WatchFeedPage, WatchFeedQuery } from "./eddn/watchFeed.js";
 import type { GalacticRecordsStatusDTO } from "./galacticRecords.js";
 import type { AppView } from "./appViews.js";
 
@@ -106,7 +111,8 @@ export interface HttpServerOptions {
   /** GET /api/backlog-map — the same backlog rolled up to placed systems, for the galaxy map. */
   getBacklogMap?: () => BacklogMapDTO | Promise<BacklogMapDTO>;
   /** Everything scanned, for the "My discoveries" panel. Built on request; see discoveries.ts. */
-  getDiscoveries?: () => DiscoveriesDTO;
+  /** `only`: one list, the others empty (1.4.4: the tab My discoveries shows). */
+  getDiscoveries?: (only?: "systems" | "bodies" | "stars") => DiscoveriesDTO;
   /**
    * GET /api/galaxy/worth — systems the codex says hold a species worth at least `minCr`.
    *
@@ -210,6 +216,10 @@ export interface HttpServerOptions {
   getCollectionFocus?: () => CollectionFocusConfig;
   /** GET/POST `/api/settings/notify` — the "Notify me" toggles and what the radius works out to (shared/notices.ts). */
   getNotifySettings?: () => NotifySettingsDTO;
+  /** GET `/api/eddn/finds` — the EDDN watch's last finds that reached the bell, newest first (shared/eddnWatchRules.ts). */
+  getEddnFinds?: () => EddnFind[];
+  /** GET `/api/eddn/feed?after=&q=&limit=` — what the EDDN watch has seen since the app started (server/eddn/watchFeed.ts). */
+  getEddnFeed?: (q: WatchFeedQuery) => WatchFeedPage;
   /** GET `/api/records` — every type's records, his and EDAstro's (Statistics → Records). */
   getRecords?: () => RecordsDTO;
   /** POST `/api/records/fetch-galactic` — download EDAstro's records pages (galacticRecords.ts). */
@@ -232,13 +242,17 @@ export interface HttpServerOptions {
   shipHere?: () => Here;
   /** The route being flown was stopped: what it put on the HUD goes too. */
   onNeutronStopped?: () => void;
+  /** "Wrong" on a predicted neutron stop ahead (server/neutronPredictedCheck.ts): logged, left out, planned again. */
+  onNeutronFlagWrong?: (address: number) => boolean;
+  /** "Real neutron: ✓ ✗" on a predicted stop (server/neutronPredictedCheck.ts `predictedVerdict`). */
+  onNeutronVerdict?: (v: { address: number; system: string; chance: number; neutron: boolean }) => { flown: boolean };
   /** Green gas giants the commander confirmed that edGGG does not list, for the galaxy map's layer. */
   ownGreenGiants?: () => readonly OwnGreenGiant[];
   /** Where a system is, from the journals' StarPos, for a new bookmark. */
   systemPositionOf?: (systemAddress: number) => { x: number; y: number; z: number } | null;
   setNotifyPrefs?: (raw: unknown) => NotifySettingsDTO;
   /** POST `/api/notices/read` — `{ ids: string[] }` or `{ all: true }`; returns how many changed. */
-  markNoticesRead?: (ids: readonly string[] | "all") => number;
+  markNoticesRead?: (ids: readonly string[] | "all", fromPhone?: boolean) => number;
   /** POST `/api/notices/unread` — `{ ids: string[] }`. */
   markNoticesUnread?: (ids: readonly string[]) => number;
   /** POST `/api/notices/clear-read` — deletes the read ones. */
@@ -251,6 +265,24 @@ export interface HttpServerOptions {
   /** POST /api/settings/pranav-antal-bonus — `{ value: boolean }`. */
   setPranavAntalBonus?: (value: boolean) => void;
   setSellAtFleetCarrier?: (value: boolean) => void;
+  /** Options → Star predictions (shared/starPredictions.ts). */
+  setStarPredictions?: (value: StarPredictionMode) => void;
+  /** The procgen check file's line (server/procgenChecks.ts). */
+  procgenChecksStatus?: () => ProcgenChecksStatusDTO;
+  /** Opens the check file on the PC. */
+  openProcgenChecks?: () => { ok: boolean; error?: string };
+  /** Options → Star predictions as it stands (the Finder's predicted pass asks). */
+  starPredictionsMode?: () => StarPredictionMode;
+  /**
+   * The Finder's predicted pass: systems' predicted stars by name, from their addresses and the main stars known in
+   * their boxels (no scans: the Finder's systems are not his); Star type keys (5 % and up) and words. Missing: none.
+   */
+  predictFinderStars?: (
+    names: readonly string[],
+    budgetMs?: number,
+  ) => Map<string, { keys: string[]; shown: string; why: string | null }> & { asked?: number };
+  /** One system's predicted arrival star for the galaxy map ("All stars"; else `mode` and no prediction). */
+  predictNamedStar?: (name: string, ordinal: number | null) => { mode: StarPredictionMode } & Partial<NamedStarPrediction>;
   /** POST /api/settings/feeder: `{ value: boolean }`, the data feeder's entries shown (off by default). */
   setFeederEnabled?: (value: boolean) => void;
   /** POST /api/settings/fleet-carrier-own: `{ value: boolean }`, the carrier is his own (-15 %). */

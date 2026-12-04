@@ -40,6 +40,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/galaxy/system": "lan",
   "GET /api/galaxy/next": "lan",
   "GET /api/galaxy/find": "lan",
+  "GET /api/galaxy/wolf-rayets": "lan",
   "GET /api/galaxy/sector": "lan",
   "GET /api/galaxy/tile": "lan",
   // routes/galaxyMineRoutes.ts
@@ -91,9 +92,14 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   // routes/neutronRoutes.ts
   "GET /api/neutron/status": "lan",
   "POST /api/neutron/download": "pc",
+  "POST /api/neutron/download-facts": "pc",
   "GET /api/neutron/live": "lan",
   "POST /api/neutron/live": "lan",
   "POST /api/neutron/plan": "lan",
+  "POST /api/neutron/check": "lan",
+  // routes/discoveriesRoutes.ts: unsold data by system, and marking it sold (manualSold.ts)
+  "GET /api/exploration/unsold": "lan",
+  "POST /api/exploration/mark-sold": "pc",
   // routes/routeSystemRoutes.ts
   "GET /api/scan-route/ship": "lan",
   "POST /api/scan-route/netlog": "pc",  // the game's AppConfigLocal.xml (review 2026-11-10 C3)
@@ -128,6 +134,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/stations/search": "lan",
   "GET /api/stations/at": "lan",
   "GET /api/stations/nearest": "lan",
+  "GET /api/stations/along": "lan",
   "POST /api/carriers/fetch": "pc",
   "GET /api/statistics/progress": "lan",
   "GET /api/statistics": "lan",
@@ -202,7 +209,15 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "POST /api/settings/journal-history": "lan",
   // routes/noticesRoutes.ts
   "GET /api/settings/notify": "lan",
+  // The EDDN watch is the PC's (owner 2026-12-01: "Do not show on phone").
+  "GET /api/eddn/finds": "pc",
+  "GET /api/eddn/feed": "pc",
   "POST /api/settings/notify": "lan",
+  "POST /api/settings/star-predictions": "lan",
+  // routes/procgenRoutes.ts
+  "GET /api/procgen/checks": "lan",
+  "POST /api/procgen/checks/open": "pc",
+  "GET /api/procgen/star": "lan",
   "POST /api/notices/read": "lan",
   "POST /api/notices/unread": "lan",
   "POST /api/notices/test": "pc",  // can show a Windows notification on the PC (owner 2026-11-13)

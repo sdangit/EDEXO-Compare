@@ -14,8 +14,11 @@ import type { NeutronIndex } from "./neutronIndex.js";
 import { loadNeutronIndex } from "./neutronIndex.js";
 import { parseLiveHops, type Here, type LiveHop, type NeutronLive } from "./neutronLive.js";
 import { applyJumponium, planNeutronRoute } from "./neutronRoute.js";
+import { plannerIndex } from "./predictedNeutrons.js";
 import { lawFor, neutronShip } from "./neutronShip.js";
 import { recipeFor } from "../shared/jumponium.js";
+
+type ReplanOpts = { why?: string; fuelT?: number; again?: boolean };
 
 /** Refining time for a re-plot (ms). */
 const REPLAN_REFINE_MS = 700;
@@ -23,9 +26,10 @@ const REPLAN_REFINE_MS = 700;
 export interface NeutronReplanner {
   /**
    * `why`: the HUD's reason when it is not the ship leaving the route; `fuelT`: the tank to plan from, when the caller
-   * read it from the journal line (neutronFuelWatch.ts), else the ship's as the store has it.
+   * read it from the journal line (neutronFuelWatch.ts), else the ship's as the store has it; `again`: asked while a
+   * re-plot runs, run once more after it (the route's range fell meanwhile: the running one plans with the old one).
    */
-  replan(opts?: { why?: string; fuelT?: number }): Promise<void>;
+  replan(opts?: ReplanOpts): Promise<void>;
 }
 
 export function createNeutronReplanner(deps: {
@@ -36,18 +40,25 @@ export function createNeutronReplanner(deps: {
   /** Tests stub the index and the planner; the app uses the real ones. */
   loadIndex?: () => Pick<NeutronIndex, "within" | "nameOf"> | null;
   planRoute?: typeof planNeutronRoute;
+  /** The known and predicted neutron stars a plan goes by (server/predictedNeutrons.ts); tests stub it. */
+  plannerIndexFor?: typeof plannerIndex;
 }): NeutronReplanner {
   const { store, neutronLive, push, shipHere } = deps;
   const loadIndex = deps.loadIndex ?? loadNeutronIndex;
   const planRoute = deps.planRoute ?? planNeutronRoute;
+  const indexFor = deps.plannerIndexFor ?? plannerIndex;
   /*
     One re-plot at a time, whatever the route does meanwhile (review 1.2.16): Stop cleared the route's own flag while
     a search still ran, so a second one could start; and one that finished after a new route was started replaced
     the new route — it lands only if the route is still the one it was asked for (its version).
   */
   let busy = false;
-  const replan = async (opts: { why?: string; fuelT?: number } = {}): Promise<void> => {
-    if (busy) return;
+  let queued: ReplanOpts | null = null;
+  const replan = async (opts: ReplanOpts = {}): Promise<void> => {
+    if (busy) {
+      if (opts.again) queued = opts;
+      return;
+    }
     const here = shipHere();
     const left = neutronLive.remaining();
     if (!here.pos || !left) return;
@@ -57,9 +68,13 @@ export function createNeutronReplanner(deps: {
     try {
       index = loadIndex();
     } catch {
-      return;
+      index = null;
     }
-    if (!index) return;
+    // Options → Star predictions "None" (owner 2026-12-01) also holds for the re-plots of a route planned with them
+    // (review R12): only the known neutron stars then.
+    const predicted = store.starPredictions === "off" ? null : (left.predicted ?? null);
+    // Planned with predicted neutron stars: the facts table alone will do (predictedNeutrons.ts).
+    if (!index && !predicted) return;
     // Nothing above awaits, so a second call cannot slip in between the check and this.
     busy = true;
     try {
@@ -70,9 +85,18 @@ export function createNeutronReplanner(deps: {
         opts.fuelT != null && s.fuelPerJumpT ? Math.floor(opts.fuelT / s.fuelPerJumpT + 1e-9) : s.jumpsNow;
       neutronLive.setReplanning(true, opts.why ?? null);
       push();
+      const waypoints = [{ name: here.name ?? "Your ship", ...here.pos }, ...left.targets];
+      // The predicted ones along the way, less the systems this route found not to be neutron stars.
+      const idx = await indexFor(index, waypoints, {
+        rangeLy: left.rangeLy ?? s.rangeLy ?? 50,
+        boost: left.boost ?? s.boostFactor ?? 4,
+        predicted,
+        notNeutron: neutronLive.notNeutron(),
+      });
+      if (!idx) return;
       const route = await planRoute(
-        index,
-        [{ name: here.name ?? "Your ship", ...here.pos }, ...left.targets],
+        idx.index,
+        waypoints,
         {
           // The range the route was planned with (he may have typed one for another ship), else the journals'.
           rangeLy: left.rangeLy ?? s.rangeLy,
@@ -133,6 +157,9 @@ export function createNeutronReplanner(deps: {
       if (neutronLive.version() === version) neutronLive.setReplanning(false);
       touchGalaxyMemory();
       push();
+      const next = queued;
+      queued = null;
+      if (next) void replan({ ...next, again: false });
     }
   };
   return { replan };

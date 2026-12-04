@@ -10,18 +10,26 @@ import {
   type BoxelRowDTO,
   type BoxelTableDTO,
   type BoxelNotableDTO,
+  type BoxelStarCheckDTO,
   type BoxelTableRowDTO,
   type PredictedStarDTO,
   type PreviousBoxelDTO,
   type SavedBoxelDTO,
 } from "../shared/boxel.js";
-import type { TileIndex } from "./galaxyTiles.js";
-import { sectorOrdinals } from "./galaxyFind.js";
 import { TIER_DSS, TIER_FSS } from "./bioIndex.js";
-import type { SystemTraits } from "./galaxyTraits.js";
+import type { BoxelIndexReader, IndexedSystem, TraitBits } from "./boxelIndexSlice.js";
 import { BODY_TRAITS, STAR_CLASSES, STAR_NONE, starClassIndex } from "../shared/galaxyTraits.js";
 import type { BoxelLookupRecord } from "./boxelLookup.js";
 import type { ArrivalStarScan } from "../shared/stellarClass.js";
+import type { Vec3 } from "../shared/boxelOrder.js";
+import { heliumRichShare, type BoxelHelium } from "../shared/heliumRich.js";
+import { planetMixOf, predictedMixWeights, sharpenByBoxel, type KnownBodies } from "../shared/planetOdds.js";
+import { sharpenBioByBoxel } from "../shared/bioByAgePath.js";
+import { bioOddsByAge, planetOddsByAge } from "../shared/systemAgeClass.js";
+import type { MassCode } from "../shared/boxelAdvice.js";
+
+/** Body traits (shared/galaxyTraits.ts BODY_TRAITS) that are gas giants, as the planet odds count them. */
+const GAS_GIANT_TRAITS: ReadonlySet<string> = new Set(["gg1", "gg2", "gg3", "gg4", "gg5", "gg_water_life", "gg_ammonia_life", "helium_gg", "water_giant"]);
 
 /*
   No cap in practice (ticket T-MVS9JTOP-A782, owner 2026-10-31: "some boxels have above 10000 systems, there should
@@ -46,7 +54,8 @@ export function visitedEntry(v: VisitedSystem): { name: string; addr: number | n
 export function boxelSystems(opts: {
   query: string;
   end: number | null;
-  index: TileIndex | null;
+  /** The galaxy index's systems of the boxel (server/boxelIndexSlice.ts); null without an index. */
+  index: BoxelIndexReader | null;
   visited: Iterable<VisitedSystem>;
   speciesName: (id: string) => string;
   stats?: SystemStats;
@@ -64,10 +73,7 @@ export function boxelSystems(opts: {
   }
   const known = new Map<number, NonNullable<BoxelRowDTO["known"]>>();
   if (opts.index) {
-    for (const i of sectorOrdinals(opts.index, b.sector)) {
-      const n = boxelIndexOf(opts.index.index.nameOf(i), b.prefix);
-      if (n == null) continue;
-      const s = opts.index.index.systemAt(i);
+    for (const [n, { sys: s }] of opts.index.known(b.prefix)) {
       known.set(n, {
         species: s.species.map(opts.speciesName),
         bodyCount: s.bodyCount,
@@ -140,15 +146,13 @@ function mergeSpecies(...lists: string[][]): string[] {
 const classKeyAt = (i: number): string | null => STAR_CLASSES[i]?.key ?? null;
 
 /** The index's facts for one ordinal: star classes and the bit-flagged notables and body types. */
-function indexFacts(traits: SystemTraits | null, i: number) {
-  if (!traits || i >= traits.count) return null;
-  const main = traits.main[i] === STAR_NONE ? null : classKeyAt(traits.main[i]!);
+function indexFacts(traits: TraitBits | null | undefined) {
+  if (!traits) return null;
+  const main = traits.main === STAR_NONE ? null : classKeyAt(traits.main);
   const stars: string[] = [];
-  for (let b = 0; b < STAR_CLASSES.length; b++)
-    if (traits.stars[i]! & (1 << b)) stars.push(STAR_CLASSES[b]!.key);
+  for (let b = 0; b < STAR_CLASSES.length; b++) if (traits.stars & (1 << b)) stars.push(STAR_CLASSES[b]!.key);
   const bodyTypes: string[] = [];
-  for (let b = 0; b < BODY_TRAITS.length; b++)
-    if (traits.bodies[i]! & (1 << b)) bodyTypes.push(BODY_TRAITS[b]!.key);
+  for (let b = 0; b < BODY_TRAITS.length; b++) if (traits.bodies & (1 << b)) bodyTypes.push(BODY_TRAITS[b]!.key);
   const has = (k: string) => bodyTypes.includes(k);
   const notables: BoxelNotableDTO[] = [];
   if (has("elw")) notables.push({ kind: "earthlike", n: null });
@@ -174,8 +178,8 @@ function indexFacts(traits: SystemTraits | null, i: number) {
  */
 export function boxelTable(opts: {
   boxels: SavedBoxelDTO[];
-  index: TileIndex | null;
-  traits?: SystemTraits | null;
+  /** The galaxy index's systems of each boxel, with their traits (server/boxelIndexSlice.ts); null without an index. */
+  index: BoxelIndexReader | null;
   visited: Iterable<VisitedSystem>;
   speciesName: (id: string) => string;
   /** systemAddress → what the journals say about it. */
@@ -195,9 +199,42 @@ export function boxelTable(opts: {
   stars?: (
     b: SavedBoxelDTO,
     scans: ReadonlyMap<number, ArrivalStarScan>,
+    /** System number → its main star as the index, a Spansh look-up or a plotted route has it (mass codes f to h). */
+    known: ReadonlyMap<number, string>,
   ) => ReadonlyMap<number, PredictedStarDTO> | null;
+  /** Those predictions checked against the same scans (server/boxelStars.ts `boxelStarCheck`); null: none to check. */
+  starCheck?: (
+    b: SavedBoxelDTO,
+    scans: ReadonlyMap<number, ArrivalStarScan>,
+    known: ReadonlyMap<number, string>,
+  ) => Omit<BoxelStarCheckDTO, "boxelId"> | null;
+  /**
+   * System number → how often a system on its age path holds biology (shared/bioByAgePath.ts), for a boxel whose
+   * addresses are known; null: not known. Shown on systems not flown with no biology recorded.
+   */
+  bioOdds?: (b: SavedBoxelDTO) => ((n: number) => NonNullable<BoxelTableRowDTO["bioOdds"]> | null) | null;
+  /** What an unscanned system likely holds, by its dice (shared/planetOdds.ts); null for a boxel not placed. */
+  planetOdds?: (b: SavedBoxelDTO) => ((n: number) => NonNullable<BoxelTableRowDTO["planetOdds"]> | null) | null;
+  /**
+   * The helium mark (shared/heliumRich.ts): systemAddress → the helium his gas giant scans there read (null: none);
+   * and a boxel's helium from those of his systems, else the shipped file's (server/boxelHelium.ts).
+   */
+  systemHelium?: (systemAddress: number) => number | null;
+  boxelHelium?: (b: SavedBoxelDTO, mine: readonly number[]) => BoxelHelium | null;
+  /** A system's dice: birth mass and age path (shared/systemDice.ts); null for a boxel whose frame is not known. */
+  dice?: (b: SavedBoxelDTO) => ((n: number) => NonNullable<BoxelTableRowDTO["dice"]> | null) | null;
+  /** Where he is (the journals' position), for each row's distance; null: not known. */
+  here?: Vec3 | null;
+  /**
+   * A boxel's system positions, seen and predicted (server/boxelPositions.ts `boxelPositionSet`), by system number;
+   * `predicted` names the predicted ones.
+   */
+  positions?: (b: SavedBoxelDTO) => { positions: ReadonlyMap<number, Vec3>; predicted: ReadonlySet<number> } | null;
+  /** A boxel's catalogue star numbers (server/boxelPositions.ts `catalogueNumbersOf`): real stars, not rolled. */
+  catalogue?: (b: SavedBoxelDTO) => ReadonlySet<number> | null;
 }): BoxelTableDTO {
   const lookups: BoxelTableDTO["lookups"] = [];
+  const starChecks: BoxelStarCheckDTO[] = [];
   const visited = [...opts.visited].map(visitedEntry);
   const rows: BoxelTableRowDTO[] = [];
   const tally = new Map<string, number>();
@@ -213,13 +250,8 @@ export function boxelTable(opts: {
       const n = boxelIndexOf(v.name, b.prefix);
       if (n != null && (v.addr != null || !mine.has(n))) mine.set(n, v.addr);
     }
-    const known = new Map<number, number>();
-    if (opts.index) {
-      for (const i of sectorOrdinals(opts.index, b.sector)) {
-        const n = boxelIndexOf(opts.index.index.nameOf(i), b.prefix);
-        if (n != null) known.set(n, i);
-      }
-    }
+    const known: ReadonlyMap<number, IndexedSystem> = opts.index?.known(b.prefix) ?? new Map();
+    const looked = opts.lookup?.(b.prefix) ?? null;
     let predictedStars: ReadonlyMap<number, PredictedStarDTO> | null = null;
     if (opts.stars) {
       const scans = new Map<number, ArrivalStarScan>();
@@ -227,10 +259,32 @@ export function boxelTable(opts: {
         const scan = addr != null ? opts.arrival?.(addr) : null;
         if (scan) scans.set(n, scan);
       }
-      predictedStars = opts.stars(b, scans);
+      // What others recorded of the boxel's main stars: in mass codes f to h they show its age window.
+      const recorded = new Map<number, string>();
+      for (const [n, cls] of onRoute) if (cls.trim()) recorded.set(n, cls.trim());
+      for (const [n, k] of known) {
+        const star = indexFacts(k.traits)?.mainStar;
+        if (star) recorded.set(n, star);
+      }
+      for (const [n, l] of Object.entries(looked?.systems ?? {})) if (l.mainStar) recorded.set(Number(n), l.mainStar);
+      predictedStars = opts.stars(b, scans, recorded);
+      const check = scans.size ? opts.starCheck?.(b, scans, recorded) : null;
+      if (check) starChecks.push({ boxelId: b.id, ...check });
     }
     const skipped = new Set(b.skipped);
-    const looked = opts.lookup?.(b.prefix) ?? null;
+    const oddsOf = opts.bioOdds?.(b) ?? null;
+    const planetsOf = opts.planetOdds?.(b) ?? null;
+    // The boxel's helium: what his gas giant scans in its systems read, else the file's (owner 2026-12-01).
+    const heliumMine = [...mine.values()].flatMap((addr) => {
+      const he = addr != null ? (opts.systemHelium?.(addr) ?? null) : null;
+      return he != null ? [he] : [];
+    });
+    const helium = opts.boxelHelium?.(b, heliumMine) ?? null;
+    const heliumGg = helium ? heliumRichShare(helium.helium, helium.systems) : null;
+    const diceOf = opts.dice?.(b) ?? null;
+    const catalogueNs = opts.catalogue?.(b) ?? null;
+    const here = opts.here ?? null;
+    const where = here ? (opts.positions?.(b) ?? null) : null;
     const foundAny = !!looked && Object.keys(looked.systems).length > 0;
     if (looked)
       lookups.push({
@@ -244,7 +298,8 @@ export function boxelTable(opts: {
       The highest system anything knows (owner, 2026-10-06, after SHBOXSEARCH's "gaps"): below it every
       number exists for mass codes a-g; h boxels have gaps, so nothing is inferred there.
     */
-    const gapless = parseBoxel(`${b.prefix}0`)?.massCode !== "h";
+    const boxelCode = parseBoxel(`${b.prefix}0`)?.massCode ?? null;
+    const gapless = boxelCode !== "h";
     const highestKnown = Math.max(
       -1,
       ...mine.keys(),
@@ -252,12 +307,13 @@ export function boxelTable(opts: {
       ...onRoute.keys(),
       ...(looked ? Object.keys(looked.systems).map(Number) : []),
     );
+    const firstRow = rows.length;
     for (let n = 0; n <= b.end; n++) {
       const flown = mine.has(n);
       const addr = mine.get(n) ?? null;
-      const ord = known.get(n);
-      const sys = ord != null ? opts.index!.index.systemAt(ord) : null;
-      const idx = ord != null ? indexFacts(opts.traits ?? null, ord) : null;
+      const k = known.get(n);
+      const sys = k?.sys ?? null;
+      const idx = k ? indexFacts(k.traits) : null;
       const indexSpecies = sys ? sys.species.map(opts.speciesName) : [];
       const indexSeen = sys ? (sys.tiers & (TIER_FSS | TIER_DSS)) !== 0 || sys.species.length > 0 : false;
       const j = flown && addr != null && opts.journal ? opts.journal(addr) : null;
@@ -339,12 +395,112 @@ export function boxelTable(opts: {
         cannot tell an undiscovered boxel from a search that missed it, so it marks nothing.
       */
       if (!flown && looked?.complete && foundAny && !looked.systems[String(n)]) row.notOnSpansh = true;
+      /*
+        A catalogue star's number (owner's test flight 2026-12-02): a real star named by its catalogue, so nothing
+        carries this name and nothing of the dice is its own. It gets its distance and no odds, dice or star.
+      */
+      if (!flown && row.from == null && catalogueNs?.has(n)) {
+        row.catalogue = true;
+        const p = where?.positions.get(n);
+        if (p && here) row.ly = Math.round(Math.hypot(p[0] - here[0], p[1] - here[1], p[2] - here[2]) * 10) / 10;
+        rows.push(row);
+        continue;
+      }
       if (!flown && row.from == null && gapless && n < highestKnown) row.gap = true;
       const predictedStar = row.mainStar == null ? predictedStars?.get(n) : undefined;
       if (predictedStar) row.predictedStar = predictedStar;
+      // Nothing known of its biology: the chance its age path gives (owner 2026-11-28).
+      if (oddsOf && !flown && !row.bio?.seen && !row.bio?.species.length) {
+        const odds = oddsOf(n);
+        if (odds) row.bioOdds = odds;
+      }
+      // Its dice, flown or not (the optional Birth mass and Age columns).
+      if (diceOf) {
+        const dice = diceOf(n);
+        if (dice) row.dice = dice;
+      }
+      // Nothing known of its bodies: what systems with its dice hold (owner 2026-12-01).
+      if (planetsOf && !flown && !row.bodies) {
+        const planets = planetsOf(n);
+        if (planets) {
+          // Planets or none, by the main star seen (index, route) or predicted (owner 2026-12-02).
+          const mix = boxelCode ? planetMixOf(boxelCode, row.mainStar, row.predictedStar ? predictedMixWeights(row.predictedStar) : undefined) : null;
+          row.planetOdds = mix ? { ...planets, mix } : planets;
+        }
+      }
+      // A helium-rich boxel: how often such a system has a helium-rich gas giant, with its own gas giant chance.
+      if (helium && heliumGg != null && !flown && !row.bodies) {
+        const share = Math.round(heliumGg * (row.planetOdds?.gasGiantShare ?? 1) * 100) / 100;
+        row.heliumRich = { ...helium, helium: Math.round(helium.helium * 100) / 100, ggShare: heliumGg, share };
+      }
+      const p = where?.positions.get(n);
+      if (p && here) {
+        row.ly = Math.round(Math.hypot(p[0] - here[0], p[1] - here[1], p[2] - here[2]) * 10) / 10;
+        if (where!.predicted.has(n)) row.lyPredicted = true;
+      }
       rows.push(row);
       for (const sp of new Set(indexSpecies)) tally.set(sp, (tally.get(sp) ?? 0) + 1);
     }
+    /*
+      Boxels hold alike beyond their dice (docs/plan-01122026-queue.md item 6; shared/planetOdds.ts sharpenByBoxel):
+      his fully scanned systems and Spansh's look-up sharpen the odds of the systems nobody scanned. The galaxy index
+      alone is left out (its systems are the ones with biology, which hold more bodies).
+    */
+    /*
+      Biology is partly a boxel's own too (shared/bioByAgePath.ts sharpenBioByBoxel): his systems scanned whole, whose
+      biology signals are known, sharpen the chance of the ones nobody recorded. Spansh's look-up and the galaxy index
+      are left out: a species they do not list is no sign of none (the index lists only systems with biology).
+    */
+    if (oddsOf) {
+      const known: { chance: number; hasBio: boolean }[] = [];
+      for (let i = firstRow; i < rows.length; i++) {
+        const r = rows[i]!;
+        const total = r.bodies?.total;
+        if (r.from !== "journal" || total == null || (r.bodies?.scanned ?? 0) < total || r.bio?.signals == null) continue;
+        const odds = oddsOf(r.n);
+        if (odds) known.push({ chance: odds.chance, hasBio: r.bio.signals > 0 || r.bio.species.length > 0 });
+      }
+      const code = parseBoxel(`${b.prefix}0`)?.massCode as MassCode | undefined;
+      if (known.length && code)
+        for (let i = firstRow; i < rows.length; i++) {
+          const r = rows[i]!;
+          if (r.bioOdds) r.bioOdds = sharpenBioByBoxel(code, r.bioOdds, known);
+        }
+    }
+    if (planetsOf) {
+      const known: KnownBodies[] = [];
+      for (let i = firstRow; i < rows.length; i++) {
+        const r = rows[i]!;
+        const total = r.bodies?.total;
+        if (total == null || !(r.from === "lookup" || (r.from === "journal" && (r.bodies?.scanned ?? 0) >= total))) continue;
+        const odds = planetsOf(r.n);
+        if (odds) known.push({ odds, bodies: total, hasGasGiant: r.bodyTypes.some((t) => GAS_GIANT_TRAITS.has(t)) });
+      }
+      if (known.length)
+        for (let i = firstRow; i < rows.length; i++) {
+          const r = rows[i]!;
+          if (!r.planetOdds) continue;
+          r.planetOdds = sharpenByBoxel(r.planetOdds, known, heliumGg == null);
+          if (r.heliumRich) r.heliumRich.share = Math.round(r.heliumRich.ggShare * r.planetOdds.gasGiantShare * 100) / 100;
+        }
+    }
+    /*
+      How young each unflown system is, by its dice and the boxel's age window (shared/systemAgeClass.ts, owner
+      2026-12-02): very young d and e systems hold far fewer planets and less biology. Last, on top of the boxel's
+      sharpening, which reads the dice odds alone.
+    */
+    const ageCode = parseBoxel(`${b.prefix}0`)?.massCode as MassCode | undefined;
+    if (ageCode === "d" || ageCode === "e")
+      for (let i = firstRow; i < rows.length; i++) {
+        const r = rows[i]!;
+        const age = r.predictedStar?.ageClass;
+        if (!age) continue;
+        if (r.bioOdds) r.bioOdds = bioOddsByAge(r.bioOdds, ageCode, age);
+        if (r.planetOdds) {
+          r.planetOdds = planetOddsByAge(r.planetOdds, ageCode, age);
+          if (r.heliumRich) r.heliumRich.share = Math.round(r.heliumRich.ggShare * r.planetOdds.gasGiantShare * 100) / 100;
+        }
+      }
   }
   return {
     boxels: opts.boxels,
@@ -355,6 +511,7 @@ export function boxelTable(opts: {
       .map(([name, systems]) => ({ name, systems })),
     noIndex: opts.index == null,
     lookups,
+    ...(starChecks.length ? { starChecks } : {}),
   };
 }
 

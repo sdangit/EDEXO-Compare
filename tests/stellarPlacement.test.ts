@@ -26,9 +26,12 @@ import {
 import {
   boxelPositionSet,
   PREDICT_MAX_NUMBER,
+  PREDICT_MAX_NUMBER_G,
+  predictMaxNumber,
   setBoxelFlownSource,
   setBoxelLookupSource,
   setBoxelSectorSource,
+  setBoxelSeenEverywhereSource,
 } from "../src/server/boxelPositions.js";
 import type { BoxelLookupRecord } from "../src/server/boxelLookup.js";
 
@@ -129,6 +132,13 @@ describe("the two kinds of boxel", () => {
     }
   });
 
+  it("reads g as normal, its one kind, and says how many of its real positions fit", () => {
+    const frame = boxelFrame(golden.eembaids[0]![0])!;
+    const known = new Map(golden.eembaids.map((r) => [numberOf(r[1]), real(r)] as const));
+    expect(boxelKindFrom(frame, known)).toEqual({ kind: "normal", checked: known.size, hits: known.size });
+    expect(boxelKindFrom(frame, new Map([[0, [1, 2, 3]]]))).toEqual({ kind: "normal", checked: 1, hits: 0 });
+  });
+
   it("tells nothing without a real position, or from one outside the boxel", () => {
     const frame = boxelFrame(golden.kinds[0]!.systems[0]![0])!;
     expect(boxelKindFrom(frame, new Map())).toBeNull();
@@ -137,6 +147,9 @@ describe("the two kinds of boxel", () => {
 
   it("guesses the likelier kind of a boxel by how crowded it is, or nothing near a coin toss", () => {
     expect(likelyBoxelKind("g", 900)).toEqual({ kind: "normal", exact: PLACEMENT_EXACT_KNOWN_KIND });
+    // g has one kind at any size (owner 2026-11-30: his Eembaids EG-Y g listed to 2,608; the table stopped at 1,000).
+    expect(likelyBoxelKind("g", 2608)).toEqual({ kind: "normal", exact: PLACEMENT_EXACT_KNOWN_KIND });
+    expect(likelyBoxelKind("g", 2608, [5300, 300, 30600])).toEqual({ kind: "normal", exact: PLACEMENT_EXACT_KNOWN_KIND });
     expect(likelyBoxelKind("d", 10)).toEqual({ kind: "normal", exact: PLACEMENT_EXACT_KNOWN_KIND });
     expect(likelyBoxelKind("f", 300)?.kind).toBe("scatter");
     // c, 128 to 255: 39 % scatter; a wrong guess still leaves half of them right.
@@ -163,11 +176,23 @@ describe("the two kinds of boxel", () => {
     expect(likelyBoxelKind("g", 5, [25, -20, 25900])).toEqual(sure("normal"));
     // The limits themselves, in the plane: 22,000 ly out and 4,000 ly out.
     expect(likelyBoxelKind("b", 200, [25.21875, 0, 25899.96875 - NORMAL_FROM_LY])).toEqual(sure("normal"));
-    expect(likelyBoxelKind("b", 200, [25.21875, 0, 25899.96875 - NORMAL_FROM_LY + 1])).toBeNull();
+    // Just inside 22,000 ly the zone decides (2026-11-30): b boxels 19,000-22,000 ly out are normal (0 of 51,368 scatter).
+    expect(likelyBoxelKind("b", 200, [25.21875, 0, 25899.96875 - NORMAL_FROM_LY + 1])).toEqual(sure("normal"));
     expect(likelyBoxelKind("b", 5, [25.21875, 0, 25899.96875 - SCATTER_WITHIN_LY + 1])).toEqual(sure("scatter"));
-    expect(likelyBoxelKind("b", 5, [25.21875, 0, 25899.96875 - SCATTER_WITHIN_LY])!.kind).toBe("normal");
-    // Between the two the crowding decides, as with no place given; height over the plane does not count.
-    expect(likelyBoxelKind("c", 200, [25, 3000, 25900 - 12000])).toEqual(likelyBoxelKind("c", 200));
+    // Just outside 4,000 ly the zone decides: b boxels 4,000-7,000 ly out are scatter for 89 % (the crowding alone: normal).
+    expect(likelyBoxelKind("b", 5, [25.21875, 0, 25899.96875 - SCATTER_WITHIN_LY])).toEqual({ kind: "scatter", exact: 0.99 * 0.89 });
+    // Between the two the zone decides with the crowding (stellarPlacement.ts ZONE_SCATTER), not the crowding alone:
+    // c 10,000-13,000 ly out listed to 200 is scatter for 19 % (the crowding alone said 39 %); height does not count.
+    expect(likelyBoxelKind("c", 200, [25, 3000, 25900 - 12000])).toEqual({ kind: "normal", exact: 0.99 * (0.81 + 0.19 / 2) });
+    expect(likelyBoxelKind("c", 200, [25, 3000, 25900 - 12000])).toEqual(likelyBoxelKind("c", 200, [25, -500, 25900 - 12000]));
+    // d 4,000-7,000 ly out: scatter (95 % listed to 200), where the crowding alone called it normal.
+    expect(likelyBoxelKind("d", 200, [25, 0, 25900 - 5000])).toEqual({ kind: "scatter", exact: 0.99 * (0.95 + 0.05 / 2) });
+    expect(likelyBoxelKind("d", 200)!.kind).toBe("normal");
+    // e 10,000-13,000 ly out: normal listed to 400 (11 % scatter), scatter listed to 800 (94 %).
+    expect(likelyBoxelKind("e", 400, [25, 0, 25900 - 11000])!.kind).toBe("normal");
+    expect(likelyBoxelKind("e", 800, [25, 0, 25900 - 11000])!.kind).toBe("scatter");
+    // b 7,000-10,000 ly out listed to 15: scatter for 44 %, a coin toss for b (a wrong kind leaves every system off).
+    expect(likelyBoxelKind("b", 15, [25, 0, 25900 - 8500])).toBeNull();
     expect(likelyBoxelKind("h", 5, [0, 0, 0])).toBeNull();
     expect(likelyBoxelKind("b", 2000, [0, 0, 0])).toEqual(sure("normal"));
   });
@@ -200,23 +225,33 @@ describe("a boxel's positions for the shortest order", () => {
     expect(s.checked).toBe(0);
     for (const [, name, x, y, z] of g) expect(s.positions.get(numberOf(name))).toEqual([x, y, z]);
     expect(boxelPositionSet("Nowhere EG-Y g", 21).positions.size).toBe(0);
-    // A boxel listed past the limit keeps to seen positions: the order's cost grows with the square.
-    expect(boxelPositionSet(prefix, PREDICT_MAX_NUMBER).positions.size).toBe(PREDICT_MAX_NUMBER + 1);
-    expect(boxelPositionSet(prefix, PREDICT_MAX_NUMBER + 1).positions.size).toBe(0);
+    // Mass code g has one kind: predicted to 5,000 (owner 2026-11-30, this boxel listed to 2,608; since 2026-12-01
+    // every mass code's reach); past it, seen only.
+    expect(boxelPositionSet(prefix, 1001).positions.size).toBe(1002);
+    expect(boxelPositionSet(prefix, PREDICT_MAX_NUMBER_G).positions.size).toBe(PREDICT_MAX_NUMBER_G + 1);
+    expect(boxelPositionSet(prefix, PREDICT_MAX_NUMBER_G + 1).positions.size).toBe(0);
+    expect(predictMaxNumber("d")).toBe(PREDICT_MAX_NUMBER);
   });
 
   it("a looked-up position wins over a prediction, and its address places the boxel", () => {
     const record = {
       prefix,
       fetchedAt: new Date().toISOString(),
-      systems: { 3: { id64: Number(g[3]![0]), pos: [1, 2, 3] } },
+      // g3 somewhere the dice do not put it; g0-g2 where they do (2026-11-30: g's seen positions must fit, 60 %).
+      systems: {
+        3: { id64: Number(g[3]![0]), pos: [1, 2, 3] },
+        ...Object.fromEntries([0, 1, 2].map((k) => [k, { pos: [g[k]![2], g[k]![3], g[k]![4]] }])),
+      },
     } as unknown as BoxelLookupRecord;
     setBoxelLookupSource((p) => (p === prefix ? record : null));
     const s = boxelPositionSet(prefix, 5);
     expect(s.positions.get(3)).toEqual([1, 2, 3]);
     expect(s.predicted.has(3)).toBe(false);
-    expect([...s.predicted].sort()).toEqual([0, 1, 2, 4, 5]);
+    expect([...s.predicted].sort()).toEqual([4, 5]);
     expect(s.positions.get(0)).toEqual([g[0]![2], g[0]![3], g[0]![4]]);
+    // One seen position, and the dice do not put it there: nothing predicted.
+    setBoxelLookupSource((p) => (p === prefix ? ({ ...record, systems: { 3: record.systems[3] } } as unknown as BoxelLookupRecord) : null));
+    expect(boxelPositionSet(prefix, 5).predicted.size).toBe(0);
   });
 
   it("reads a scatter boxel's kind from where he is, and guesses without", () => {
@@ -227,10 +262,10 @@ describe("a boxel's positions for the shortest order", () => {
     const sector = [0, 1, 2].map((i) => Math.floor((frame.origin[i]! + [49985, 40985, 24105][i]!) / 1280)) as [number, number, number];
     setBoxelSectorSource((s) => (boxel.startsWith(`${s} `) ? sector : null));
     const last = b.systems.length - 1;
-    // Nothing seen: a b boxel this small is nearly always normal, and here that guess is wrong.
+    // Nothing seen: a b boxel this small 13,000-16,000 ly out is normal for 91 %, and here that guess is wrong.
     const blind = boxelPositionSet(boxel, last);
     expect(blind.checked).toBe(0);
-    expect(blind.exact).toBeCloseTo(0.99 * 0.995, 6);
+    expect(blind.exact).toBeCloseTo(0.99 * 0.91, 6);
     expect(blind.positions.get(3)).not.toEqual(real(b.systems[3]!));
     // In its first system: one real position, and every other system is where the game put it.
     const there = boxelPositionSet(boxel, last, { name, pos: real(b.systems[0]!) });
@@ -285,15 +320,48 @@ describe("a boxel's positions for the shortest order", () => {
     expect(s.checked).toBe(0);
   });
 
+  it("takes an unvisited boxel's kind from the boxels of its sector he has flown (owner 2026-11-28)", () => {
+    // The real scatter b boxel of the golden file is the one flown; its neighbour in the same sector has no position
+    // of its own. Without the flown boxel the neighbour's kind is a crowding guess (normal: wrong here, §3m).
+    const b = golden.kinds.find((k) => k.code === "b" && k.kind === "scatter")!;
+    const frame = boxelFrame(b.systems[0]![0])!;
+    const parsed = parseBoxel(b.systems[0]![1])!;
+    const sector = [0, 1, 2].map((i) => Math.floor((frame.origin[i]! + [49985, 40985, 24105][i]!) / 1280)) as [number, number, number];
+    setBoxelSectorSource((s) => (s === parsed.sector ? sector : null));
+    const target = `${parsed.sector} ${parsed.prefix.endsWith("AA-A b") ? "BA-A" : "AA-A"} b`;
+    expect(target).not.toBe(parsed.prefix);
+    // Listed to 127, 13,000-16,000 ly out, the zone's guess is normal for 78 % (22 % of such b boxels are scatter).
+    expect(boxelPositionSet(target, 127).exact).toBeCloseTo(0.99 * 0.78, 6);
+    const flown = b.systems.map((r) => ({ n: numberOf(r[1]), address: Number(r[0]), pos: real(r) }));
+    setBoxelSeenEverywhereSource(() => ({ size: flown.length, systems: flown }));
+    const s = boxelPositionSet(target, 127);
+    expect(s.neighbours).toBe(1);
+    expect(s.checked).toBe(0);
+    // One boxel voting, b: right for 82.7 %, more than the zone's 78 %; a wrong kind leaves every system off.
+    expect(s.exact).toBeCloseTo(0.99 * 0.827, 6);
+    const scatter = predictBoxelPositions(s.frame!, 127, undefined, "scatter")!;
+    for (let n = 0; n <= 127; n++) expect(s.positions.get(n)).toEqual(scatter.get(n));
+    // Listed to 10 the zone's guess (normal for 91 % of such b boxels) beats one vote: it stays.
+    const sparse = boxelPositionSet(target, 10);
+    expect(sparse.neighbours).toBe(0);
+    expect(sparse.exact).toBeCloseTo(0.99 * 0.91, 6);
+    // The flown boxel itself keeps reading its kind from its own positions.
+    setBoxelFlownSource((p) => (p === parsed.prefix ? flown : []));
+    expect(boxelPositionSet(parsed.prefix, b.systems.length - 1).neighbours).toBe(0);
+    setBoxelSeenEverywhereSource(null);
+  });
+
   it("predicts nothing where the kind would be a coin toss", () => {
+    // With no place: 45.5 % of b boxels listed to 200 are scatter. (Where the boxel is, the zone tells more: above.)
+    expect(likelyBoxelKind("b", 200)).toBeNull();
     const b = golden.kinds.find((k) => k.code === "b")!;
     const frame = boxelFrame(b.systems[0]![0])!;
     const name = b.systems[0]![1];
     const boxel = name.slice(0, name.lastIndexOf("-") + 1);
     const sector = [0, 1, 2].map((i) => Math.floor((frame.origin[i]! + [49985, 40985, 24105][i]!) / 1280)) as [number, number, number];
     setBoxelSectorSource((s) => (boxel.startsWith(`${s} `) ? sector : null));
-    // Listed to 200: 45.5 % of such b boxels are scatter.
-    expect(boxelPositionSet(boxel, 200).predicted.size).toBe(0);
+    // Listed to 200, 13,000-16,000 ly out: the zone's guess, normal (17 % scatter).
+    expect(boxelPositionSet(boxel, 200).exact).toBeCloseTo(0.99 * 0.83, 6);
     // One real position settles it, however crowded.
     const there = boxelPositionSet(boxel, 200, { name, pos: real(b.systems[0]!) });
     expect(there.predicted.size).toBe(200);

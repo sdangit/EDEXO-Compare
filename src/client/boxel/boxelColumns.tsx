@@ -4,12 +4,25 @@
  * were.
  */
 import type { BoxelTableRowDTO, SavedBoxelDTO } from "@shared/boxel";
+import { AGE_PATH_TEXT } from "@shared/systemDice";
+import { scoopMark } from "@shared/predictedStarWords";
+import { planetOddsWords } from "@shared/planetOdds";
+import { ageClassLine } from "@shared/systemAgeClass";
+import { heliumRichWords } from "@shared/heliumRich";
 import { CopySystemButton } from "../CopySystemButton";
 import { Tooltip } from "../ui/Tooltip";
 import type { Column } from "../ui/DataTable";
 import { NOTABLE_SHORT } from "../boxelFilter";
-import { fromIndex, NOTABLE_LABEL, OTHER_STARS_SHOWN, predictedStarLabel } from "./boxelLabels";
+import {
+  fromIndex,
+  mainStarSortKey,
+  NOTABLE_LABEL,
+  oddsText,
+  OTHER_STARS_SHOWN,
+  predictedStarLabel,
+} from "./boxelLabels";
 import { Done } from "../ui/glyphs";
+import { fmtLyFull } from "@shared/format";
 
 export function boxelColumns({
   byId,
@@ -39,12 +52,20 @@ export function boxelColumns({
       key: "sys",
       label: "System",
       value: (r) => r.name,
-      render: (r) => (
-        <span className="boxel-sys">
-          {r.name}
-          <CopySystemButton system={r.name} />
-        </span>
-      ),
+      render: (r) =>
+        r.catalogue ? (
+          <span
+            className="boxel-sys dim"
+            title="This number belongs to a catalogue star (HIP, HR, Gliese …): it carries its catalogue name in the game, and no system is called by this boxel name"
+          >
+            <s>{r.name}</s> catalogue star
+          </span>
+        ) : (
+          <span className="boxel-sys">
+            {r.name}
+            <CopySystemButton system={r.name} />
+          </span>
+        ),
     },
     {
       key: "flown",
@@ -68,6 +89,10 @@ export function boxelColumns({
           >
             on route
           </span>
+        ) : r.catalogue ? (
+          <span className="dim" title="A real star named by its catalogue, not by this boxel: not counted as unflown">
+            catalogue
+          </span>
         ) : r.gap ? (
           <span
             className="dim"
@@ -80,11 +105,37 @@ export function boxelColumns({
         ),
     },
     {
+      key: "ly",
+      label: "Distance",
+      numeric: true,
+      title:
+        "Light years from where you are, again after every jump. ≈: seen nowhere (a route you plotted, your journals, Spansh), the position the system's address predicts. —: no position known",
+      // The CSV keeps the ≈; the sort goes by the light years alone.
+      value: (r) => (r.ly == null ? null : r.lyPredicted ? `≈ ${r.ly}` : r.ly),
+      sortValue: (r) => r.ly ?? null,
+      render: (r) =>
+        r.ly == null ? (
+          <span className="dim">—</span>
+        ) : r.lyPredicted ? (
+          <span className="boxel-from-index" title="Predicted from the system's address, not seen">
+            ≈ {lyText(r.ly)}
+          </span>
+        ) : (
+          <span>{lyText(r.ly)}</span>
+        ),
+    },
+    {
       key: "main",
       label: "Main star",
       title:
-        "Flown: the arrival star as you scanned it. Not flown: its class in the galaxy index (no luminosity). ≈: recorded nowhere, the class the system's address predicts",
-      value: (r) => r.mainStar ?? (r.predictedStar ? `≈ ${r.predictedStar.cls}` : null),
+        "Flown: the arrival star as you scanned it. Not flown: its class in the galaxy index (no luminosity). ≈: recorded nowhere, the class the system's address predicts (mass code a: no class, “not scoopable” where the address says so; mass codes f to h: the likeliest type with its share — Wolf-Rayet, Herbig, black hole, O, B — and a rare one that is not the likeliest). The dot after a predicted star: green scoopable (90 % and more of such stars), a green ring likely scoopable (half and more), a purple ring likely not, purple not scoopable (under 10 %)",
+      // The CSV: a prediction with odds lists them ("≈ Wolf-Rayet (WO) 61 %, B 20 %, …").
+      value: (r) =>
+        r.mainStar ??
+        (r.predictedStar
+          ? `≈ ${r.predictedStar.noScoop ? "not scoopable" : r.predictedStar.odds?.length ? oddsText(r.predictedStar) : (r.predictedStar.stage ?? r.predictedStar.cls)}${r.predictedStar.noScoop || !scoopMark(r.predictedStar) ? "" : ` · ${scoopMark(r.predictedStar)!.text}`}`
+          : null),
+      sortValue: mainStarSortKey,
       render: (r) => {
         const notOnSpansh =
           r.notOnSpansh && !r.from ? (
@@ -97,17 +148,55 @@ export function boxelColumns({
           ) : null;
         if (!r.mainStar && r.predictedStar) {
           const p = predictedStarLabel(r.predictedStar);
+          const scoop = scoopMark(r.predictedStar);
           return (
             <span>
               <span className="boxel-from-index" title={p.title}>
                 ≈ {p.text}
               </span>
+              {scoop ? (
+                <span
+                  className={`boxel-scoop-dot boxel-scoop-dot--${scoop.kind}`}
+                  title={scoop.title}
+                  role="img"
+                  aria-label={scoop.title}
+                />
+              ) : null}
               {notOnSpansh ? <> {notOnSpansh}</> : null}
             </span>
           );
         }
         return notOnSpansh ?? fromIndex(r, r.mainStar ?? "—");
       },
+    },
+    {
+      key: "birthMass",
+      label: "Birth mass",
+      numeric: true,
+      title:
+        "The arrival star's birth mass, solar masses, from the system's own dice (roll 0 within its mass code's band; mass code a: roll 1). What the star is by now goes by its age (Main star)",
+      value: (r) => r.dice?.birthMass ?? null,
+      render: (r) =>
+        r.dice ? (
+          <span className="boxel-from-index">{r.dice.birthMass >= 10 ? r.dice.birthMass.toFixed(1) : r.dice.birthMass.toFixed(2)}</span>
+        ) : (
+          <span className="dim">—</span>
+        ),
+    },
+    {
+      key: "agePath",
+      label: "Age",
+      title:
+        "How the system's age is made, from its own dice: window (the boxel's age window, shared by its systems), young (on its own dice), old (the window, made older)",
+      value: (r) => (r.dice ? AGE_PATH_TEXT[r.dice.path].short : null),
+      render: (r) =>
+        r.dice ? (
+          <span className="boxel-from-index" title={AGE_PATH_TEXT[r.dice.path].title}>
+            {AGE_PATH_TEXT[r.dice.path].short}
+          </span>
+        ) : (
+          <span className="dim">—</span>
+        ),
     },
     {
       key: "stars",
@@ -136,11 +225,23 @@ export function boxelColumns({
       label: "Bodies",
       numeric: true,
       title:
-        "Flown: bodies you scanned, of the count the FSS gave. Not flown: the bodies the galaxy index knows",
-      value: (r) => r.bodies?.total ?? r.bodies?.scanned ?? null,
+        "Flown: bodies you scanned, of the count the FSS gave. Not flown: the bodies the galaxy index knows. ≈: nothing known, how many bodies systems with its dice hold, and how often a gas giant (GG; marked when clearly likelier than the mass code's average). He-rich: the boxel's gas giants read enough helium that helium-rich gas giants are likely (your gas giant scans there, else EDAstro's)",
+      // The CSV keeps the ≈, the gas giant share and the helium mark; the sort goes by the count.
+      value: (r) =>
+        r.bodies?.total ??
+        r.bodies?.scanned ??
+        (r.planetOdds || r.heliumRich
+          ? [r.planetOdds ? planetOddsWords(r.planetOdds).csv : null, r.heliumRich ? heliumRichWords(r.heliumRich).csv : null]
+              .filter(Boolean)
+              .join(" · ")
+          : null),
+      sortValue: (r) => r.bodies?.total ?? r.bodies?.scanned ?? r.planetOdds?.bodies ?? null,
       render: (r) =>
         !r.bodies ? (
-          <span className="dim">—</span>
+          <>
+            {r.planetOdds ? <PlanetOddsCell odds={r.planetOdds} /> : r.heliumRich ? null : <span className="dim">—</span>}
+            {r.heliumRich ? <HeliumRichMark h={r.heliumRich} /> : null}
+          </>
         ) : r.bodies.scanned == null ? (
           fromIndex(r, String(r.bodies.total ?? "—"))
         ) : (
@@ -178,9 +279,17 @@ export function boxelColumns({
       key: "bio",
       label: "Biology",
       title:
-        "Flown: biology signals you saw and the species you logged, with what EDSM and Spansh recorded. Not flown: the galaxy index's records",
-      value: (r) => (r.bio ? r.bio.species.length * 1000 + (r.bio.signals ?? (r.bio.seen ? 1 : 0)) : null),
+        "Flown: biology signals you saw and the species you logged, with what EDSM and Spansh recorded. Not flown: the galaxy index's records. ≈: nothing recorded, how often a system on the same age path (its address says which) holds biology",
+      value: (r) =>
+        r.bio?.seen || r.bio?.species.length
+          ? r.bio.species.length * 1000 + (r.bio.signals ?? 1)
+          : r.bioOdds
+            ? r.bioOdds.chance
+            : r.bio
+              ? 0
+              : null,
       render: (r) => {
+        if (r.bioOdds && !r.bio?.seen && !r.bio?.species.length) return <BioOddsCell odds={r.bioOdds} />;
         if (!r.bio) return <span className="dim">—</span>;
         const signals = r.bio.signals ? `${r.bio.signals} signal${r.bio.signals === 1 ? "" : "s"}` : "";
         if (r.bio.species.length)
@@ -245,4 +354,59 @@ export function boxelColumns({
       },
     },
   ];
+}
+
+/** The Distance column: "here" in his own system, else whole light years past 100 (no kly: far rows must differ). */
+const lyText = (ly: number) => (ly < 1 ? "here" : fmtLyFull(ly));
+
+const THIRD_LABEL: Record<NonNullable<NonNullable<BoxelTableRowDTO["bioOdds"]>["third"]>, string> = {
+  light: "lightest third",
+  middle: "middle third",
+  heavy: "heaviest third",
+};
+
+const PATH_LABEL: Record<NonNullable<BoxelTableRowDTO["bioOdds"]>["path"], string> = {
+  A: "a system whose age comes from the boxel's window",
+  young: "a young system",
+  old: "an old system",
+};
+
+/** "≈ 10 · GG 38 %" for a system nobody has scanned: what systems with its dice hold (shared/planetOdds.ts). */
+function PlanetOddsCell({ odds }: { odds: NonNullable<BoxelTableRowDTO["planetOdds"]> }) {
+  const w = planetOddsWords(odds);
+  return (
+    <span className="boxel-from-index boxel-planet-odds" title={w.title}>
+      {w.bodies}{" "}
+      <span className={`boxel-planet-gg${w.likelier ? " boxel-planet-gg--likelier" : ""}`}>{w.gasGiants}</span>
+    </span>
+  );
+}
+
+/** "He-rich 32 %" after the planet odds: a boxel whose gas giants read enough helium (shared/heliumRich.ts). */
+function HeliumRichMark({ h }: { h: NonNullable<BoxelTableRowDTO["heliumRich"]> }) {
+  const w = heliumRichWords(h);
+  return (
+    <span className={`boxel-from-index boxel-helium-rich${h.ggShare >= 0.5 ? " boxel-helium-rich--likely" : ""}`} title={w.title}>
+      {w.text}
+    </span>
+  );
+}
+
+/** "≈ 5 %" for a system nobody has recorded biology in: the share of systems on its age path that hold some. */
+function BioOddsCell({ odds }: { odds: NonNullable<BoxelTableRowDTO["bioOdds"]> }) {
+  const pct = (x: number) => `${(x * 100).toFixed(x < 0.1 ? 1 : 0)} %`;
+  const ratio = odds.average > 0 ? odds.chance / odds.average : 1;
+  const star = odds.third ? `, its arrival star born among the ${THIRD_LABEL[odds.third]} of its mass code` : "";
+  const title =
+    `Nothing recorded here. By its address it is ${PATH_LABEL[odds.path]}${star}: ${pct(odds.chance)} of such systems hold a body with biology, ` +
+    `against ${pct(odds.average)} for every system of this mass code (Spansh's galaxy dump).` +
+    (odds.boxel
+      ? ` Sharpened by ${odds.boxel.systems} system${odds.boxel.systems === 1 ? "" : "s"} of this boxel you scanned whole: boxels hold biology alike (${odds.boxel.change >= 0 ? "+" : "−"}${(Math.abs(odds.boxel.change) * 100).toFixed(1)} points).`
+      : "") +
+    (odds.age ? ` ${ageClassLine(odds.age)}` : "");
+  return (
+    <span className={`boxel-from-index${ratio >= 1.3 ? " boxel-bio-likelier" : ""}`} title={title}>
+      ≈ {pct(odds.chance)}
+    </span>
+  );
 }

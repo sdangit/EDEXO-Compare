@@ -6,7 +6,7 @@
  * with the fuel and the FSD's health the plan expects where it has them (EDEXO's plans; Spansh's routes have neither).
  */
 import type { ReactNode } from "react";
-import { FlaskConical, Fuel, Zap } from "lucide-react";
+import { Check, FlaskConical, Fuel, X, Zap } from "lucide-react";
 import { fmtLy } from "@shared/format";
 import { CopySystemButton } from "../CopySystemButton";
 import type { NeutronMark } from "./neutronMarks";
@@ -21,6 +21,8 @@ export type LiveStop = NeutronMark & {
   /** A plan's: the light years from the hop before (else worked out from the positions). */
   distanceLy?: number;
   address?: number;
+  /** A predicted neutron star nobody has logged (server/predictedNeutrons.ts): how likely it is one, 0-1. */
+  chance?: number;
 };
 
 type Pt = { x: number; y: number; z: number };
@@ -35,6 +37,7 @@ export function NeutronHopTable<H extends LiveStop>({
   fsdWarn = 0.8,
   worth,
   reach,
+  verdict,
 }: {
   hops: H[];
   /** The first hop listed: 0 for a whole plan, the one after the stop reached for the stops ahead. */
@@ -47,6 +50,13 @@ export function NeutronHopTable<H extends LiveStop>({
   worth?: (h: H) => ReactNode;
   /** More for a supercharged jump's title: how far the ship reaches there. */
   reach?: (h: H) => string;
+  /**
+   * "Real neutron: ✓ ✗" on the predicted stops from hop `from` on, in place of the Spansh line (owner, 2026-11-30:
+   * "an option to exclude it from the list if its not neutron and replot without it. Instead of 'not on Spansh:
+   * Nobody reported it' - Show a 'Real Neutron:' 'Checkmark' 'X'"). `state`: found one (true), not one (false), or not
+   * yet (null). Absent: no buttons.
+   */
+  verdict?: { from?: number; state: (h: H) => boolean | null; onVerdict: (h: H, neutron: boolean) => void };
 }) {
   const rows = hops.slice(from);
   const fuel = rows.some((h) => h.jumpsLeft != null);
@@ -70,7 +80,11 @@ export function NeutronHopTable<H extends LiveStop>({
           const isNext = i === next;
           const cls = [h.kind === "waypoint" ? "is-waypoint" : "", isNext ? "is-next" : ""].filter(Boolean).join(" ");
           const more = reach ? ` ${reach(h)}` : "";
-          const w = worth?.(h);
+          // A predicted stop nobody has logged: the Spansh line would only say so; the verdict stands in its place.
+          const predicted = h.chance != null && h.address != null;
+          const w = predicted ? null : worth?.(h);
+          const asked = predicted && verdict && i >= (verdict.from ?? 0);
+          const found = asked ? verdict.state(h) : null;
           return (
             <tr key={`${h.name}-${i}`} className={cls || undefined}>
               <td>{i}</td>
@@ -80,6 +94,39 @@ export function NeutronHopTable<H extends LiveStop>({
                 </button>{" "}
                 <CopySystemButton system={h.name} />
                 {isNext ? <span className="dim"> · next</span> : null}
+                {h.chance != null ? (
+                  <span
+                    className="g3d-neutron-predicted"
+                    title={`A predicted neutron star nobody has logged: ${Math.round(h.chance * 100)} % sure. When you fly the route, EDEXO checks it as you target it in the galaxy map and plots again without it if it is not one.`}
+                  >
+                    {" "}≈ neutron {Math.round(h.chance * 100)} %
+                  </span>
+                ) : null}
+                {asked ? (
+                  <small className="g3d-neutron-worth g3d-neutron-verdict">
+                    Real neutron:{" "}
+                    <button
+                      type="button"
+                      className={`g3d-linkbtn g3d-neutron-yes${found === true ? " is-on" : ""}`}
+                      title="It is a neutron star (the game's galaxy map shows it): noted for EDEXO's predictions"
+                      aria-label="Real neutron star"
+                      aria-pressed={found === true}
+                      onClick={() => verdict!.onVerdict(h, true)}
+                    >
+                      <Check className="g3d-neutron-ico" aria-hidden="true" />
+                    </button>{" "}
+                    <button
+                      type="button"
+                      className={`g3d-linkbtn g3d-neutron-no${found === false ? " is-on" : ""}`}
+                      title="It is not a neutron star: noted for EDEXO's predictions, left out, and the route plotted again without it"
+                      aria-label="Not a neutron star"
+                      aria-pressed={found === false}
+                      onClick={() => verdict!.onVerdict(h, false)}
+                    >
+                      <X className="g3d-neutron-ico" aria-hidden="true" />
+                    </button>
+                  </small>
+                ) : null}
                 {w ? <small className="g3d-neutron-worth">{w}</small> : null}
                 {h.refuel ? (
                   <span
@@ -147,7 +194,20 @@ export function NeutronHopTable<H extends LiveStop>({
 }
 
 /** The stops ahead on the route being flown, when it is not the plan in the drawer's table. */
-export function NeutronLiveStops({ hops, at, onFocus, fsdWarn }: { hops: LiveStop[]; at: number; onFocus: (p: Pt) => void; fsdWarn?: number }) {
+export function NeutronLiveStops({
+  hops,
+  at,
+  onFocus,
+  fsdWarn,
+  verdict,
+}: {
+  hops: LiveStop[];
+  at: number;
+  onFocus: (p: Pt) => void;
+  fsdWarn?: number;
+  /** "Real neutron: ✓ ✗" on the predicted stops ahead. */
+  verdict?: { state: (h: LiveStop) => boolean | null; onVerdict: (h: LiveStop, neutron: boolean) => void };
+}) {
   const ahead = hops.length - 1 - at;
   if (ahead <= 0) return null;
   return (
@@ -155,7 +215,14 @@ export function NeutronLiveStops({ hops, at, onFocus, fsdWarn }: { hops: LiveSto
       <p className="g3d-panel__note">
         <strong>{ahead}</strong> stop{ahead === 1 ? "" : "s"} ahead of {hops.length - 1} on the route being flown
       </p>
-      <NeutronHopTable hops={hops} from={at + 1} next={at + 1} onFocus={onFocus} fsdWarn={fsdWarn} />
+      <NeutronHopTable
+        hops={hops}
+        from={at + 1}
+        next={at + 1}
+        onFocus={onFocus}
+        fsdWarn={fsdWarn}
+        {...(verdict ? { verdict: { from: at + 1, ...verdict } } : {})}
+      />
     </div>
   );
 }

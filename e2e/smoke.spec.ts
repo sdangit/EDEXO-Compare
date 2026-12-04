@@ -970,8 +970,20 @@ test("galaxy 3D: a galaxy tab let go behind another tab opens where it was, as i
   await page.evaluate(() => (window as unknown as { __galaxy: G }).__galaxy.lookAt(-1500, 0, 22500, 900));
   const before = await camera();
   await page.locator(".tab-strip__tab").first().click();
-  await page.clock.fastForward("11:00");
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __galaxy?: G }).__galaxy == null)).toBe(true);
+  /*
+    TabSlot sets its release timer in an effect once the tab is behind. One jump of 11 minutes right after the click
+    could come before that effect, leaving the timer on real time (the poll timed out once in three suite runs,
+    2026-11-25), so the clock moves a minute at a time until the map has let go.
+  */
+  await expect
+    .poll(
+      async () => {
+        await page.clock.fastForward("01:00");
+        return page.evaluate(() => (window as unknown as { __galaxy?: G }).__galaxy == null);
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
   await page.locator(".tab-strip__tab", { hasText: "Galaxy" }).first().click();
   await ready();
   expect(await camera()).toEqual(before);
@@ -1129,6 +1141,9 @@ test("galaxy 3D: the Filter drawer lights the systems that have what was ticked"
     await drawer.getByLabel("Search the filters").fill("neutron");
     await drawer.locator("fieldset", { hasText: "Any star in the system" }).getByLabel("Neutron star").check();
     await expect.poll(count, { timeout: 30_000 }).toBeLessThan(stratum);
+    // Not none: a traits file made for another bio-index matched nothing, and "fewer than Stratum" let it pass
+    // (2026-11-25).
+    expect(await count()).toBeGreaterThan(0);
     await page.screenshot({ path: `${OUT}/galaxy-3d-filter.png` });
     /*
       Owner, 2026-10-04: removed the plant from its chip, ticked main star O, and the map still lit the
@@ -1222,6 +1237,22 @@ test("galaxy 3D: NavRoute — Next is the plotted route with EDSM checks, Previo
     }));
     await route.fulfill({ response: res, json: body });
   });
+  /*
+    The server reads its route log once per profile (navRouteLog.ts ensureLoaded), and the galaxy tests before this
+    one have loaded it by now, so the file written above is not read again (it passed run alone, failed in the
+    suite). The log's answer for this route is given here too, as /api/navroutes sends it.
+  */
+  await page.route("**/api/navroutes", (route) =>
+    route.fulfill({
+      json: {
+        formatVersion: 1,
+        routes: [{ at, from: "Sol", to: "Hole C", systems: [1, 2, 3, 4] }],
+        systems: plotted,
+        last: plotted.map((s) => s.address),
+        checking: null,
+      },
+    }),
+  );
   await page.setViewportSize({ width: 1400, height: 820 });
   await page.goto("/?screen=galaxy");
   type G = { stats: () => { phase: string } };
@@ -1715,7 +1746,7 @@ test("phone hud: chips and the portrait layout", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/hud-overlay.html?phone=1");
-  await expect(page.locator(".phone-chip:not(.phone-chip--fs)")).toHaveCount(10); // one per section: Colonize the 9th (1.3.0), Ship the 10th
+  await expect(page.locator(".phone-chip:not(.phone-chip--fs)")).toHaveCount(11); // one per section: Colonize the 9th (1.3.0), Ship the 10th, Carrier the 11th
   await expect(page.locator(".phone-chip--fs")).toHaveCount(1);
   await expect(page.locator("body")).toHaveClass(/phone/);
   await page.screenshot({ path: `${OUT}/hud-phone.png`, fullPage: true });
@@ -1869,25 +1900,38 @@ test("my discoveries: the bodies table exports as CSV", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("boxels: Plan a boxel by name, filter its systems, and the screen fits a phone", async ({ page }) => {
+test("boxels: Add a boxel by any system of it, filter its systems, and the screen fits a phone", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/");
   await expect(page.locator(".body-pane")).toBeVisible({ timeout: 60_000 });
   await openFromMenu(page, "Boxel");
   const screen = page.locator(".boxel-screen");
   await expect(screen).toBeVisible();
-  // The fixture system has a catalogue name: no boxel to be in.
-  await expect(screen.getByRole("button", { name: /^Current boxel/ })).toBeDisabled();
-  await screen.getByLabel("Last system #").fill("9");
-  await screen.getByLabel(/^Plan a boxel/).fill("Eol Prou PX-T d3-5");
-  await screen.getByRole("button", { name: "Plan: PX-T d3" }).click();
+  // One field since the 2026-11-05 redesign. Empty, Add takes the boxel you are in; the fixture system has a
+  // catalogue name, so there is none to take.
+  await expect(screen.getByRole("button", { name: "Add", exact: true })).toBeDisabled();
+  await screen.getByLabel(/^Add a boxel/).fill("Eol Prou PX-T d3-5");
+  await screen.getByRole("button", { name: "Add PX-T d3" }).click();
   await expect(screen.locator(".boxel-side__item", { hasText: "PX-T d3" })).toBeVisible();
-  await expect(screen.locator(".disc-table tbody tr", { hasText: "Eol Prou PX-T d3-" })).toHaveCount(10);
-  // One search bar, and what it looks at.
+  /*
+    The boxel runs from -0 to the highest system anyone knows of (the galaxy index, when this machine has one) or
+    the one pasted, whichever is higher, so the length depends on local data: at least -0 .. -5. The table may draw
+    only the rows in view; aria-rowcount (header + rows) counts them all.
+  */
+  const table = screen.locator(".disc-table");
+  await expect(table.locator("tbody tr", { hasText: "Eol Prou PX-T d3-5" }).first()).toBeVisible();
+  const total = Number(await table.getAttribute("aria-rowcount")) - 1;
+  expect(total).toBeGreaterThanOrEqual(6);
+  // One search bar, and what it looks at. "d3-5" also takes -50 .. -59, -500 .. -599 … when the boxel is that long.
   await screen.getByRole("button", { name: "What the search looks at" }).click();
   await page.getByRole("option", { name: "System name" }).click();
-  await screen.getByLabel("Filter by system name").fill("d3-7");
-  await expect(screen.locator(".disc-table tbody tr", { hasText: "Eol Prou PX-T d3-" })).toHaveCount(1);
+  await screen.getByLabel("Filter by system name").fill("d3-5");
+  const expected = Array.from({ length: total }, (_, n) => String(n)).filter((n) => n.startsWith("5")).length;
+  await expect(table).toHaveAttribute("aria-rowcount", String(expected + 1));
+  await expect(screen.locator(".boxel-filter")).toContainText(
+    `${expected.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}`,
+  );
+  await expect(table.locator("tbody tr", { hasText: "Eol Prou PX-T d3-5" }).first()).toBeVisible();
   await page.screenshot({ path: `${OUT}/boxels.png` });
   // A phone: cards, and no sideways scroll.
   await page.setViewportSize({ width: 390, height: 844 });

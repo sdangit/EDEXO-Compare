@@ -425,6 +425,7 @@ describe("predicted stars in the Boxels table (star predictor step E, 2026-11-24
     const likely = { cls: "F", right: 0.94, alive: 0.8, likely: true };
     const scan = { starType: "F", stellarMass: 1.2, temperature: 6500 };
     const asked: [string, [number, unknown][]][] = [];
+    const knownAsked: [number, string][][] = [];
     const t = boxelTable({
       boxels: [{ id: "a", prefix: "Eol Prou AB-C d1-", end: 3, skipped: [], boxel: "AB-C d1", sector: "Eol Prou" } as never],
       index: null,
@@ -441,12 +442,39 @@ describe("predicted stars in the Boxels table (star predictor step E, 2026-11-24
       }),
       routed: [{ name: "Eol Prou AB-C d1-2", starClass: "N" }],
       arrival: (addr) => (addr === 11 ? scan : null),
-      stars: (b, scans) => {
+      stars: (b, scans, known) => {
         asked.push([b.prefix, [...scans]]);
+        knownAsked.push([...known]);
         return new Map([0, 1, 2, 3].map((n) => [n, likely]));
       },
     });
     expect(asked).toEqual([["Eol Prou AB-C d1-", [[0, scan]]]]);
+    // What a plotted route recorded of its main stars (owner 2026-11-30: star types).
+    expect(knownAsked).toEqual([[[2, "N"]]]);
+    // And a Spansh look-up: its main stars show the boxel's age window to mass codes f to h.
+    const lookedUp: [number, string][][] = [];
+    boxelTable({
+      boxels: [{ id: "a", prefix: "Eol Prou AB-C d1-", end: 5, skipped: [], boxel: "AB-C d1", sector: "Eol Prou" } as never],
+      index: null,
+      visited: [],
+      speciesName: (id) => id,
+      routed: [{ name: "Eol Prou AB-C d1-2", starClass: "N" }],
+      lookup: () =>
+        ({
+          fetchedAt: "2026-11-30T00:00:00Z",
+          complete: true,
+          systems: {
+            "2": { id64: 98, mainStar: "Neutron Star", otherStars: [], starClasses: ["N"], bodyCount: 1, notables: [], bodyTypes: [], species: [] },
+            "4": { id64: 99, mainStar: "Black Hole", otherStars: [], starClasses: ["H"], bodyCount: 1, notables: [], bodyTypes: [], species: [] },
+          },
+        }) as never,
+      stars: (_b, _scans, known) => {
+        lookedUp.push([...known]);
+        return null;
+      },
+    });
+    // The look-up's words win over the route's for the same system.
+    expect(lookedUp).toEqual([[[2, "Neutron Star"], [4, "Black Hole"]]]);
     expect(t.rows.map((r) => [r.n, r.mainStar, r.predictedStar ?? null, r.starClasses])).toEqual([
       [0, "F5 V", null, ["F"]],
       [1, "F5 V", null, ["F"]],
@@ -462,5 +490,110 @@ describe("predicted stars in the Boxels table (star predictor step E, 2026-11-24
       stars: () => null,
     });
     expect(none.rows.every((r) => r.predictedStar === undefined)).toBe(true);
+    expect(none.starChecks).toBeUndefined();
+  });
+
+  it("gives a system not flown and with no biology recorded its age path's chance of biology (owner 2026-11-28)", async () => {
+    const { boxelTable } = await import("../src/server/boxel.js");
+    const odds = { chance: 0.0508, path: "young" as const, average: 0.0325 };
+    const asked: number[] = [];
+    const t = boxelTable({
+      boxels: [{ id: "a", prefix: "Eol Prou AB-C d1-", end: 2, skipped: [], boxel: "AB-C d1", sector: "Eol Prou" } as never],
+      index: null,
+      visited: [[11, "Eol Prou AB-C d1-0"]],
+      speciesName: (id) => id,
+      journal: () => ({
+        mainStar: "F5 V",
+        otherStars: [],
+        starClasses: ["F"],
+        bodies: { scanned: 1, total: 1 },
+        notables: [],
+        bodyTypes: [],
+        bio: { signals: 0, species: [] },
+      }),
+      bioOdds: () => (n) => {
+        asked.push(n);
+        return odds;
+      },
+    });
+    // Flown systems speak for themselves; the rest get the chance, sharpened by his one system scanned whole (no
+    // biology there): weight 1 / (1 + 16) in mass code d (shared/bioByAgePath.ts sharpenBioByBoxel).
+    const sharpened = { ...odds, chance: 0.0478, boxel: { systems: 1, change: -0.003 } };
+    expect(t.rows.map((r) => [r.n, r.bioOdds ?? null])).toEqual([
+      [0, null],
+      [1, sharpened],
+      [2, sharpened],
+    ]);
+    expect(asked).toEqual([1, 2, 0]);
+    // No address known for the boxel: nothing to read the path from.
+    const none = boxelTable({
+      boxels: [{ id: "a", prefix: "Eol Prou AB-C d1-", end: 1, skipped: [], boxel: "AB-C d1", sector: "Eol Prou" } as never],
+      index: null,
+      visited: [],
+      speciesName: (id) => id,
+      bioOdds: () => null,
+    });
+    expect(none.rows.every((r) => r.bioOdds === undefined)).toBe(true);
+  });
+
+  it("carries the check of those predictions against his scans, per boxel", async () => {
+    const { boxelTable } = await import("../src/server/boxel.js");
+    const scan = { starType: "F", stellarMass: 1.2, temperature: 6500 };
+    const miss = { n: 0, predicted: { cls: "G", right: 0.94, alive: 0.85 }, real: "F" };
+    const saved = (id: string, prefix: string) => ({ id, prefix, end: 1, skipped: [], boxel: "AB-C d1", sector: "Eol Prou" }) as never;
+    const t = boxelTable({
+      boxels: [saved("a", "Eol Prou AB-C d1-"), saved("b", "Eol Prou AB-C d2-"), saved("c", "Eol Prou AB-C d3-")],
+      index: null,
+      visited: [[11, "Eol Prou AB-C d1-0"], [12, "Eol Prou AB-C d2-0"]],
+      speciesName: (id) => id,
+      arrival: () => scan,
+      stars: () => new Map(),
+      // Nothing to check in the second boxel; the third has no scan and is not asked.
+      starCheck: (b, scans) => (b.id === "a" ? { checked: scans.size, right: 0, misses: [miss] } : b.id === "c" ? { checked: 9, right: 9, misses: [] } : null),
+    });
+    expect(t.starChecks).toEqual([{ boxelId: "a", checked: 1, right: 0, misses: [miss] }]);
+  });
+
+  it("gives each system with a position its distance from him, marking a predicted one (owner 2026-11-30)", async () => {
+    const { boxelTable } = await import("../src/server/boxel.js");
+    const saved = (id: string, prefix: string, end: number) =>
+      ({ id, prefix, end, skipped: [], boxel: "AB-C d1", sector: "Eol Prou" }) as never;
+    const asked: string[] = [];
+    const sets: Record<string, { positions: Map<number, readonly [number, number, number]>; predicted: Set<number> }> = {
+      a: {
+        positions: new Map([
+          [0, [10, 20, 30]],
+          [1, [13, 24, 30]],
+          [3, [10, 20, 130.04]],
+        ]),
+        predicted: new Set([3]),
+      },
+    };
+    const input = {
+      boxels: [saved("a", "Eol Prou AB-C d1-", 3), saved("b", "Eol Prou AB-C d2-", 1)],
+      index: null,
+      visited: [[11, "Eol Prou AB-C d1-0"]] as [number, string][],
+      speciesName: (id: string) => id,
+      positions: (b: { id: string }) => {
+        asked.push(b.id);
+        return sets[b.id] ?? null;
+      },
+    };
+    const t = boxelTable({ ...input, here: [10, 20, 30] });
+    // Where he is: 0; a seen position: 5 ly; no position: none; a predicted one: to a tenth, marked.
+    expect(t.rows.map((r) => [r.boxelId, r.n, r.ly ?? null, r.lyPredicted ?? false])).toEqual([
+      ["a", 0, 0, false],
+      ["a", 1, 5, false],
+      ["a", 2, null, false],
+      ["a", 3, 100, true],
+      ["b", 0, null, false],
+      ["b", 1, null, false],
+    ]);
+    expect(asked).toEqual(["a", "b"]);
+    // Where he is not known: no distances, and the positions are not worked out at all.
+    asked.length = 0;
+    const away = boxelTable({ ...input, here: null });
+    expect(away.rows.every((r) => r.ly === undefined && r.lyPredicted === undefined)).toBe(true);
+    expect(asked).toEqual([]);
   });
 });

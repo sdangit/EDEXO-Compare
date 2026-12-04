@@ -69,6 +69,11 @@ licence ([`data/LICENSE-DATA.txt`](data/LICENSE-DATA.txt)). The EDAstro-derived 
 - `data/rarity/body-share.json` — the rarity tiers, from the Spansh galaxy dump's bodies with EDSM's
   and EDAstro's codex;
 - `src/shared/nspModelData.ts` — region and star-type averages for the phenomena prediction;
+- `data/boxel/boxel-helium.bin` — the boxels whose gas giants read 29.5 % helium or more, from
+  EDAstro's `metallicity.csv`; and the helium-rich shares in `src/shared/heliumRich.ts`, measured on
+  the same file;
+- `data/boxel/h-boxels.bin` — each sector's h boxel, its highest system number taken from EDAstro's
+  `sector-list-H-mass.csv` where that is higher than Spansh's (the rest from Spansh's galaxy dump);
 - `data/galaxy/bio-index.bin` — the galaxy map's index of systems with recorded biology: the species
   EDAstro's `codex-data.csv` has in each system, joined with the systems Spansh's galaxy dump shows
   with biological signals (a separate download from the app's `galaxy-index` release; not in this
@@ -108,7 +113,8 @@ profiles themselves (`data/species/*/exomastery/`), `data/exomastery/body-type-p
 tables measured on it: `data/exomastery/eddn-temperature-range.json` (the temperatures each species really
 reaches), `colour-star-never.json` (colour stars a species is never found under), `measured-exclusions.json`
 (conditions a species is never found in), `outlier-register.json` and the Encyclopedia's bands
-(`species-bands.json`). Anything derived from it
+(`species-bands.json`), and `data/boxel/boxel-replaced.bin` (the boxels whose scanned heavy arrival stars show
+that they are replaced by small ones, which the Boxels screen reads for the boxels round them). Anything derived from it
 that this project ships is part of the project's data and is under the data licence (CC BY-NC-SA 3.0,
 [`data/LICENSE-DATA.txt`](data/LICENSE-DATA.txt)), unless CMDR Bravada Cadelanne states other terms,
 in which case theirs apply. Thank you for keeping it running.
@@ -151,10 +157,19 @@ rules. None of its source is in EDEXO (it is GPL-3.0; EDEXO is not): the code he
 from this project's own measurements on Spansh's galaxy dump, and is tested against real system positions.
 
 The predicted arrival star of a system nobody has recorded (`src/shared/stellarClass.ts`) is rolled on the same
-dice. What those rolls do to the star (its birth mass, the factor on its temperature, the class limits) was
-measured by this project on the star scans commanders sent to EDDN over one year and on Spansh's galaxy dump; the
-temperature per birth mass (`src/shared/stellarBaseTemperature.ts`) is a table of middle values from those EDDN
-scans. It is tested against real stars in Spansh's dump.
+dice. What those rolls do to the star (its birth mass, the factor on its temperature, the class limits, the
+system's age and what the star is at that age) was measured by this project on the star scans commanders sent to
+EDDN over one year and on Spansh's galaxy dump; the temperature per birth mass
+(`src/shared/stellarBaseTemperature.ts`) is a table of middle values from those EDDN scans, and the main-sequence
+lengths young systems are rolled with (`src/shared/stellarYoungModulus.ts`) were read off them. It is tested
+against real stars in Spansh's dump and in those scans.
+
+### Catalogue systems — the Intergalactic Astronomical Union's publications ([github.com/Intergalactic-Astronomical-Union/publications](https://github.com/Intergalactic-Astronomical-Union/publications))
+
+`data/boxel/boxel-catalogue.bin` holds the address and position of 143,105 catalogue systems (real stars such as
+FF Aquilae B, which hold a system number in their boxel), taken from the `catalog_systems.csv` this project
+published into the public domain (Unlicense). The predicted boxel positions place the systems after a catalogue
+star from where it really is (`src/server/boxelCatalogue.ts`). Credit is given though none is required.
 
 ### Ship outlines — the HUD's Ship section
 

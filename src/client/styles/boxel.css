@@ -317,12 +317,60 @@
   flex-wrap: wrap;
   gap: 0.25rem;
 }
+/* The scoop mark after a predicted arrival star (docs/plan-01122026-queue.md item 2): his star-dot colours
+   (system-card.css), smaller and in the line; a ring for a likely answer. */
+.boxel-scoop-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-left: 0.4em;
+  border-radius: 50%;
+  vertical-align: middle;
+  box-sizing: border-box;
+}
+.boxel-scoop-dot--fuel {
+  background: #4fd46a;
+  box-shadow: 0 0 4px rgba(79, 212, 106, 0.6);
+}
+.boxel-scoop-dot--fuel-likely {
+  border: 2px solid #4fd46a;
+}
+.boxel-scoop-dot--none-likely {
+  border: 2px solid #a36bff;
+}
+.boxel-scoop-dot--none {
+  background: #a36bff;
+  box-shadow: 0 0 4px rgba(163, 107, 255, 0.55);
+}
 .boxel-from-index {
   color: var(--text-dim);
 }
 .boxel-from-index .boxel-notable {
   color: inherit;
   font-weight: 600;
+}
+/* A system whose age path makes biology clearly likelier than the mass code's average (owner 2026-11-28). */
+.boxel-from-index.boxel-bio-likelier {
+  color: var(--accent);
+}
+/* An unscanned system's planet odds: the bodies its dice give, and the gas giant share (owner 2026-12-01). */
+.boxel-planet-odds {
+  white-space: nowrap;
+}
+.boxel-planet-gg {
+  font-size: var(--fs-xs);
+}
+.boxel-planet-gg--likelier {
+  color: var(--accent);
+}
+/* The helium mark after the planet odds (owner 2026-12-01): a boxel whose gas giants read enough helium. */
+.boxel-helium-rich {
+  margin-left: 0.4em;
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.boxel-helium-rich--likely {
+  color: var(--accent);
 }
 
 /* One search bar and what it searches (owner, 2026-10-05). */

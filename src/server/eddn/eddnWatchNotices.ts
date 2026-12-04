@@ -1,0 +1,123 @@
+/**
+ * EDDN watch, step 3's wiring (docs/plan-01122026-eddn-watch.md §3.4-3.5): what the watch hears (server/eddn/eddnWatch.ts)
+ * through his rules (shared/eddnWatchRules.ts) and the hourly cap, into the bell's list (server/notices.ts kind "eddn").
+ * A body is asked again each time news of it arrives (its signals after its scan), and each rule tells of it once:
+ * the notice ids are remembered.
+ */
+import {
+  eddnBodyFinds,
+  eddnCodexFinds,
+  EddnFindGate,
+  DEFAULT_EDDN_WATCH_PREFS,
+  type EddnFind,
+  type EddnWatchPrefsDTO,
+  type Pos,
+} from "../../shared/eddnWatchRules.js";
+import type { CustomBodyRule } from "../../shared/customBodyRules.js";
+import { existsSync, readFileSync } from "node:fs";
+import { writeFileAtomic } from "../atomicWrite.js";
+import type { WatchBody } from "./watchBodies.js";
+import type { WatchEvent } from "./watchEvents.js";
+
+export interface EddnWatchNoticeSink {
+  prefs(): { eddnWatch?: EddnWatchPrefsDTO; customRules?: CustomBodyRule[] };
+  announceEddn(f: EddnFind): boolean;
+  /** True when the bell has already told of this rule + subject (it is not told again, so it takes no hourly slot). */
+  knowsEddn?(f: EddnFind): boolean;
+  announceEddnHeldBack(h: { ruleKey: string; label: string; count: number; hour: string }, perHour: number): boolean;
+}
+
+export interface EddnWatchNotices {
+  onBody(b: WatchBody): void;
+  onCodex(e: Extract<WatchEvent, { kind: "codex" }>): void;
+  /** Tell the held-back counts of an hour that has closed, even if no find came after it. */
+  tick(): void;
+  /** The last finds that reached the bell, newest first (the Options panel's list; kept across restarts). */
+  finds(): EddnFind[];
+}
+
+/** How many finds the list keeps (plan §3.5). */
+export const EDDN_FINDS_MAX = 500;
+
+export function createEddnWatchNotices(opts: {
+  notices: EddnWatchNoticeSink;
+  /** Where he is (light years); null when not known. */
+  here: () => Pos | null;
+  /** A codex token's English name, else null. */
+  codexName?: (token: string) => string | null;
+  /** Something new in the bell's list: send it to the clients. */
+  push: () => void;
+  now?: () => number;
+  /** Where the finds list is kept (`edexo-eddn-finds.json` beside the notices); none: memory only. */
+  filePath?: string;
+}): EddnWatchNotices {
+  const gate = new EddnFindGate(opts.now);
+  let list: EddnFind[] = [];
+  if (opts.filePath && existsSync(opts.filePath)) {
+    try {
+      const j = JSON.parse(readFileSync(opts.filePath, "utf8")) as { finds?: unknown };
+      if (Array.isArray(j.finds))
+        list = j.finds.filter((f): f is EddnFind => !!f && typeof f === "object" && typeof (f as EddnFind).ruleKey === "string").slice(0, EDDN_FINDS_MAX);
+    } catch {
+      /* a list that cannot be read starts empty: it is a convenience, the notices are the record */
+    }
+  }
+  const keep = (f: EddnFind) => {
+    list.unshift(f);
+    if (list.length > EDDN_FINDS_MAX) list.length = EDDN_FINDS_MAX;
+    if (!opts.filePath) return;
+    try {
+      writeFileAtomic(opts.filePath, `${JSON.stringify({ finds: list })}\n`, "utf8");
+    } catch {
+      /* best effort */
+    }
+  };
+  const prefs = () => opts.notices.prefs().eddnWatch ?? DEFAULT_EDDN_WATCH_PREFS;
+  const ctx = () => ({ here: opts.here(), customRules: opts.notices.prefs().customRules ?? [], codexName: opts.codexName });
+  const tell = (finds: EddnFind[]) => {
+    const p = prefs();
+    // Repeats of what already reached the bell (more news of the same body, another commander's codex entry for the
+    // same thing) are dropped before the cap: otherwise they fill the rule's hour and hold back real new finds.
+    const known = opts.notices.knowsEddn;
+    const fresh = known ? finds.filter((f) => !known.call(opts.notices, f)) : finds;
+    if (!fresh.length) return;
+    const { pass, heldBack } = gate.admit(fresh, p.perHour);
+    let added = false;
+    for (const f of pass) {
+      if (!opts.notices.announceEddn(f)) continue;
+      added = true;
+      keep(f);
+    }
+    for (const h of heldBack) added = opts.notices.announceEddnHeldBack(h, p.perHour) || added;
+    if (added) opts.push();
+  };
+  return {
+    onBody(b) {
+      const p = prefs();
+      if (!p.on) return;
+      const finds = eddnBodyFinds(
+        { key: b.key, systemId64: b.systemId64, system: b.system, body: b.body, pos: b.pos, scan: b.scan, bio: b.bio, at: b.lastAt, software: b.software },
+        p,
+        ctx(),
+      );
+      if (finds.length) tell(finds);
+    },
+    onCodex(e) {
+      const p = prefs();
+      if (!p.on) return;
+      const finds = eddnCodexFinds(
+        { systemId64: e.systemId64, system: e.system, bodyId: e.bodyId, body: e.body, pos: e.pos, token: e.token, name: e.name, at: e.at, software: e.software },
+        p,
+        ctx(),
+      );
+      if (finds.length) tell(finds);
+    },
+    tick() {
+      const p = prefs();
+      let added = false;
+      for (const h of gate.close()) added = opts.notices.announceEddnHeldBack(h, p.perHour) || added;
+      if (added) opts.push();
+    },
+    finds: () => list,
+  };
+}

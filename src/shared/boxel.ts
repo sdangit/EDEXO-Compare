@@ -7,6 +7,10 @@
  * The mass code (the letter, a to h) says how big the boxel's cube is and, roughly, what its stars are.
  */
 import type { NotableKind } from "./notices.js";
+import type { SystemDiceDTO } from "./systemDice.js";
+import type { PlanetOdds } from "./planetOdds.js";
+import type { HeliumRichDTO } from "./heliumRich.js";
+import type { SystemAgeClass } from "./systemAgeClass.js";
 
 export interface BoxelName {
   sector: string;
@@ -107,20 +111,114 @@ export interface BoxelDTO {
 }
 
 /**
- * The arrival star a system's address predicts (shared/stellarClass.ts; owner, 2026-11-24): not seen by anyone, and
- * the class the star has if it is still on the main sequence.
+ * The arrival star a system's address predicts (shared/stellarClass.ts; owner, 2026-11-24): not seen by anyone.
+ * The class is the one the star has while it is itself. What it is by now goes by the system's age, which is known
+ * for a young system of mass code d or e (its own dice) and, for the others, once his scans have shown the boxel's
+ * age window; with it the star's stage is told, without it only how often such a star is still itself.
  */
+/** A prediction answers to every Star type filter key its {@link PredictedStarDTO.odds} give this share or more. */
+export const ODDS_FILTER_FROM = 0.05;
+
 export interface PredictedStarDTO {
-  /** M, K, G, F, A, B or O. */
+  /**
+   * Mass codes d and e: how young the system is by its dice and its boxel's age window (shared/systemAgeClass.ts):
+   * very young systems hold far fewer planets and less biology; the Bodies and Biology cells read it.
+   */
+  ageClass?: SystemAgeClass;
+  /**
+   * L, M, K, G, F, A, B or O: the class while the star is itself. With {@link noScoop}: "L/T/Y", the classes it most
+   * likely has (which one is not told).
+   */
   cls: string;
-  /** Of the arrival stars still on the main sequence, the share whose class such a prediction gets right, as measured. */
+  /**
+   * Mass code a: no class is told, only that the star is not scoopable (shared/stellarClass.ts `notScoopableShare`);
+   * `right` is how often that holds.
+   */
+  noScoop?: true;
+  /**
+   * How often the answer shown is right, as measured: the class (of the stars that are still themselves) when no
+   * `stage` is told, else the stage.
+   */
   right: number;
-  /** The share of this mass code's arrival stars that are still on the main sequence; the rest are something else. */
-  alive: number;
+  /**
+   * No `stage` told: how often the star is still itself. With no age known, the share of this mass code's arrival
+   * stars that are (the rest are dead stars, giants, small stars in their place, T Tauri stars); with the age
+   * known (`aged`), the share of "still itself" answers that are right.
+   */
+  alive?: number;
   /** Right for under 95 %: shown as likely, not as predicted. */
   likely?: boolean;
   /** One of his own scans in the boxel showed the boxel's temperature factor, which sharpens every other star's. */
   sharpened?: boolean;
+  /**
+   * What the answer stands on besides the address. The system's age: its own dice (a young system), the boxel's
+   * age window from his scans ("base"), or every window a boxel at its height can have ("height": under 1,000 ly
+   * from the galaxy's plane the disc's, from there the old boxels' wide one). Or the boxel replacing such stars at
+   * any age: his scans in the boxel show it ("kind"), the boxels round it do (other commanders' scans or his:
+   * "near"), or its place does (this close to Sol or to the galaxy's centre: "place").
+   */
+  aged?: "dice" | "base" | "height" | "kind" | "near" | "place";
+  /**
+   * The age says the star is no longer itself: a small star in its place, a giant, a white dwarf, a neutron star,
+   * or (mass code e) a neutron star or black hole. Or the boxel replaces such stars: by small ones, and in mass code
+   * e by young T Tauri stars ("tTauri"). Or (owner 2026-11-30: every star type a prediction) a Herbig Ae/Be star
+   * (its own roll, mass codes e to h), a Wolf-Rayet star (mass code h) or a black hole (mass codes f to h), as the
+   * likeliest of {@link odds}.
+   */
+  stage?: "small" | "giant" | "whiteDwarf" | "neutron" | "collapsed" | "tTauri" | "herbig" | "wolfRayet" | "blackHole";
+  /**
+   * Mass codes b and c, a young system (its age on its own dice): the share still a T Tauri star is in {@link odds}
+   * (shared/stellarClass.ts YOUNG_T_TAURI), and the cell and hover text name it.
+   */
+  youngTTauri?: true;
+  /**
+   * What the star may be, as measured for stars like it (docs/boxel-star-placement-23112026.md §3z): Star type
+   * filter keys (shared/galaxyTraits.ts STAR_CLASSES: "W", "AeBe", "C", "H", "O", "B", "SG" …) with their shares,
+   * likeliest first, none under 1 %. Absent where the class or stage above is the whole answer.
+   */
+  odds?: { key: string; share: number }[];
+  /**
+   * The likeliest subtype, in the game's words: a Wolf-Rayet's ("WO", "WC", "WN", "WNC") or a mass code d giant's
+   * ("CN", "M giant", "K giant").
+   */
+  sub?: string;
+  /**
+   * Mass code h, young path: the share of such system numbers the game leaves out (they are listed but are no
+   * system), about one in eight (§3v).
+   */
+  gone?: number;
+  /**
+   * Mass codes f to h: what the boxel's known systems on path A or old show of its age window, which {@link odds}
+   * stand on: their stars alive, dead (a black hole or neutron star among them), both ("mixed"), or only other stars
+   * ("small": K, M, T Tauri …, a boxel that replaces its stars); "none": no such system known, so the odds are those of
+   * every such boxel. Absent for the other mass codes.
+   */
+  ageSeen?: "alive" | "dead" | "mixed" | "small" | "none";
+  /**
+   * The ages the system can have (from the windows its boxel can have) give more than one answer: the share that
+   * give this one. Absent when they all do.
+   */
+  chance?: number;
+  /** With `aged` "height" (or a window narrowed by one scan): which kind of window, the disc's or the wide one. */
+  window?: "disc" | "wide";
+  /**
+   * How often such a star can be scooped (O, B, A, F, G, K, M, giants included), 0 to 1, as measured
+   * (shared/scoopShare.ts): the Boxels table's scoop mark.
+   */
+  scoop?: number;
+}
+
+/**
+ * The star predictions of one boxel checked against his own scans (server/boxelStars.ts `boxelStarCheck`): of the
+ * systems whose arrival star he scanned, how many would have been predicted right from his other scans in the
+ * boxel, and the misses. `real`: the star's class while it is the one the system was born with, else "small",
+ * "giant", "whiteDwarf", "neutron", "blackHole", "tTauri", "herbig" or "other".
+ */
+export interface BoxelStarCheckDTO {
+  boxelId: string;
+  checked: number;
+  right: number;
+  misses: { n: number; predicted: PredictedStarDTO; real: string }[];
 }
 
 /**
@@ -182,6 +280,11 @@ export interface SavedBoxelDTO {
   predicted?: number;
   predictedExact?: number;
   predictedChecked?: number;
+  /**
+   * With no real position of its own, how many other boxels of its sector (flown or plotted) the kind was taken from
+   * (server/boxelPositions.ts; absent: not taken that way).
+   */
+  predictedNeighbours?: number;
   orderLy?: number;
   numericLy?: number;
 }
@@ -233,11 +336,20 @@ export interface BoxelTableRowDTO {
    * without gaps for mass codes a-g (h boxels have gaps), so it exists — nobody has recorded it yet.
    */
   gap?: boolean;
+  /**
+   * Its number is a catalogue star's (data/boxel/boxel-catalogue.bin: a real star, HIP / HR / Gliese ..., named by
+   * its catalogue): no system carries this boxel name in the game, and the dice odds do not apply to it. Found on
+   * the owner's test flight 2026-12-02: 10 of 38 "unlogged" numbers were these, 10/10 in the table.
+   */
+  catalogue?: boolean;
   /** The boxel was looked up on Spansh and this system is not there: undiscovered, as far as anyone uploaded. */
   notOnSpansh?: boolean;
   /** "K5 V" from a scan, "K" from the index or the jump. */
   mainStar: string | null;
-  /** No main star recorded anywhere: the one its address predicts. Never part of `starClasses` (the filter). */
+  /**
+   * No main star recorded anywhere: the one its address predicts. Never part of `starClasses`: the Star type filter
+   * asks it on its own (client/boxelFilter.ts), so a recorded class is never confused with a predicted one.
+   */
   predictedStar?: PredictedStarDTO;
   otherStars: string[];
   /** STAR_CLASSES keys of every star, main first (the Star type filter). */
@@ -249,6 +361,43 @@ export interface BoxelTableRowDTO {
   bodyTypes: string[];
   /** Biology signals (null: not counted), whether any were seen, and the species logged there. */
   bio: { signals: number | null; seen: boolean; species: string[] } | null;
+  /**
+   * Not flown and no biology recorded: how often a system on the same age path, with an arrival star born as heavy
+   * (thirds of the mass code), holds biology, by its address (shared/bioByAgePath.ts), with the mass code's average;
+   * absent for mass codes f to h.
+   */
+  bioOdds?: {
+    chance: number;
+    path: "A" | "young" | "old";
+    third?: "light" | "middle" | "heavy";
+    average: number;
+    /** Sharpened by the boxel's systems he scanned whole (shared/bioByAgePath.ts sharpenBioByBoxel). */
+    boxel?: { systems: number; change: number };
+    /** Moved by how young the system is (shared/systemAgeClass.ts bioOddsByAge). */
+    age?: SystemAgeClass;
+  };
+  /**
+   * Not flown and no bodies known: what systems with its dice hold (shared/planetOdds.ts; owner 2026-12-01: "build
+   * the odds hints"), with the mass code's average.
+   */
+  planetOdds?: PlanetOdds;
+  /**
+   * Not flown and no bodies known, in a boxel whose gas giants read 29.5 % helium or more (his scans there, else
+   * EDAstro's): how often such a system has a helium-rich gas giant (shared/heliumRich.ts; owner 2026-12-01).
+   */
+  heliumRich?: HeliumRichDTO;
+  /**
+   * The system's dice (shared/systemDice.ts; owner 2026-12-01: "Birth mass / age columns"): its arrival star's birth
+   * mass and how its age is made, from its address; the Boxels table's optional columns.
+   */
+  dice?: SystemDiceDTO;
+  /**
+   * Light years from where he is (owner 2026-11-30: a "distance from you" column), to a tenth: from the system's seen
+   * position (a route he plotted, his journals, a Spansh look-up, a catalogue star) or, with `lyPredicted`, the one its
+   * address predicts (shared/stellarPlacement.ts). Absent when neither is known, or where he is is not.
+   */
+  ly?: number;
+  lyPredicted?: true;
 }
 
 export interface BoxelTableDTO {
@@ -260,6 +409,8 @@ export interface BoxelTableDTO {
   noIndex: boolean;
   /** The ticked boxels looked up on Spansh: when, and whether every page was read. */
   lookups: { boxelId: string; fetchedAt: string; complete: boolean; systems: number; highest: number }[];
+  /** The star predictions checked against his scans, for the ticked boxels where any could be. */
+  starChecks?: BoxelStarCheckDTO[];
 }
 
 /**

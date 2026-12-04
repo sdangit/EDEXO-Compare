@@ -7,6 +7,18 @@ export interface NeutronLiveDTO {
   total: number;
   /** The stop to fly to next (on the clipboard), the jumps to it and whether the first one is supercharged. */
   next: string | null;
+  /**
+   * The next stop is a predicted neutron star nobody has logged, not yet checked: how likely it is one, 0-1 (owner,
+   * 2026-11-29: "the % of how sure EDEXO is that its a neutron star").
+   */
+  nextChance?: number;
+  /**
+   * A predicted stop the game showed not to be a neutron star (its star class from FSDTarget or StartJump; null: he
+   * flagged it): the route is planned again without it. Shown until the next jump.
+   */
+  notNeutron?: { name: string; starClass: string | null };
+  /** The game plotted more jumps to the next stop than the plan has for it (neutronJumpGuard.ts), until the next jump. */
+  plotTooLong?: { name: string; game: number; planned: number };
   nextJumps: number;
   nextBoosted: boolean;
   /** The ship is in the stop reached last (not between two stops). */

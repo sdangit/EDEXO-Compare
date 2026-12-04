@@ -20,7 +20,11 @@ export function BoxelOrderLine({ b }: { b: SavedBoxelDTO }) {
   const unplaced = order.length - placed;
   const suffix = b.prefix.slice(b.prefix.lastIndexOf(" ") + 1);
   const shown = order.slice(0, Math.min(placed, SHOWN));
-  const starShown = shown.find((o) => o.star)?.star;
+  const stars = shown.flatMap((o) => (o.star ? [o.star] : []));
+  // How many stars like each unaged one are something else by now: by mass code, and for d and e by the boxel's height
+  // and the system's age path too, so the stops may differ.
+  const elsewise = stars.filter((p) => !p.aged).map((p) => Math.max(1, Math.round((1 - (p.alive ?? 1)) * 100)));
+  const [fewest, most] = [Math.min(...elsewise), Math.max(...elsewise)];
   if (!placed)
     return (
       <p className="boxel-order dim">
@@ -43,7 +47,7 @@ export function BoxelOrderLine({ b }: { b: SavedBoxelDTO }) {
             {o.star ? (
               <span className="dim" title={predictedStarLabel(o.star).title}>
                 {" "}
-                ({predictedStarLabel(o.star).text})
+                ({predictedStarLabel(o.star).short})
               </span>
             ) : null}
             {o.ly != null ? (
@@ -79,17 +83,26 @@ export function BoxelOrderLine({ b }: { b: SavedBoxelDTO }) {
             ? `The boxel's kind was read from ${b.predictedChecked.toLocaleString("en-US")} real ${b.predictedChecked === 1 ? "position" : "positions"}: such predictions are exact for ${Math.round(b.predictedExact * 100)} % of systems.`
             : b.predictedExact >= 0.98
               ? `Such predictions are exact for ${Math.round(b.predictedExact * 100)} % of systems.`
-              : `No real position in this boxel is known yet, so its kind is a guess: exact for about ${Math.round(b.predictedExact * 100)} % of systems in a mass code ${suffix.replace(/\d+-?$/, "")} boxel this crowded, about half the boxel off for the rest. Flying into the boxel or plotting a route to one of its systems settles it.`}{" "}
+              : b.predictedNeighbours
+                ? `No real position in this boxel is known yet, so its kind is taken from ${b.predictedNeighbours.toLocaleString("en-US")} ${b.predictedNeighbours === 1 ? "boxel" : "boxels"} of its sector you have flown or plotted (neighbouring boxels share it): exact for about ${Math.round(b.predictedExact * 100)} % of systems. Flying into the boxel or plotting a route to one of its systems settles it.`
+                : `No real position in this boxel is known yet, so its kind is a guess: exact for about ${Math.round(b.predictedExact * 100)} % of systems in a mass code ${suffix.replace(/\d+-?$/, "")} boxel this crowded, about half the boxel off for the rest. Flying into the boxel or plotting a route to one of its systems settles it.`}{" "}
           A plotted route or a Spansh look-up replaces a prediction.{" "}
         </span>
       ) : null}
-      {starShown ? (
+      {stars.length ? (
         <span className="dim">
-          A letter in brackets is the arrival star the system's address predicts, if it is still on the main sequence
-          (about {Math.max(1, Math.round((1 - starShown.alive) * 100))} % in this mass code are something else by now)
-          {shown.some((o) => o.star?.likely)
-            ? "; a ? marks a likely one: scan one arrival star of this boxel and the rest gets sharper"
+          A letter in brackets is the arrival star the system's address predicts
+          {elsewise.length
+            ? `, if it is still on the main sequence (${fewest === most ? `about ${fewest} %` : `${fewest} to ${most} %`} of such stars are something else by now)`
             : ""}
+          {stars.some((p) => p.stage)
+            ? `; N, WD, giant and small are what the star is by now (neutron star, white dwarf, giant, a small star in its place)${stars.some((p) => p.stage === "tTauri") ? ", TTS a young T Tauri star in its place" : ""}`
+            : ""}
+          {stars.some((p) => p.likely && !p.stage)
+            ? "; a ? marks a likely one: scan one arrival star of this boxel and the rest gets sharper"
+            : stars.some((p) => p.likely)
+              ? "; a ? marks a likely one"
+              : ""}
           .{" "}
         </span>
       ) : null}

@@ -22,6 +22,15 @@ export interface LiveRouteView {
   /** A Spansh fleet carrier route: the carrier's jumps move it on, and the stop is pasted in the carrier's route. */
   carrier?: boolean;
   progress?: RouteProgressDTO;
+  /** The next stop is a predicted neutron star, not yet checked: how likely it is one (0-1). */
+  nextChance?: number;
+  /** Jumps to the next stop, and whether the first is supercharged: past one supercharged jump it is plotted. */
+  nextJumps?: number;
+  nextBoosted?: boolean;
+  /** A predicted stop the game showed not to be a neutron star (null class: flagged), until the next jump. */
+  notNeutron?: { name: string; starClass: string | null };
+  /** The game plotted more jumps to the next stop than the plan has (neutronJumpGuard.ts), until the next jump. */
+  plotTooLong?: { name: string; game: number; planned: number };
 }
 
 export function LiveRouteBanner({ view, onStop }: { view: LiveRouteView; onStop: () => void }) {
@@ -32,13 +41,31 @@ export function LiveRouteBanner({ view, onStop }: { view: LiveRouteView; onStop:
         {view.next ? (
           <>
             , next <strong>{view.next}</strong>{" "}
+            {view.nextChance != null
+              ? `(a predicted neutron star, ${Math.round(view.nextChance * 100)} % sure: checked when you target it) `
+              : ""}
             {view.carrier
               ? "(on the clipboard when your carrier arrives: paste it in the carrier's galaxy map; F6 copies it again)"
-              : "(on the clipboard: target it in the galaxy map, don't plot to it; F6 copies it again)"}
+              : (view.nextJumps ?? 1) > 1
+                ? `(on the clipboard: ${view.nextBoosted ? "supercharge, then " : ""}plot to it in the galaxy map, ${view.nextJumps} jumps; F6 copies it again)`
+                : "(on the clipboard: target it in the galaxy map, don't plot to it; F6 copies it again)"}
           </>
         ) : null}
         .
       </p>
+      {view.notNeutron ? (
+        <p className="g3d-panel__note g3d-panel__note--warn">
+          {view.notNeutron.name}{" "}
+          {view.notNeutron.starClass ? `is not a neutron star (class ${view.notNeutron.starClass})` : "was flagged as not a neutron star"}:
+          the route is plotted again without it.
+        </p>
+      ) : null}
+      {view.plotTooLong ? (
+        <p className="g3d-panel__note g3d-panel__note--warn">
+          The game plots {view.plotTooLong.game} jumps to {view.plotTooLong.name}; the plan has {view.plotTooLong.planned}.
+          Set the galaxy map to fastest routes, or check the ship&apos;s jump range (cargo, modules).
+        </p>
+      ) : null}
       {view.replanning ? (
         <p className="g3d-panel__note">
           {view.replanWhy ? `${view.replanWhy[0]!.toUpperCase()}${view.replanWhy.slice(1)}` : "Off the route"}: re-plotting from where

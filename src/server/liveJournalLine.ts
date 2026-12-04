@@ -12,6 +12,8 @@ import type { AchievementWatch } from "./achievementNotices.js";
 import type { NeutronLive, Here } from "./neutronLive.js";
 import type { NeutronReplanner } from "./neutronReplan.js";
 import type { NeutronFuelWatch } from "./neutronFuelWatch.js";
+import type { JumpGuard } from "./neutronJumpGuard.js";
+import { onPredictedStarLine } from "./neutronPredictedCheck.js";
 import type { BoxelRun } from "./boxelRun.js";
 import type { SavedBoxelsService } from "./savedBoxels.js";
 import type { SessionLog } from "./sessionLog.js";
@@ -44,6 +46,7 @@ export type LiveJournalLineDeps = {
   neutronLive: NeutronLive;
   neutronReplanner: NeutronReplanner;
   neutronFuelWatch: NeutronFuelWatch;
+  neutronJumpGuard: JumpGuard;
   shipHere: () => Here;
   boxelRun: BoxelRun;
   savedBoxels: SavedBoxelsService;
@@ -51,6 +54,8 @@ export type LiveJournalLineDeps = {
   unknownExobio: Offer;
   backupService: OnEvent;
   gamePresence: OnEvent;
+  /** The procgen checks (procgenChecks.ts): a system he leaves is checked and written. */
+  procgenChecks: { departed(addr: number): void };
   push: () => void;
 };
 
@@ -73,7 +78,15 @@ export function createLiveJournalLine(d: LiveJournalLineDeps): (line: JournalLin
       // Read before apply() closes the run: the tracker files an Analyse under the run's body too.
       const ownLine = store.ownBodyForAnalyse(line);
       d.achievementWatch.prime();
+      const leaving = store.currentSystemAddress;
       store.applyLive(line);
+      // Left a system (a jump, his carrier's jump): its procgen check, off the line's path.
+      if (
+        (line.event === "FSDJump" || line.event === "CarrierJump") &&
+        leaving != null &&
+        store.currentSystemAddress !== leaving
+      )
+        setImmediate(() => d.procgenChecks.departed(leaving));
       for (const a of d.achievementWatch.check()) {
         if (
           notices.announceAchievement(
@@ -100,7 +113,11 @@ export function createLiveJournalLine(d: LiveJournalLineDeps): (line: JournalLin
         // A run can end on a jump (its last system flown): the HUD line says so.
         if (store.boxelCopied) store.boxelCopied.run = d.savedBoxels.runId() != null;
       }
+      // A predicted neutron stop's star class, as the game names it on targeting or at the countdown.
+      onPredictedStarLine(line, { neutronLive, replanner: d.neutronReplanner });
       d.neutronFuelWatch.onLine(line);
+      // The route held to the ship's range and to the game's own plot (neutronJumpGuard.ts).
+      d.neutronJumpGuard.onLine(line);
       const footFix = journalLineFix(store, side.status);
       ingestExoOrganicJournalLine(store, ownLine, footFix, d.projectRoot, getCachedSpeciesDatabase());
       d.sessionLog.record(line, store, getCachedPrices());
