@@ -10,7 +10,8 @@ import type { FinderHit } from "@shared/finder";
 import { SystemBookmarkButton } from "../BookmarkButton";
 import { showPickedSystem } from "../tabs/tabStore";
 import { CopySystemButton } from "../CopySystemButton";
-import { ExpeditionBoxelCard, targetLabelOf } from "../ExpeditionDrawer";
+import { targetLabelOf } from "../ExpeditionDrawer";
+import { ExpeditionBoxelCard } from "../ExpeditionBoxelCard";
 import type { Selection } from "./engineTypes";
 import { FinderHitCard } from "./FinderHitCard";
 import { PredictedStar } from "./PredictedStar";
@@ -21,6 +22,7 @@ import { neutronStopLine } from "./neutronMarks";
 import { extraPoint, navPoint, type MapLookups } from "./pointLookup";
 import { whyLit, type WhyLitContext } from "./whyLit";
 import { sendJson } from "../http";
+import { starTypePhrase } from "@shared/starTypeNames";
 
 export interface SelectionPanelContext extends MapLookups, WhyLitContext {
   go: (g: { x: number; y: number; z: number }, distance: number, sel?: Selection) => void;
@@ -119,6 +121,8 @@ export function selectionPanel(selection: Selection | null, ctx: SelectionPanelC
         b={b}
         species={!!expField?.species}
         targetLabel={targetLabelOf(expField?.target)}
+        target={expField?.target ?? null}
+        visitShare={expField?.visitShare ?? 0}
         ship={route?.position ?? null}
         inPlan={expPlanKeys.includes(b.key)}
         onTogglePlan={() =>
@@ -172,7 +176,7 @@ export function selectionPanel(selection: Selection | null, ctx: SelectionPanelC
           {ns.name} <CopySystemButton system={ns.name} />
         </h2>
         <p className="g3d-panel__meta">
-          {ns.starClass ? `${ns.starClass} star · ` : ""}
+          {ns.starClass ? `${starTypePhrase(ns.starClass)} · ` : ""}
           {ns.tag ?? (ns.visited ? "visited" : "on your plotted route, not visited yet")}
         </p>
         {!ns.starClass ? (

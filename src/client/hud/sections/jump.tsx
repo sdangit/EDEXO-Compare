@@ -1,10 +1,13 @@
-import { Fragment, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { FlaskConical, Zap } from "lucide-react";
 import type { HudSnapshot } from "../types";
 import { api, esc } from "../core";
 import { pref } from "../theme";
 import { FuelPump, Head, type HudSection } from "../parts";
 import { liveProgressShort } from "@shared/routeProgress";
+import { fsdPercent } from "@shared/fsdWear";
+import { isGiantStarType, starTypeLabel, starTypeShort } from "@shared/starTypeNames";
+import { scoopableStarType } from "@shared/stellarScoop";
 
 /* ============================================================== Next jump ==================== */
 /*
@@ -23,8 +26,11 @@ export function starKind(cls: string | null | undefined): { kind: string; label:
       note: "Black hole — no scoop, drop out early",
     };
   if (c === "N") return { kind: "neutron", label: "Neutron star", note: "Neutron star — jet cone boost, no scoop" };
+  // Giants and supergiants scoop like their letter (shared/stellarScoop.ts scoopableStarType); named in words.
+  const raw = String(cls);
+  if (isGiantStarType(raw) && scoopableStarType(raw)) return { kind: "scoop", label: starTypeLabel(raw), note: "Scoopable" };
   if (/^[KGBFOAM]$/.test(c)) return { kind: "scoop", label: c + " class", note: "Scoopable" };
-  return { kind: "noscoop", label: c, note: "Not scoopable" };
+  return { kind: "noscoop", label: isGiantStarType(raw) ? starTypeLabel(raw) : c, note: "Not scoopable" };
 }
 
 type JumpTarget = NonNullable<HudSnapshot["jumpTarget"]> & {
@@ -125,15 +131,22 @@ function NextBoxel({ d }: { d: HudSnapshot }) {
 /*
   The hunt (owner 2026-11-24, plan-1.4.0 §6.2: "the same list on the 3D map and the HUD"): the last whole-galaxy hunt
   started in the galaxy map's Expedition drawer, its best boxel from where the ship is now (/api/expedition/hunt).
-  Shown only once a hunt was run; asked once per system and every two minutes, so a new hunt shows without a jump.
+  Shown only once a hunt was run; asked once per system and every 30 seconds, so a new or stopped hunt shows without
+  a jump (owner 2026-12-04: the line stayed after the plan was cleared).
 */
 type Hunt = { label: string; boxel: { name: string; distanceLy: number; matches: number; spansh?: { known: number; found?: number } } | null };
-const HUNT_EVERY_MS = 120_000;
+const HUNT_EVERY_MS = 30_000;
 const hunt: { key: string | null; at: number; value: Hunt | null } = { key: null, at: 0, value: null };
 const huntListeners = new Set<() => void>();
 let huntRev = 0;
-function askHunt(key: string): void {
-  if (!key || (key === hunt.key && Date.now() - hunt.at < HUNT_EVERY_MS)) return;
+/**
+ * Asks again for a new system, or when the snapshot's hunt revision moved (started or stopped: owner 2026-12-04, the
+ * line stayed after "Stop the HUD hunt"), or after HUNT_EVERY_MS (a second of slack, so a timer tick is never
+ * skipped by a few milliseconds).
+ */
+function askHunt(system: string, rev: number): void {
+  const key = `${system}|${rev}`;
+  if (!system || (key === hunt.key && Date.now() - hunt.at < HUNT_EVERY_MS - 1_000)) return;
   hunt.key = key;
   hunt.at = Date.now();
   fetch(api("/api/expedition/hunt"), { cache: "no-store" })
@@ -155,9 +168,15 @@ function NextHunt({ d }: { d: HudSnapshot }) {
     () => huntRev,
   );
   const key = d.currentSystemAddress != null ? String(d.currentSystemAddress) : "";
+  const rev = d.huntRev ?? 0;
   useLayoutEffect(() => {
-    askHunt(key);
+    askHunt(key, rev);
   });
+  // A HUD that is not redrawn (nothing new in the journal) still asks again now and then.
+  useEffect(() => {
+    const t = setInterval(() => askHunt(key, rev), HUNT_EVERY_MS);
+    return () => clearInterval(t);
+  }, [key, rev]);
   const h = hunt.value;
   const b = h?.boxel ?? null;
   return (
@@ -189,7 +208,7 @@ function BoxelCopied({ d }: { d: HudSnapshot }) {
           {c.source === "neutron" ? (
             <>
               {" "}
-              <span className="jump__copied-run">· neutron route: target it, don't plot</span>
+              <span className="jump__copied-run">· neutron route: {reachText(d.neutronLive, c.name)}</span>
             </>
           ) : c.run ? (
             <>
@@ -208,6 +227,19 @@ function BoxelCopied({ d }: { d: HudSnapshot }) {
   is — scoop the system's own star, supercharge — and the stop after (on the clipboard). The game plots the normal
   jumps between two stops itself; "scoop on the way" when they are more than a tank.
 */
+/*
+  How to reach the route's next stop in the galaxy map (owner, 2026-12-04: "we need to SHOW the person that he needs to
+  plot route instead of targeting, because right now its not clear at all"): more than one jump away (a first stop
+  several normal jumps off, or past one supercharged jump) it must be plotted, or the game has nothing to fly; one jump
+  away it is targeted, not plotted (the game can refuse a full-range plot on a part tank: Spansh's advice, 2026-10-28).
+  The clipboard line said "target it, don't plot" for every stop, also for a first stop 5 jumps away (his Sirius →
+  Nova Aquila No 3 with no charge).
+*/
+export function reachText(n: HudSnapshot["neutronLive"], name?: string): string {
+  const jumps = n && !n.done && n.next && (name == null || n.next === name) ? n.nextJumps : 1;
+  return jumps > 1 ? "plot a route to it (" + jumps + " jumps), don't just target it" : "target it, don't plot";
+}
+
 /* "Use Jumponium" (1.2.16): the FSD injections planned for the stretch to the next stop, one per normal jump. */
 const INJECT_NAME: Record<string, string> = { basic: "Basic", standard: "Standard", premium: "Premium" };
 
@@ -241,7 +273,7 @@ function NeutronLive({ d }: { d: HudSnapshot }) {
     todo.push(
       <span key="notneutron" className="jump__neutron-do jump__neutron-do--warn">
         {n.notNeutron.name}{" "}
-        {n.notNeutron.starClass ? "is not a neutron star (class " + n.notNeutron.starClass + ")" : "flagged as not a neutron star"}
+        {n.notNeutron.starClass ? "is not a neutron star (class " + starTypeShort(n.notNeutron.starClass) + ")" : "flagged as not a neutron star"}
         : re-plotted without it
       </span>,
     );
@@ -292,6 +324,27 @@ function NeutronLive({ d }: { d: HudSnapshot }) {
         >
           <Zap className="jump__ico" aria-hidden="true" />
           Supercharge here, then target (don't plot)
+        </span>
+      ),
+    );
+  // No supercharge here: still say how to reach the next stop, plotted or targeted (owner, 2026-12-04).
+  if (!n.superchargeHere && n.next && !n.carrier)
+    todo.push(
+      n.nextJumps > 1 ? (
+        <span
+          key="reach"
+          className="jump__neutron-do jump__neutron-do--plot"
+          title={"The next stop is " + n.nextJumps + " jumps away: paste it in the galaxy map and click Plot route. Set target alone gives the game one jump, which cannot reach it."}
+        >
+          {"Plot route to it (" + n.nextJumps + " jumps), not Set target"}
+        </span>
+      ) : (
+        <span
+          key="reach"
+          className="jump__neutron-do"
+          title="The next stop is one jump away: target it in the galaxy map, don't plot to it (the game can refuse to plot a full-range jump on a part tank)"
+        >
+          Target it (one jump), don't plot
         </span>
       ),
     );
@@ -400,7 +453,7 @@ function FsdHealth({ d }: { d: HudSnapshot }) {
   if (!f || (!f.warn && !d.neutronLive)) return <div className="jump__fsd" data-f="fsd" hidden />;
   return (
     <div className={"jump__fsd" + (f.warn ? " jump__fsd--warn" : "")} data-f="fsd">
-      <span className="jump__neutron-k">FSD</span> {(f.estimate ? "~" : "") + Math.round(f.health * 100) + " %"}
+      <span className="jump__neutron-k">FSD</span> {(f.estimate ? "~" : "") + fsdPercent(f.health) + " %"}
       {f.warn ? " · repair before more supercharges" + afmuHint(d) : ""}
     </div>
   );
@@ -474,7 +527,7 @@ export function renderRouteStrip(d: HudSnapshot, el: HTMLElement): void {
       '" title="' +
       esc(h.starSystem + " — " + k.label + (ff === true ? " — nobody has been here" : "")) +
       '">' +
-      esc(h.starClass || "?") +
+      esc(starTypeShort(h.starClass) || "?") +
       (h.refuel && h.refuel !== "none" ? fuelPumpHtml(h.refuel) : "") +
       "</span>";
   }

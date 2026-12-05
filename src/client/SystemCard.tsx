@@ -23,6 +23,7 @@ import { Tooltip } from "./ui/Tooltip";
 import { RecordMedal, recordMarksByBodyId, recordMarksTitle } from "./noticesClient";
 import { NspCard } from "./NspCard";
 import { Disclosure } from "./ui/glyphs";
+import { SystemMetalChip, SystemMetalNoDataChip, useSystemMetal } from "./SystemMetalChip";
 
 const KIND_LABEL: Record<SystemKind, string> = {
   bubble: "Bubble",
@@ -57,6 +58,8 @@ const SYSTEM_CARD_FIELDS = [
   "currentSystem",
   "currentSystemKind",
   "currentRegion",
+  "currentSystemAddress",
+  "viewingSystemAddress",
   "remoteView",
   "notableBodies",
   "nspOutlook",
@@ -81,6 +84,10 @@ export const SystemCardRow = memoOnSnapSlice(SYSTEM_CARD_FIELDS, function System
 }) {
   const header = snap.primaryStarsHeader;
   const name = header?.systemName ?? snap.viewingSystemName ?? snap.currentSystem ?? null;
+  // The boxel's metallicity (owner 2026-12-05): asked again when the system or its scanned stars change.
+  const address = snap.viewingSystemAddress ?? (name === snap.currentSystem ? snap.currentSystemAddress : null) ?? null;
+  // Asked again when a star is added or the FSS finds more bodies (a gas giant reads a, f, g, h boxels).
+  const metal = useSystemMetal(name, address, `${header?.stars?.length ?? 0}|${snap.dScanBodies?.found ?? 0}`);
   if (!name) return null;
 
   const rv = snap.remoteView?.state === "ready" ? snap.remoteView : null;
@@ -123,6 +130,11 @@ export const SystemCardRow = memoOnSnapSlice(SYSTEM_CARD_FIELDS, function System
                 <span className="sys-chip">{snap.currentRegion.name}</span>
               </Tooltip>
             ) : null}
+            {metal?.metal ? (
+              <SystemMetalChip m={metal.metal} />
+            ) : metal?.noData ? (
+              <SystemMetalNoDataChip d={metal.noData} />
+            ) : null}
             {/* A honk is something you did; a looked-up system has none to report. */}
             {snap.dScanBodies && !rv ? (
               <span
@@ -163,7 +175,7 @@ export const SystemCardRow = memoOnSnapSlice(SYSTEM_CARD_FIELDS, function System
                 key={`${st.letter ?? "p"}-${i}`}
                 className={`sys-star-card cockpit-card${rec.length ? " sys-star-card--record" : ""}`}
                 title={
-                  `${i === 0 ? "Main star · " : ""}${starDot(st).words} — ${primaryStarRoleTooltip(st.starRole)}` +
+                  `${i === 0 ? "Main star · " : ""}${st.giantWords ? `${st.giantWords} · ` : ""}${starDot(st).words} — ${primaryStarRoleTooltip(st.starRole)}` +
                   (rec.length ? `\n${recordMarksTitle(rec)}` : "")
                 }
               >

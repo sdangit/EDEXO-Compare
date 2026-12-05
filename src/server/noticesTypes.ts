@@ -36,6 +36,11 @@ export interface NoticesContext {
       "systemAddress" | "bodyId" | "bodyName" | "planetClass" | "surfaceTemperature" | "massEM" | "radius"
     >,
   ): GreenGiantVerdict | null;
+  /**
+   * The owner's photo list (his exe only, server/ownerTools.ts; shared/ownerPhotoTargets.ts): a gas giant just scanned
+   * that is worth a System map photo, or null. Absent in every other build.
+   */
+  photoTarget?(scan: { planetClass?: string | null; surfaceTemperature?: number | null; heliumPct?: number | null }): { title: string; why: string } | null;
   /** A body the store already has, by `system:body` key — a moon's parent, for the ring features. */
   scanOf?(bodyKey: string): ExplorationScanRecord | null;
   /** Raw materials aboard (shared/jumponium.ts), null until a login line gave them. */
@@ -127,6 +132,8 @@ export interface NoticesService {
   announceEddn(f: EddnFind): boolean;
   /** True when announceEddn already added this rule + subject (the watch drops it before its hourly cap). */
   knowsEddn(f: EddnFind): boolean;
+  /** Take finds that turned out false out of the bell (read or not), with their rules' held-back counts. True when any went. */
+  withdrawEddn(finds: readonly EddnFind[]): boolean;
   /** The finds of one rule held back past its hourly cap, told once the hour has closed. */
   announceEddnHeldBack(h: { ruleKey: string; label: string; count: number; hour: string }, perHour: number): boolean;
   /** A Community Goal on Frontier's list (server/communityGoals.ts): once per goal, ever. True when it was added. */

@@ -118,14 +118,14 @@ export class GameStateJournalFields {
 
   /**
    * Systems looked up from Spansh (see `remoteSystems.ts`). Not journal data: not in the merge cache,
-   * not cleared by a re-merge, not counted anywhere the commander's own record is. Read only when the
-   * journals have nothing on the system — a system he has flown to always shows his own data.
+   * not cleared by a re-merge, not counted anywhere the commander's own record is. The map shows them where the
+   * journals have nothing, and fills in the bodies his own scans lack (owner 2026-12-05); his own always come first.
    */
   readonly remoteSystems = new Map<number, RemoteSystemRecord>();
   /** A lookup in flight or failed, per system — transient, for the screen to say so. */
   readonly remoteLookups = new Map<
     number,
-    { starSystem: string; state: "loading" | "error"; error?: string }
+    { starSystem: string; state: "loading" | "error"; error?: string; at?: number }
   >();
   /** Bodies with at least one journal `FSSBodySignals` line (FSS “scan” of that body); keyed globally, not current system only. */
   readonly fssBodySignalsBodyKeys = new Set<string>();
@@ -295,6 +295,13 @@ export class GameStateJournalFields {
     number,
     { systemName: string; bodyCount: number; progress: number }
   >();
+  /**
+   * Every system's body count by its last discovery scan, kept after the data is sold (owner 2026-12-05: "fix the honk
+   * gap after a sale"). A sale clears `fssDiscoveryScanBySystem` (the value and the FSS progress start again), which
+   * left the body checks, the metallicity panel's own systems and the Scan route's totals without the count of every
+   * system he had sold. Read through `systemBodyCount`. Cleared by a full reset only.
+   */
+  readonly honkBodyCountBySystem = new Map<number, number>();
 
   /**
    * Whether each system's **main star** had been discovered before this commander scanned it.

@@ -25,6 +25,8 @@ import {
 } from "@shared/journalHistoryPreset";
 import { ExoMissLogPanel } from "./SpeciesCard";
 import { StarPredictionsPanel } from "./options/StarPredictionsPanel";
+import { OwnerToolsPanel } from "./options/OwnerToolsPanel";
+import { DataDownloadsButton } from "./options/DataDownloadsPanel";
 import { fmtCrExact } from "@shared/format";
 import {
   EXO_MAP_CR_MAX,
@@ -408,6 +410,10 @@ export function MapOptionsModal({
               <StarPredictionsPanel mode={snap.starPredictions} />
             </>
           ) : null}
+          <h4 className="options-group-head" title="The optional data the app downloads: what you have, what is newer">
+            Downloaded data
+          </h4>
+          <DataDownloadsButton />
           <h4 className="options-group-head" title="What the app fetches from EDSM, and what it sends to EDSM, Canonn and EDDN under your name">
             Online data
           </h4>
@@ -548,6 +554,7 @@ export function MapOptionsModal({
             </label>
           </FoldPanel>
           ) : null}
+          {compare ? <OwnerToolsPanel /> : null}
           <h4 className="options-group-head" title="What this install runs on, for a bug report">
             About
           </h4>

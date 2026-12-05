@@ -27,6 +27,8 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   // routes/galaxyIndexRoutes.ts
   "GET /api/galaxy/index": "lan",
   "POST /api/galaxy/index/download": "pc",
+  "GET /api/boxel/metal-file": "lan", // the full metallicity file's status, for the chip's panel
+  "POST /api/boxel/metal-file/download": "pc",
   // routes/navRouteRoutes.ts
   "GET /api/navroutes": "lan",
   "GET /api/navroutes/plotted": "lan",
@@ -55,8 +57,19 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/galaxy/regions": "lan",
   "GET /api/galaxy/possible": "lan",
   "GET /api/galaxy/worth": "lan",
+  // routes/dataDownloadRoutes.ts: Options → Download / update data (the downloads run on this PC)
+  "GET /api/data-downloads": "lan",
+  "POST /api/data-downloads/all": "pc",
+  "POST /api/data-downloads/:key": "pc",
+  // routes/ownerRoutes.ts: the owner's research trackers, his exe only (404 elsewhere), this PC only
+  "GET /api/owner/status": "pc",
+  "GET /api/owner/bodies": "pc",
+  "GET /api/owner/materials": "pc",
+  "POST /api/owner/export": "pc",
+  "GET /api/owner/photo-targets": "pc",
   // routes/boxelRoutes.ts
   "GET /api/boxel": "lan",
+  "GET /api/boxel/metal": "lan", // the System card's metallicity chip: read-only, like the boxel itself
   "GET /api/boxels": "lan",
   "POST /api/boxels": "lan",
   "GET /api/boxels/table": "lan",
@@ -89,6 +102,8 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/expedition/ends": "lan",
   "GET /api/expedition/plan": "lan",
   "GET /api/expedition/boxel": "lan",
+  "POST /api/expedition/lookup": "lan",
+  "POST /api/expedition/hunt/stop": "lan",
   // routes/neutronRoutes.ts
   "GET /api/neutron/status": "lan",
   "POST /api/neutron/download": "pc",
@@ -212,6 +227,18 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   // The EDDN watch is the PC's (owner 2026-12-01: "Do not show on phone").
   "GET /api/eddn/finds": "pc",
   "GET /api/eddn/feed": "pc",
+  // routes/eddnCollectRoutes.ts: the EDDN watch tab's collector, the PC's like the rest of the watch.
+  "GET /api/eddn/collect/status": "pc",
+  "GET /api/eddn/collect/rules": "pc",
+  "POST /api/eddn/collect/rules": "pc",
+  "POST /api/eddn/collect/rules/test": "pc",
+  "POST /api/eddn/collect/rules/:id/move": "pc",
+  "DELETE /api/eddn/collect/rules/:id": "pc",
+  "GET /api/eddn/collect/bodies": "pc",
+  "GET /api/eddn/collect/bodies/:key": "pc",
+  "DELETE /api/eddn/collect/bodies/:key": "pc",
+  "GET /api/eddn/collect/codex": "pc",
+  "GET /api/eddn/collect/scoreboard": "pc",
   "POST /api/settings/notify": "lan",
   "POST /api/settings/star-predictions": "lan",
   // routes/procgenRoutes.ts

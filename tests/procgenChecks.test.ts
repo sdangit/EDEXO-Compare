@@ -23,7 +23,7 @@ import {
 } from "../src/server/procgenChecks.js";
 import { parseStarPredictionMode } from "../src/shared/starPredictions.js";
 import { applyPersistedUserPrefs, persistUserPreferences, tryReadUserPrefs } from "../src/server/userPrefsFile.js";
-import type { ProcgenCheckRecord } from "../src/shared/procgenChecks.js";
+import { predictionAgeUnknown, type ProcgenCheckRecord } from "../src/shared/procgenChecks.js";
 import { checksLine } from "../src/client/options/StarPredictionsPanel.js";
 import { setDeveloperPopulatedSystemsForTests } from "../src/server/developerPopulatedSystems.js";
 
@@ -42,7 +42,8 @@ afterEach(() => {
 
 describe("one system checked, its own scan left out", () => {
   it("agrees with the Boxels self-check, system by system", () => {
-    for (const systems of [golden.replaced.near.systems, golden.aged.boxels.find((b) => b.kind === "disc")!.systems]) {
+    // golden.replaced.near is in the Bubble since 2026-12-04 (nothing predicted there): the far one.
+    for (const systems of [golden.replaced.far.systems, golden.aged.boxels.find((b) => b.kind === "disc")!.systems]) {
       frameFrom(systems);
       const scans = new Map(systems.map((s) => [s.n, s.real] as const));
       const self = boxelStarCheck(prefix, Math.max(...systems.map((s) => s.n)), null, scans)!;
@@ -226,7 +227,7 @@ describe("the check file: the pass over his journals, departures, and None", () 
     if (dir) rmSync(dir, { recursive: true, force: true });
     dir = "";
   });
-  const setup = (mode: "all" | "neutron" | "off") => {
+  const setup = (mode: "all" | "neutron" | "off", flown?: { boxels: string[] }) => {
     dir = mkdtempSync(path.join(tmpdir(), "edexo-procgen-"));
     const file = path.join(dir, "edexo-star-checks.jsonl");
     const store = new GameStateStore();
@@ -240,6 +241,7 @@ describe("the check file: the pass over his journals, departures, and None", () 
       mode: () => state.mode,
       booted: () => true,
       knownOf: () => new Map(),
+      ...(flown ? { flownBoxels: () => flown.boxels } : {}),
       setTimer: (fn) => {
         queue.push(fn);
         return queue.length;
@@ -267,7 +269,7 @@ describe("the check file: the pass over his journals, departures, and None", () 
     run();
     expect(checks.status()).toMatchObject({ systems: 7, pass: { state: "done", done: 7, total: 7 } });
     expect(new Set(lines().map((l) => l.system)).size).toBe(7);
-    expect(lines().every((l) => l.source === "journals" && l.v === 2)).toBe(true);
+    expect(lines().every((l) => l.source === "journals" && l.v === 3 && "bodyCheck" in l)).toBe(true);
     // Done: a second kick goes through nothing again.
     checks.kick();
     run();
@@ -279,14 +281,57 @@ describe("the check file: the pass over his journals, departures, and None", () 
     expect(checks.status().systems).toBe(7);
   });
 
+  it("checks a system left only in a boxel he flies (owner 2026-12-04: not a neutron route's stops)", () => {
+    const flown = { boxels: [] as string[] };
+    const { checks, lines, file } = setup("all", flown);
+    // No saved boxel: leaving a boxel system writes nothing.
+    checks.departed(1003);
+    checks.departed(10477373803);
+    expect(() => readFileSync(file)).toThrow();
+    // Saved (any case): checked.
+    flown.boxels = ["hypuae aim xy-z d1-"];
+    checks.departed(1003);
+    expect(lines().map((l) => l.system)).toEqual(["Hypuae Aim XY-Z d1-3"]);
+    // Sol is no boxel system: never.
+    checks.departed(10477373803);
+    expect(lines().length).toBe(1);
+  });
+
+  it("goes through the journals' systems of the boxels he flies only", () => {
+    const { checks, run, lines } = setup("all", { boxels: ["hypuae aim xy-z d1-"] });
+    checks.kick();
+    expect(checks.status().pass?.total).toBe(6);
+    run();
+    expect(lines().some((l) => l.system === "Sol")).toBe(false);
+    expect(lines().length).toBe(6);
+  });
+
   it("goes through only the systems not in the file yet", () => {
     const { file, checks, run, lines } = setup("all");
-    writeFileSync(file, `${JSON.stringify({ id64: "1000", verdict: "none" })}\n${JSON.stringify({ id64: "1001", verdict: "right" })}\n`);
+    const done = (id64: string, verdict: string) => JSON.stringify({ id64, verdict, bodyCheck: null });
+    writeFileSync(file, `${done("1000", "none")}\n${done("1001", "right")}\n`);
     checks.kick();
     expect(checks.status().pass?.total).toBe(5);
     run();
     expect(lines().length).toBe(7);
     expect(checks.status()).toMatchObject({ systems: 7 });
+  });
+
+  it("checks a line from before the body check again, once (docs/plan-1.4.5.md §1)", () => {
+    const { file, checks, run, lines } = setup("all");
+    // 1000 written by 1.4.4 (no bodyCheck), 1001 already in format 3.
+    writeFileSync(file, `${JSON.stringify({ id64: "1000", verdict: "none" })}\n${JSON.stringify({ id64: "1001", verdict: "right", bodyCheck: null })}\n`);
+    checks.kick();
+    expect(checks.status().pass?.total).toBe(6);
+    run();
+    const last = new Map(lines().map((l) => [l.id64, l]));
+    expect("bodyCheck" in last.get("1000")!).toBe(true);
+    expect(checks.status()).toMatchObject({ systems: 7, pass: { state: "done" } });
+    // Done for good: the next start goes through nothing.
+    const again = lines().length;
+    checks.kick();
+    run();
+    expect(lines().length).toBe(again);
   });
 
   it("runs nothing while Star predictions is None, and stops a pass when it goes to None", () => {
@@ -357,6 +402,47 @@ describe("the setting", () => {
     expect(
       checksLine({ mode: "neutron", systems: 1200, judged: 800, right: 700, pass: { state: "running", done: 300, total: 1000 } }, "neutron"),
     ).toBe("1,200 systems checked · predicted right 88 % of 800 with a known star · going through your journals: 300 of 1,000");
+    // The guesses at a star's age told apart (docs/plan-1.4.5.md §2).
+    expect(
+      checksLine({ mode: "all", systems: 1200, judged: 800, right: 700, ageUnknown: { judged: 100, right: 60 }, pass: null }, "all"),
+    ).toBe("1,200 systems checked · predicted right 91 % of 700 where the age was known, 60 % of 100 where it was not");
+  });
+});
+
+describe("an answer that did not know the age (docs/plan-1.4.5.md §2)", () => {
+  it("is read off the line: no stage, no age from his scans, its dice or the boxel's kind, and often dead by then", () => {
+    expect(predictionAgeUnknown(JSON.stringify({ predicted: { cls: "A", right: 0.94, alive: 0.36, aged: "height" } }))).toBe(true);
+    expect(predictionAgeUnknown(JSON.stringify({ predicted: { cls: "A", right: 0.94, alive: 0.6 } }))).toBe(true);
+    // A main-sequence class that is nearly always still itself is no guess.
+    expect(predictionAgeUnknown(JSON.stringify({ predicted: { cls: "F", right: 0.96 } }))).toBe(false);
+    expect(predictionAgeUnknown(JSON.stringify({ predicted: { cls: "M", right: 0.99, alive: 0.98 } }))).toBe(false);
+    expect(predictionAgeUnknown(JSON.stringify({ predicted: { cls: "F", right: 0.99, aged: "base" } }))).toBe(false);
+    expect(predictionAgeUnknown(JSON.stringify({ predicted: { cls: "F", right: 0.99, stage: "whiteDwarf", aged: "height" } }))).toBe(false);
+    for (const aged of ["dice", "kind", "near", "place"]) expect(predictionAgeUnknown(JSON.stringify({ predicted: { cls: "K", aged } }))).toBe(false);
+  });
+
+  it("is counted apart in the status, from the file's last line of each system", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "edexo-procgen-"));
+    try {
+      const file = path.join(dir, "edexo-star-checks.jsonl");
+      const line = (id64: string, verdict: string, predicted: object) => JSON.stringify({ id64, verdict, predicted, bodyCheck: null });
+      writeFileSync(
+        file,
+        [
+          line("1", "wrong", { cls: "A", aged: "height", alive: 0.4 }),
+          line("2", "right", { cls: "A", aged: "height", alive: 0.5 }),
+          line("3", "right", { cls: "F", aged: "base" }),
+          line("4", "wrong", { cls: "K", stage: "neutron" }),
+          // Seen again, now with its age known: the last line counts.
+          line("1", "right", { cls: "A", aged: "base" }),
+        ].join("\n") + "\n",
+      );
+      const checks = createProcgenChecks({ store: () => null, filePath: file, mode: () => "all", booted: () => false, knownOf: () => new Map() });
+      expect(checks.status()).toMatchObject({ systems: 4, judged: 4, right: 3, ageUnknown: { judged: 1, right: 1 } });
+      checks.stop();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 import { clearAchievementsCache } from "./achievements.js";
 import { clearBodyTypePriorCache } from "./bodyTypePrior.js";
+import { clearBoxelNebulaCache } from "./boxelStars.js";
 import { clearChanceCalibrationCache } from "./chanceCalibration.js";
 import { clearChanceRecalibrationCache } from "./chanceRecalibration.js";
 import { clearCodexFirstCache } from "./codexFirst.js";
@@ -19,6 +20,7 @@ import {
   flushFootScannedCatalog,
 } from "./footScannedCatalog.js";
 import { clearGalaxyRegionNamesCache } from "./galaxyBodyScan.js";
+import { clearGameEnglishNames } from "./journalEnglish.js";
 import { resetGenusBodySplitCache } from "./genusBodySplit.js";
 import { clearGenusCooccurrenceCache } from "./genusCooccurrenceTable.js";
 import { clearGeologyCache } from "./geology.js";
@@ -90,6 +92,7 @@ export function reloadSpeciesDerivedCaches(): void {
   clearChanceCalibrationCache();
   clearChanceRecalibrationCache();
   clearSpatialCatalogueCache();
+  clearBoxelNebulaCache();
   clearRegionMapCache();
   // Review 2026-11-10 §5: genus co-occurrence, colour rarity and region sites, the codex region tables, geology,
   // the region names of the galaxy scan, sector provenance and rarity were kept until a restart.
@@ -99,6 +102,7 @@ export function reloadSpeciesDerivedCaches(): void {
   clearCodexMapCache();
   clearGeologyCache();
   clearGalaxyRegionNamesCache();
+  clearGameEnglishNames();
   clearSpeciesProvenanceCache();
   clearSpeciesRarityCache();
   // Last: the per-body predictions ranked with the old tables go too (the refresh path does not reload the tree).

@@ -18,6 +18,7 @@ import type { createAchievementWatch } from "./achievementNotices.js";
 import type { createNoticesService } from "./notices.js";
 import type { createEddnWatchNotices } from "./eddn/eddnWatchNotices.js";
 import type { createEddnWatch } from "./eddn/eddnWatch.js";
+import type { EddnCollector } from "./eddn/collector.js";
 import type { createProcgenChecks, knownStarsIndex } from "./procgenChecks.js";
 import type { createGggResearch } from "./gggResearch.js";
 import type { createSavedBoxels } from "./savedBoxels.js";
@@ -83,6 +84,7 @@ export type BootContext = ReturnType<typeof createPlatformUpdates> & {
   procgenChecks: ReturnType<typeof createProcgenChecks>;
   eddnWatch: ReturnType<typeof createEddnWatch>;
   eddnTick: ReturnType<typeof setInterval>;
+  eddnCollector: EddnCollector;
   gggResearch: ReturnType<typeof createGggResearch>;
 
   // Boxels and the neutron route (edexoBootBoxels.ts).

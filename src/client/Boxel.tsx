@@ -29,6 +29,7 @@ import { isIncluded, json, type SideTab } from "./boxel/boxelLabels";
 import { boxelColumns } from "./boxel/boxelColumns";
 import { BoxelOrderLine } from "./boxel/BoxelOrderLine";
 import { BoxelStarCheckLine } from "./boxel/BoxelStarCheckLine";
+import { BoxelBodyCheckLine } from "./boxel/BoxelBodyCheckLine";
 import { BoxelFlyingStrip } from "./boxel/BoxelFlyingStrip";
 import { BoxelAddForm } from "./boxel/BoxelAddForm";
 import { BoxelSideTabs } from "./boxel/BoxelSideTabs";
@@ -428,7 +429,7 @@ export function BoxelScreen({
             className={`fold-help-btn boxel-help-btn${helpOpen ? " fold-help-btn--on" : ""}`}
             onClick={() => setHelpOpen(!helpOpen)}
             aria-expanded={helpOpen}
-            title={helpOpen ? "Hide the mass code tables" : "What do the mass codes hold?"}
+            title={helpOpen ? "Hide the help" : "How the predictions work, and what the mass codes hold"}
           >
             ?
           </button>
@@ -531,6 +532,7 @@ export function BoxelScreen({
             ) : null}
             {lead?.shortest && lead.order ? <BoxelOrderLine b={lead} /> : null}
             {table?.starChecks?.length ? <BoxelStarCheckLine checks={table.starChecks} byId={byId} /> : null}
+            {table?.bodyChecks?.length ? <BoxelBodyCheckLine checks={table.bodyChecks} byId={byId} /> : null}
             {lookup && (lookup.running || lookup.note) ? (
               <BoxelLookupLine lookup={lookup} onStop={() => void lookupCall({ method: "DELETE" })} />
             ) : null}

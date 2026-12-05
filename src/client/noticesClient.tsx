@@ -6,6 +6,8 @@ import { useEffect, useRef } from "react";
 import type { AppSnapshot } from "@shared/types";
 import { recordText, type RecordMarkDTO } from "@shared/notices";
 import { isThisPc } from "./thisPc";
+import { playChimeSound } from "./noticeSoundPlayer";
+import { chimeForNotices, DEFAULT_CHIME_SOUND, type ChimeSettings } from "@shared/noticeSounds";
 
 /** Records broken by bodies of the system on screen, by body id. */
 export function recordMarksByBodyId(snap: Pick<AppSnapshot, "notices">): Map<number, RecordMarkDTO[]> {
@@ -45,47 +47,31 @@ export function RecordMedal({ marks, className }: { marks: readonly RecordMarkDT
 }
 
 /*
-  The record chime: three rising bell tones. Different from the HUD's sample cues (a single 880 Hz
-  beep, and 660 → 990) so the ear can tell them apart. Only on this PC's own window — a phone on the
-  LAN following along should not ring too.
+  The record chime (owner 2026-12-05, plan §4k: a choice of sounds, client/noticeSoundPlayer.ts). Different from the
+  HUD's sample cues (a single 880 Hz beep, and 660 → 990) so the ear can tell them apart. Only on this PC's own window —
+  a phone on the LAN following along should not ring too.
 */
-let ctx: AudioContext | null = null;
-function playRecordChime(): void {
-  try {
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    ctx ??= new AC();
-    if (ctx.state === "suspended") void ctx.resume();
-    const t0 = ctx.currentTime + 0.02;
-    [1047, 1319, 1568].forEach((f, i) => {
-      const o = ctx!.createOscillator();
-      const g = ctx!.createGain();
-      const t = t0 + i * 0.13;
-      o.type = "triangle";
-      o.frequency.value = f;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.16, t + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
-      o.connect(g);
-      g.connect(ctx!.destination);
-      o.start(t);
-      o.stop(t + 0.75);
-    });
-  } catch {
-    /* no audio device: the chime is optional */
-  }
-}
-
 export { isThisPc } from "./thisPc";
 
-/** Rings once per record notice that appears while the app is open, when the chime is on. */
-export function useRecordChime(snap: Pick<AppSnapshot, "notices" | "journalBoot">): void {
+/**
+ * Rings once for the notices that appear together while the app is open, when the chime is on: the sound of the first
+ * of their occasions that rings (Options → Notices → Sounds; shared/noticeSounds.ts chimeForNotices).
+ */
+export function useNoticeChime(snap: Pick<AppSnapshot, "notices" | "journalBoot">): void {
   const known = useRef<Set<string> | null>(null);
-  const items = snap.notices?.items;
-  const on = snap.notices?.chime === true;
+  const n = snap.notices;
+  const items = n?.items;
+  const settings: ChimeSettings = {
+    on: n?.chime === true,
+    sound: n?.chimeSound ?? DEFAULT_CHIME_SOUND,
+    volume: n?.chimeVolume ?? 100,
+    forOccasion: n?.chimeFor ?? { record: "default" },
+    forRule: n?.chimeForRule ?? {},
+  };
+  const key = JSON.stringify(settings);
   useEffect(() => {
     if (!items || snap.journalBoot) return;
-    const ids = items.filter((n) => n.kind === "record").map((n) => n.id);
+    const ids = items.map((x) => x.id);
     // The first list seen is what was already there, not news.
     if (known.current == null) {
       known.current = new Set(ids);
@@ -93,6 +79,8 @@ export function useRecordChime(snap: Pick<AppSnapshot, "notices" | "journalBoot"
     }
     const fresh = ids.filter((id) => !known.current!.has(id));
     for (const id of fresh) known.current.add(id);
-    if (fresh.length && on && isThisPc()) playRecordChime();
-  }, [items, on, snap.journalBoot]);
+    const s = JSON.parse(key) as ChimeSettings;
+    const sound = isThisPc() ? chimeForNotices(fresh, s) : null;
+    if (sound) playChimeSound(sound, s.volume);
+  }, [items, key, snap.journalBoot]);
 }

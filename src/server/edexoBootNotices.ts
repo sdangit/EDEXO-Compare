@@ -17,7 +17,15 @@ import { createEddnWatch } from "./eddn/eddnWatch.js";
 import { createEddnWatchNotices } from "./eddn/eddnWatchNotices.js";
 import { WatchFeed } from "./eddn/watchFeed.js";
 import { createProcgenChecks, knownStarsIndex } from "./procgenChecks.js";
-import { codexEntryName } from "./codexFirst.js";
+import { codexEntryName, codexFirstCheck, codexSpeciesName } from "./codexFirst.js";
+import { createEddnCollector } from "./eddn/collector.js";
+import { loadBubble } from "./eddn/collectScoreboard.js";
+import { developerPopulatedSystemsPath } from "./developerPopulatedSystems.js";
+import { genusNameForCodexToken } from "../shared/codexGenusNames.js";
+import { getCachedPriceIndex } from "./speciesDb.js";
+import { lookupPriceStrict } from "./priceList.js";
+import { regionName } from "./galaxyBodyScanRows.js";
+import { edastroBioRegionIds } from "./edastroNsp.js";
 import type { BootContext } from "./edexoBootContext.js";
 
 export function createNoticeServices(ctx: BootContext): void {
@@ -74,21 +82,71 @@ export function createNoticeServices(ctx: BootContext): void {
     mode: () => store.starPredictions,
     booted: () => ctx.journal.bootProgress() == null,
     knownOf: knownStars,
+    // Only systems of the boxels he flies (his saved ones); the boxels are made after the notices (ctx read late).
+    flownBoxels: () => ctx.savedBoxels?.prefixes() ?? [],
   });
   const eddnCodexName = (token: string) => codexEntryName(projectRoot, token);
+  /*
+    The EDDN watch tab's collector (owner 2026-12-04, plan-1.4.4 §10d): his keep / drop rules over what the watch
+    hears, the codex ledger and the scoreboard, kept in the commander's data folder.
+  */
+  const eddnCollector = createEddnCollector({
+    speciesName: (token) => codexSpeciesName(projectRoot, token),
+    genusName: (token) => genusNameForCodexToken(token),
+    priceOf: (species) => lookupPriceStrict(getCachedPriceIndex(), species, species),
+    codexName: eddnCodexName,
+    regionName: (token) => {
+      const n = /RegionName_(\d+)/i.exec(token)?.[1];
+      return n != null ? regionName(Number(n)) : null;
+    },
+    // A bell for someone else's find: only when sure (plan §10k). EDSM's dump ships with the app and ages, so without EDAstro's
+    // downloaded list a plant found since then would read "new"; and EDAstro knowing the species there but not the
+    // colour leaves the colour unknown, not new.
+    plantNewInRegion: (region, species, colour) => {
+      const f = codexFirstCheck(projectRoot, region, species, colour, edastroBioRegionIds());
+      return !!f && f.edastro && !f.edastroSpeciesOnly;
+    },
+    here: () => store.commanderPos ?? null,
+    bubble: loadBubble(developerPopulatedSystemsPath(projectRoot)),
+    notify: (rule, kept, why) =>
+      eddnNotices.announce({
+        ruleKey: `collect:${rule.id}`,
+        label: rule.name,
+        why,
+        subject: kept.body.key,
+        systemId64: kept.body.systemId64,
+        system: kept.body.system,
+        body: kept.body.body,
+        distanceLy: kept.distanceLy,
+        at: kept.body.lastAt,
+        software: kept.software[0] ?? null,
+      }),
+    filePath: path.join(resolveCommanderDataDir(), "edexo-eddn-collector.json"),
+  });
+  ctx.eddnCollector = eddnCollector;
+  // Bell finds of "new in region" whose body the collector no longer marks new (star and planet types, false before
+  // 2026-12-04, plan §10k) leave the finds list and the bell.
+  eddnNotices.withdraw((f) => f.ruleKey === "collect:codex-new" && eddnCollector.body(f.subject)?.values.codexNewInRegion !== true);
   const eddnWatch = createEddnWatch({
     onBody: (b, e) => {
       eddnFeed.add(e, eddnCodexName);
       eddnNotices.onBody(b);
+      eddnCollector.onBody(b);
     },
     onCodex: (e) => {
       eddnFeed.add(e, eddnCodexName);
       eddnNotices.onCodex(e);
+      eddnCollector.onCodex(e);
     },
+    onEnvelope: (envelope) => eddnCollector.onEnvelope(envelope),
   });
   ctx.eddnWatch = eddnWatch;
   eddnWatch.setOn(notices.prefs().eddnWatch?.on ?? false);
-  const eddnTick = setInterval(() => eddnNotices.tick(), 5 * 60_000);
+  let eddnMinutes = 0;
+  const eddnTick = setInterval(() => {
+    eddnCollector.tick();
+    if (++eddnMinutes % 5 === 0) eddnNotices.tick();
+  }, 60_000);
   eddnTick.unref?.();
   ctx.eddnTick = eddnTick;
   /* The nudge research log: the developer's PC only, where `ggg-research.on` is (server/gggResearch.ts). */

@@ -6,21 +6,16 @@
  * line. A selected boxel's card lists the system names nobody has recorded (`/api/expedition/boxel`).
  */
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import type {
-  ExpeditionBoxelDTO,
-  ExpeditionCandidatesDTO,
-  ExpeditionFieldDTO,
-  ExpeditionPlanDTO,
-} from "@shared/dto/expedition";
+import type { ExpeditionBoxelDTO, ExpeditionFieldDTO, ExpeditionPlanDTO } from "@shared/dto/expedition";
 import { fmtLy } from "@shared/format";
 import type { GalaxyFindDTO } from "@shared/dto/galaxy";
-import { formatValue } from "./galaxy3d/clusters";
 import { G3D_HELP, MenuHead, MenuRow } from "./galaxy3d/G3dMenu";
 import { PickList, type PickOption } from "./galaxy3d/PickList";
 import { CopySystemButton } from "./CopySystemButton";
 import { crShort } from "./expeditionFocus";
 import { jsonOrNull } from "./http";
 import { FROM_NAME_SHORT } from "@shared/fromNameWords";
+import { STAR_FAMILY_LABEL, STAR_FAMILY_ORDER, starTargetWords, type StarFamily } from "@shared/starGroups";
 
 /*
   The map focus and crShort live in expeditionFocus.ts (audit 2026-10-22), so the header's "Next boxel" does not load
@@ -28,14 +23,14 @@ import { FROM_NAME_SHORT } from "@shared/fromNameWords";
 */
 export { EXPEDITION_FOCUS_EVENT, crShort, takeExpeditionFocus } from "./expeditionFocus";
 
-type Xyz = { x: number; y: number; z: number };
+export type Xyz = { x: number; y: number; z: number };
 
 /*
   The drawer's own look in tw: utilities (plan 3.4, 2026-10-12): no rules of its own in galaxy-3d.css.
   The g3d-menu / g3d-panel frame is shared with the other drawers and keeps its rules; the g3d-exp-*
   names stay as hooks. Hover / focus as [&:hover], not hover:, which only applies with a mouse.
 */
-const EXP_LIST = "tw:list-none tw:m-[4px_0_0] tw:p-0 tw:grid tw:gap-[3px]";
+export const EXP_LIST = "tw:list-none tw:m-[4px_0_0] tw:p-0 tw:grid tw:gap-[3px]";
 const EXP_GO =
   "g3d-exp-row__go tw:grid tw:gap-[1px] tw:text-left tw:p-[4px_6px] tw:[background:var(--accent-a06)] tw:[border:1px_solid_var(--accent-a15)] tw:text-text tw:[font:inherit] tw:cursor-pointer tw:min-w-0 tw:[&:hover]:[border-color:var(--accent)] tw:[&:hover]:[background:var(--accent-a15)] tw:[&:focus-visible]:[border-color:var(--accent)] tw:[&:focus-visible]:[background:var(--accent-a15)]";
 
@@ -70,12 +65,41 @@ interface EndPoint {
 }
 interface TargetsDTO {
   bodies: { key: string; label: string; unit: string }[];
-  stars: { name: string; systems: number }[];
+  stars: { name: string; systems: number; family?: StarFamily }[];
+  /** The "all of a family" targets (`group:wolf-rayet`), absent from older servers. */
+  starGroups?: { name: string; label: string; systems: number }[];
 }
 const fmtCount = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
-const CANDIDATES_SHOWN = 12;
-/** The server lists at most this many names (expedition.ts `candidateSystems`). */
-const CANDIDATE_CAP = 200;
+
+/** The HUD's Hunt line goes (owner 2026-12-04: it stayed after the plan was cleared); the next whole-galaxy search sets it again. */
+function stopHudHunt(): void {
+  void fetch("/api/expedition/hunt/stop", { method: "POST" }).catch(() => undefined);
+}
+
+/**
+ * The Stars filter (owner 2026-12-04: "Wolf-Rayet - all", "group star types based on type"): the whole families first,
+ * then every type under its family (the family in its note, so "wolf" finds them all), commonest first inside one.
+ */
+export function starOptions(targets: Pick<TargetsDTO, "stars" | "starGroups"> | null): PickOption[] {
+  if (!targets) return [];
+  const groups = (targets.starGroups ?? []).map((g) => ({
+    value: g.name,
+    label: g.label,
+    note: `every type · ${fmtCount(g.systems)} known`,
+    group: "Every type of a family",
+  }));
+  const rank = (f: StarFamily | undefined) => STAR_FAMILY_ORDER.indexOf(f ?? "other");
+  const types = [...targets.stars]
+    .sort((a, b) => rank(a.family) - rank(b.family) || b.systems - a.systems)
+    .map((t) => ({
+      value: t.name,
+      label: t.name,
+      note: `${STAR_FAMILY_LABEL[t.family ?? "other"]} · ${fmtCount(t.systems)} known`,
+      group: STAR_FAMILY_LABEL[t.family ?? "other"],
+    }));
+  return [...groups, ...types];
+}
+export const CANDIDATES_SHOWN = 12;
 
 /** What a boxel is ranked by: credits per jump, or the species' bodies per jump in target-species mode. */
 export function expeditionScore(b: ExpeditionBoxelDTO, species: boolean): number {
@@ -104,7 +128,7 @@ export function targetLabelOf(target: string | undefined): string | null {
   const kind = target.slice(0, at);
   const rest = target.slice(at + 1);
   if (kind === "body") return BODY_WORDS[rest] ?? rest;
-  if (kind === "star") return `systems with a ${rest}`;
+  if (kind === "star") return `systems with a ${starTargetWords(rest)}`;
   if (kind === "value") return `systems worth ${rest} M or more`;
   return null;
 }
@@ -132,7 +156,9 @@ export function expeditionSize(b: ExpeditionBoxelDTO): number {
 function boxelLine(b: ExpeditionBoxelDTO, species: boolean, targetLabel: string | null = null): string {
   const genera = b.topGenera.map((g) => g.genus).join(", ");
   if (b.matches != null)
-    return `≈${b.matches < 10 ? b.matches.toFixed(2) : Math.round(b.matches)} ${targetLabel ?? "matches"} · ${b.jumps} jumps`;
+    return `≈${b.matches < 10 ? b.matches.toFixed(2) : Math.round(b.matches)} ${targetLabel ?? "matches"}${
+      b.countFrom === "predictor" ? " (star predictor)" : ""
+    } · ${b.jumps} jumps`;
   return species
     ? `${(b.speciesBodies ?? 0).toFixed(2)} bodies expected · ${b.jumps} jumps`
     : `${crShort(b.evPerJump)} CR per jump · ${b.systems} systems${genera ? ` · ${genera}` : ""}`;
@@ -159,7 +185,9 @@ const LOOKUP_POLL_MS = 15_000;
 
 /** Where a boxel is: its distance from the ship, or on a route the detour of going by it. */
 function whereOf(b: ExpeditionBoxelDTO): string {
-  return b.detourLy != null ? `${fmtLy(b.detourLy)} off the route` : fmtLy(b.distanceLy);
+  if (b.detourLy != null) return `${fmtLy(b.detourLy)} off the route`;
+  // The boxel the ship is in, kept past the radius (§4g): its distance is to its centre.
+  return b.here ? `${fmtLy(b.distanceLy)} to its centre, you are in it` : fmtLy(b.distanceLy);
 }
 
 /** The hover card's lines for one boxel. */
@@ -207,6 +235,12 @@ export function ExpeditionDrawer({
   const [speciesList, setSpeciesList] = useState<{ id: string; name: string; genus: string }[]>([]);
   // Plan 5.2 (owner, 2026-10-12): a sphere or a route to a system, and what to look for.
   const [mode, setMode] = useState<Mode>("sphere");
+  // The HUD's hunt stopped (button, Clear plan): the drawer's own asks no longer set it again until the search changes.
+  const [hudOff, setHudOff] = useState(false);
+  const stopHunt = () => {
+    setHudOff(true);
+    stopHudHunt();
+  };
   const [galaxyCodes, setGalaxyCodes] = useState("");
   // Bumped while Spansh look-ups of a whole-galaxy hunt are still coming, so the field is asked again.
   const [poll, setPoll] = useState(0);
@@ -215,6 +249,11 @@ export function ExpeditionDrawer({
   const [lookFor, setLookFor] = useState<LookFor>("exobio");
   const [bodyKind, setBodyKind] = useState("elw");
   const [starType, setStarType] = useState("Neutron Star");
+  // A Stars hunt flies the whole boxel or only the names of n % or more (owner 2026-12-04), kept on this PC.
+  const [visitMode, setVisitMode] = useState<"whole" | "likely">(() => (readVisit().mode));
+  const [visitPct, setVisitPct] = useState(() => readVisit().pct);
+  useEffect(() => saveVisit(visitMode, visitPct), [visitMode, visitPct]);
+  const visit = lookFor === "stars" && visitMode === "likely" ? String(visitPct) : "";
   const [worthM, setWorthM] = useState(10);
   const [targets, setTargets] = useState<TargetsDTO | null>(null);
   const [suggested, setSuggested] = useState<EndPoint[]>([]);
@@ -309,7 +348,7 @@ export function ExpeditionDrawer({
   // Scored again when an input changes; the server caches a field for ten minutes.
   const fromKey = from ? `${Math.round(from.x)},${Math.round(from.y)},${Math.round(from.z)}` : "";
   // A Wolf-Rayet hunt: the nearest predicted first-discovery Wolf-Rayets too (owner 2026-12-01, queue item 7).
-  const wolfRayet = lookFor === "stars" && /^wolf-rayet/i.test(starType);
+  const wolfRayet = lookFor === "stars" && /^(group:)?wolf-rayet/i.test(starType);
   const [wolfRayets, setWolfRayets] = useState<WolfRayetList | null>(null);
   useEffect(() => {
     if (!wolfRayet || !from) return setWolfRayets(null);
@@ -342,6 +381,8 @@ export function ExpeditionDrawer({
       ...(mode === "galaxy" ? { galaxy: "1", ...(galaxyCodes ? { codes: galaxyCodes } : {}) } : {}),
       ...(lookFor === "exobio" && species ? { species } : {}),
       ...(target ? { target } : {}),
+      ...(visit ? { visit } : {}),
+      ...(hudOff ? { hud: "0" } : {}),
       ...(route ? { toX: String(route.x), toY: String(route.y), toZ: String(route.z), width: String(widthLy) } : {}),
     });
     void fetch(`/api/expedition/field?${q}`, { signal: ac.signal })
@@ -358,7 +399,9 @@ export function ExpeditionDrawer({
       });
     return () => ac.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fromKey, radius, species, lookFor, target, route?.name, widthLy, mode, galaxyCodes, poll]);
+  }, [fromKey, radius, species, lookFor, target, route?.name, widthLy, mode, galaxyCodes, poll, hudOff, visit]);
+  // A new whole-galaxy search is a new hunt: the HUD shows it again.
+  useEffect(() => setHudOff(false), [target, galaxyCodes, lookFor]);
   const lookupsQueued = field?.galaxy ? (field.lookups?.queued ?? 0) : 0;
   useEffect(() => {
     if (!lookupsQueued) return;
@@ -400,7 +443,16 @@ export function ExpeditionDrawer({
           label="Type"
           hint="A sphere round your ship (or the selected point), a route to a system (the boxels along the way), or every big boxel in the galaxy, nearest first"
         >
-          <select className="g3d-select g3d-row__val" value={mode} onChange={(e) => setMode(e.target.value as Mode)} aria-label="Type">
+          <select
+            className="g3d-select g3d-row__val"
+            value={mode}
+            onChange={(e) => {
+              const next = e.target.value as Mode;
+              if (mode === "galaxy" && next !== "galaxy") stopHunt();
+              setMode(next);
+            }}
+            aria-label="Type"
+          >
             <option value="sphere">Sphere</option>
             <option value="route">To a system</option>
             <option value="galaxy">Whole galaxy</option>
@@ -516,11 +568,47 @@ export function ExpeditionDrawer({
             label="Stars"
             hint="Boxels whose unflown systems should have this main star, by the systems Spansh holds whole in the same region and mass code"
             value={starType}
-            options={(targets?.stars ?? []).map((t) => ({ value: t.name, label: t.name, note: `${fmtCount(t.systems)} known` }))}
+            options={starOptions(targets)}
             onChange={setStarType}
             placeholder="Search, e.g. neutron or wolf"
           />
-        ) : (
+        ) : null}
+        {lookFor === "stars" ? (
+          <MenuRow
+            label="Visit"
+            hint="Fly every system of a boxel, or only the names whose chance of the star is this much or more: the count and the jumps follow it. Boxels the star predictor does not know are counted whole."
+          >
+            <select
+              className="g3d-select g3d-row__val"
+              value={visitMode}
+              onChange={(e) => setVisitMode(e.target.value === "likely" ? "likely" : "whole")}
+              aria-label="Visit"
+              data-testid="g3d-expedition-visit"
+            >
+              <option value="whole">Whole boxel</option>
+              <option value="likely">Likely names</option>
+            </select>
+          </MenuRow>
+        ) : null}
+        {lookFor === "stars" && visitMode === "likely" ? (
+          // Its own row (owner 2026-12-05: "% or more" wrapped onto two lines beside the select).
+          <MenuRow label="Chance at least" hint="A name counts when the star predictor gives it this share of the star or more.">
+            <label className="g3d-row__val tw:whitespace-nowrap">
+              <input
+                type="number"
+                min={1}
+                max={100}
+                step={1}
+                value={visitPct}
+                onChange={(e) => setVisitPct(clampPct(Number(e.target.value)))}
+                aria-label="Likely names: chance at least, percent"
+                data-testid="g3d-expedition-visit-pct"
+                style={{ width: "4em" }}
+              />{" "}
+              %
+            </label>
+          </MenuRow>
+        ) : lookFor !== "systems" ? null : (
           <PickList
             label="Worth"
             hint="Systems that should pay at least this to a first discoverer who scans and maps every body and samples its biology"
@@ -548,6 +636,9 @@ export function ExpeditionDrawer({
               ? `along ${fmtLy(Math.hypot(field.to.x - field.from.x, field.to.y - field.from.y, field.to.z - field.from.z))} to ${end?.name ?? "the end"}, ${(field.widthLy ?? 0).toLocaleString("en-US")} ly either side`
               : `within ${field.radiusLy.toLocaleString("en-US")} ly`}
             {field.skipped.length ? ` (${field.skipped.join(", ")} boxels left out: too many at this radius)` : ""}
+            {field.bubbleOut
+              ? ` · ${field.bubbleOut.toLocaleString("en-US")} boxel${field.bubbleOut === 1 ? "" : "s"} in the Bubble left out (Frontier changes things there)`
+              : ""}
             {lookupsQueued ? ` · looking up the nearest on Spansh (${lookupsQueued} to go)` : ""} · jump range{" "}
             {Math.round(field.jumpRangeLy)} ly
           </p>
@@ -625,6 +716,14 @@ export function ExpeditionDrawer({
           </ol>
         </div>
       ) : null}
+      {mode === "galaxy" && isTarget ? (
+        <p className="dim tiny">
+          {hudOff ? "Stopped: the HUD shows no hunt until you change the search." : "The HUD shows this hunt's best boxel from where you are."}{" "}
+          <button type="button" className="btn-top-toggle" onClick={stopHunt} disabled={hudOff} data-testid="g3d-expedition-stop-hunt">
+            Stop the HUD hunt
+          </button>
+        </p>
+      ) : null}
       {plan?.stops.length ? (
         <div className="g3d-menu__section" data-testid="g3d-expedition-plan">
           <span className="g3d-menu__sub">
@@ -641,7 +740,14 @@ export function ExpeditionDrawer({
               </li>
             ))}
           </ol>
-          <button type="button" className="btn-top-toggle" onClick={() => setPlanKeys([])}>
+          <button
+            type="button"
+            className="btn-top-toggle"
+            onClick={() => {
+              setPlanKeys([]);
+              stopHunt();
+            }}
+          >
             Clear plan
           </button>
         </div>
@@ -655,136 +761,27 @@ export function ExpeditionDrawer({
   );
 }
 
-/** The side card for a selected boxel: its score and the system names nobody has recorded. */
-export function ExpeditionBoxelCard({
-  b,
-  species,
-  targetLabel = null,
-  inPlan,
-  onTogglePlan,
-  ship,
-}: {
-  b: ExpeditionBoxelDTO;
-  species: boolean;
-  /** Looking for bodies, stars or worth (plan 5.2): what the matches are, in words. */
-  targetLabel?: string | null;
-  inPlan: boolean;
-  onTogglePlan: () => void;
-  ship: Xyz | null;
-}) {
-  const [c, setC] = useState<ExpeditionCandidatesDTO | null>(null);
-  const [all, setAll] = useState(false);
-  useEffect(() => {
-    setC(null);
-    const q = new URLSearchParams({ key: b.key, ...(ship ? { x: String(ship.x), y: String(ship.y), z: String(ship.z) } : {}) });
-    const ac = new AbortController();
-    void fetch(`/api/expedition/boxel?${q}`, { signal: ac.signal })
-      .then(jsonOrNull<ExpeditionCandidatesDTO>)
-      .then((j: ExpeditionCandidatesDTO | null) => {
-        if (!ac.signal.aborted) setC(j);
-      })
-      .catch(() => undefined);
-    return () => ac.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [b.key]);
-  const names = c ? (all ? c.candidates : c.candidates.slice(0, CANDIDATES_SHOWN)) : [];
-  return (
-    <div data-testid="g3d-expedition-card">
-      <h2 className="g3d-panel__name">{b.name ?? `${b.code} boxel`}</h2>
-      <p className="g3d-panel__meta">
-        Expedition · {b.code} boxel, {b.cubeLy} ly across{b.region ? ` · ${b.region}` : ""}
-      </p>
-      {b.mixed ? (
-        <p className="g3d-panel__note">A hand-named sector shares this sector: near it, the systems may carry that sector&apos;s name instead.</p>
-      ) : null}
-      <dl className="g3d-exp-facts tw:grid tw:grid-cols-[auto_minmax(0,1fr)] tw:gap-[2px_10px] tw:m-[6px_0] tw:text-xs tw:[&_dt]:text-muted tw:[&_dd]:m-0">
-        {b.matches != null ? (
-          <>
-            <dt>Expected</dt>
-            <dd>
-              ≈{b.matches < 10 ? b.matches.toFixed(2) : Math.round(b.matches)} {targetLabel ?? "matches"} in its unflown systems (from the
-              systems Spansh holds whole like it)
-            </dd>
-          </>
-        ) : null}
-        {b.spansh ? (
-          <>
-            <dt>Spansh</dt>
-            <dd>
-              {b.spansh.known.toLocaleString("en-US")} of its systems known
-              {b.spansh.found != null ? `, ${b.spansh.found} of them with it already` : ""} (looked up{" "}
-              {b.spansh.fetchedAt.slice(0, 10)}; the expected count is after both)
-            </dd>
-          </>
-        ) : null}
-        {b.detourLy != null ? (
-          <>
-            <dt>Route</dt>
-            <dd>
-              {fmtLy(b.detourLy)} detour · {fmtLy(b.offLy ?? 0)} off the line · {Math.round((b.along ?? 0) * 100)} % of the way
-            </dd>
-          </>
-        ) : null}
-        <dt>Worth</dt>
-        <dd>
-          {species ? `${(b.speciesBodies ?? 0).toFixed(2)} bodies of the species expected` : `${formatValue(b.ev / 100_000)} in first footfalls expected`}
-        </dd>
-        <dt>Per jump</dt>
-        <dd>
-          {crShort(b.evPerJump)} CR · {b.jumps} jumps ({fmtLy(b.distanceLy)} away, then one per system)
-        </dd>
-        <dt>Systems</dt>
-        <dd>
-          about {b.systems} · {Math.round(b.pBio * 1000) / 10} % with biology here · {b.recorded} already recorded
-          {b.barren ? ` · ${b.barren} flown since 2025 without biology` : ""}
-          {b.visited ? ` · ${b.visited} visited by you` : ""}
-        </dd>
-        {b.topGenera.length ? (
-          <>
-            <dt>Mostly</dt>
-            <dd>{b.topGenera.map((g) => `${g.genus} ${Math.round(g.share * 100)} %`).join(" · ")}</dd>
-          </>
-        ) : null}
-      </dl>
-      <p>
-        <button type="button" className="btn-top-toggle" aria-pressed={inPlan} onClick={onTogglePlan}>
-          {inPlan ? "Take out of the plan" : "Add to the plan"}
-        </button>
-      </p>
-      {c ? (
-        c.candidates.length ? (
-          <>
-            <p className="g3d-menu__sub">
-              Nobody has recorded{" "}
-              {c.candidates.length === 1
-                ? "this one"
-                : c.candidates.length >= CANDIDATE_CAP
-                  ? `the first ${c.candidates.length}`
-                  : `these ${c.candidates.length}`}
-              {c.knownSystems ? ` (${c.knownSystems} known left out)` : ""}:
-            </p>
-            <ul
-              className={`g3d-exp-names ${EXP_LIST} tw:[&_li]:text-xs tw:[&_li]:flex tw:[&_li]:items-center tw:[&_li]:gap-[6px]`}
-              data-testid="g3d-expedition-names"
-            >
-              {names.map((n) => (
-                <li key={n}>
-                  {n} <CopySystemButton system={n} />
-                </li>
-              ))}
-            </ul>
-            {c.candidates.length > CANDIDATES_SHOWN ? (
-              <button type="button" className="btn-top-toggle" onClick={() => setAll((v) => !v)}>
-                {all ? "Fewer" : `All ${c.candidates.length}`}
-              </button>
-            ) : null}
-          </>
-        ) : (
-          <p className="dim">{b.name ? "Every system number here is already known." : "The sector has no known name, so its systems cannot be named."}</p>
-        )
-      ) : (
-        <p className="dim">Listing its systems…</p>
-      )}
-    </div>
-  );
+const VISIT_KEY = "edexo.hunt.visit";
+
+/** 1 to 100, whole percent; 10 for anything else. */
+function clampPct(n: number): number {
+  return Number.isFinite(n) ? Math.max(1, Math.min(100, Math.round(n))) : 10;
+}
+
+/** The hunt's Visit setting as last left on this PC: the whole boxel and 10 % by default. */
+function readVisit(): { mode: "whole" | "likely"; pct: number } {
+  try {
+    const j = JSON.parse(localStorage.getItem(VISIT_KEY) ?? "null") as { mode?: string; pct?: number } | null;
+    return { mode: j?.mode === "likely" ? "likely" : "whole", pct: clampPct(j?.pct ?? 10) };
+  } catch {
+    return { mode: "whole", pct: 10 };
+  }
+}
+
+function saveVisit(mode: "whole" | "likely", pct: number): void {
+  try {
+    localStorage.setItem(VISIT_KEY, JSON.stringify({ mode, pct }));
+  } catch {
+    /* storage full or off: the setting lasts this session */
+  }
 }

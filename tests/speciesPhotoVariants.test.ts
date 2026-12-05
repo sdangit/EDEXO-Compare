@@ -202,8 +202,21 @@ describe("a group's photographs", () => {
   it("carry the group's own name (By Stellar Exobiologists Guild)", () => {
     expect(photoContributorFor(root, "Bark-Mounds-2.jpg")?.name).toBe("Stellar Exobiologists Guild");
     const p = resolveSpeciesPhoto(find("Bacterium nebulus"), root);
-    expect(p.photoVariants.map((v) => v.colour)).toEqual(["Cobalt", "Magenta"]);
+    // Orange is the owner's (2026-12-04): a variant beside the guild's two keeps its own credit.
+    expect(p.photoVariants.map((v) => v.colour)).toEqual(["Cobalt", "Magenta", "Orange"]);
     expect(p.photoCreditByUrl?.[p.photoUrl]?.name).toBe("Stellar Exobiologists Guild");
+    expect(photoContributorFor(root, "Bacterium-nebulus-Orange.jpg")?.name).toBe("Bahuckel — CMDR FALrenica");
+  });
+});
+
+describe("the owner's Fonticulua segmentatus Maroon (2026-12-05)", () => {
+  it("replaces ED-DSN's photograph of the species, with his credit", () => {
+    clearPhotoCreditsCache();
+    const p = resolveSpeciesPhoto(find("Fonticulua segmentatus"), root);
+    expect(p.photoVariants.map((v) => v.colour)).toEqual(["Maroon"]);
+    expect(p.photoUrl).toContain("Fonticulua-segmentatus-Maroon");
+    expect(p.photoCreditByUrl?.[p.photoUrl]?.name).toBe("Bahuckel — CMDR FALrenica");
+    expect(p.photoUrls.some((u) => /Fonticulua-segmentatus\.(jpg|webp)/.test(u))).toBe(false);
   });
 });
 

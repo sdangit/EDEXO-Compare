@@ -8,11 +8,17 @@
  * a boxel's candidates are cheap and not cached.
  */
 import { starHeightFactor } from "../shared/starHeightMix.js";
+import { starTargetKeys } from "../shared/starGroups.js";
+import { predictedShareOf, predictedStarLabel } from "../shared/predictedStarWords.js";
+import { boxelTouchesBubble } from "../shared/bubble.js";
+import type { PredictedStarDTO } from "../shared/boxel.js";
 import type { BioIndex } from "./bioIndex.js";
 import { runSliced, SLICE } from "./sliced.js";
 import { lookupPrice, type PriceIndex } from "./priceList.js";
 import { regionForCoords, type RegionMapData } from "../shared/regionMap.js";
 import { gateForSpeciesId, type SpatialCatalogue, type SpatialGate, type SpatialPoint } from "../shared/spatialGates.js";
+import { nebulaNumbersIn } from "./nebulaNumbers.js";
+import { hFileKnown, hPredictedCount, SERIAL_FROM_KNOWN, serialBoxelSize } from "./huntStarPredictor.js";
 import type { SpeciesEntry } from "../shared/types.js";
 import { BOXEL_BIO_RATES } from "../shared/boxelBioRates.js";
 import { boxelCubeLy, MASS_CODE_LETTERS, type MassCode } from "../shared/boxelAdvice.js";
@@ -26,6 +32,7 @@ import {
   type ExpeditionTarget,
 } from "./expeditionTargets.js";
 import type {
+  CandidateStarDTO,
   ExpeditionBoxelDTO,
   ExpeditionCandidatesDTO,
   ExpeditionFieldDTO,
@@ -39,7 +46,7 @@ import {
   boxelKey,
   boxelsInGalaxy,
   boxelsWithin,
-  candidateSystems,
+  candidateParts,
   EXPEDITION_CODES,
   evPerJump,
   GALAXY_CODES,
@@ -54,7 +61,7 @@ import {
   type ExpeditionBoxel,
 } from "./expedition.js";
 import { barrenIn, barrenNumbersIn, loadBarrenTable } from "./boxelBarren.js";
-import { huntLookupFor, huntLookupRevision, knownTargetsIn } from "./galaxyHuntLookups.js";
+import { huntLookupFor, huntLookupRevision, knownTargetsIn, lookupSystems } from "./galaxyHuntLookups.js";
 
 type Xyz = { x: number; y: number; z: number };
 
@@ -117,8 +124,31 @@ function shareInGenus(entry: SpeciesEntry, species: readonly SpeciesEntry[]): nu
   return total > 0 ? (counts.get(entry.displayName.toLowerCase()) ?? 0) / total : 0;
 }
 
+/**
+ * A whole-galaxy hunt's recorded counts per index and codes (review R11): they reach everywhere, so they do not depend
+ * on the ship's position, and the HUD's hunt line asks again on every jump. Only the distances are worked out again.
+ */
+const galaxyRecorded = new WeakMap<BioIndex, Map<string, Promise<RecordedCounter>>>();
+
 /** Recorded systems per boxel near the field: the galaxy index, one sliced pass. */
 async function recordedNear(index: BioIndex | null, from: Xyz, radiusLy: number, codes: readonly MassCode[]): Promise<RecordedCounter> {
+  if (index && radiusLy >= GALAXY_REACH_LY) {
+    let byCodes = galaxyRecorded.get(index);
+    if (!byCodes) galaxyRecorded.set(index, (byCodes = new Map()));
+    const key = codes.join("");
+    let counted = byCodes.get(key);
+    if (!counted) {
+      // Counted round the galaxy's middle: with this reach every point is in, wherever the ship is.
+      counted = countRecorded(index, { x: 0, y: 0, z: 25_000 }, radiusLy, codes);
+      byCodes.set(key, counted);
+      counted.catch(() => byCodes!.delete(key));
+    }
+    return counted;
+  }
+  return countRecorded(index, from, radiusLy, codes);
+}
+
+async function countRecorded(index: BioIndex | null, from: Xyz, radiusLy: number, codes: readonly MassCode[]): Promise<RecordedCounter> {
   const counter = new RecordedCounter(from, radiusLy, codes);
   if (!index || !codes.length) return counter;
   const n = index.systemCount;
@@ -158,6 +188,7 @@ function dtoOf(
     center: { x: r1(b.center.x), y: r1(b.center.y), z: r1(b.center.z) },
     cubeLy: b.cubeLy,
     distanceLy: Math.round(b.distanceLy),
+    ...(b.here ? { here: true as const } : {}),
     region,
     systems: Math.round(s.systems),
     pBio: Math.round(s.pBio * 10000) / 10000,
@@ -279,6 +310,12 @@ export async function expeditionField(
      * those where the target is commonest (`galaxyCodesFor`), nearest first through the jumps they take.
      */
     galaxy?: boolean;
+    /**
+     * A Stars hunt: fly only to the names whose share of the target is this or more (owner 2026-12-04: "User sets if
+     * he wants to visit whole boxel or only above n% he sets"). 0 or absent: the whole boxel. Boxels the star
+     * predictor does not count are counted whole.
+     */
+    visitShare?: number;
   },
   deps: ExpeditionDeps,
 ): Promise<ExpeditionFieldDTO> {
@@ -289,6 +326,7 @@ export async function expeditionField(
   const target: ExpeditionTarget = q.target ?? { kind: "exobio" };
   const features = target.kind === "exobio" ? null : loadFeatureTable(deps.root);
   const galaxy = q.galaxy === true;
+  const visitShare = target.kind === "star" ? visitShareOf(q.visitShare) : 0;
   const askedGalaxyCodes = (q.codes ?? []).filter((c) => GALAXY_CODES.includes(c));
   const codes = galaxy
     ? askedGalaxyCodes.length
@@ -309,8 +347,9 @@ export async function expeditionField(
     Math.round(q.from.x / 10), Math.round(q.from.y / 10), Math.round(q.from.z / 10),
     radiusLy, Math.round(jumpRangeLy), entry?.id ?? "", codes.join(""), q.minEv ?? 0, limit, q.visitedPoints?.length ?? 0,
     deps.index ? 1 : 0,
-    // A whole-galaxy hunt is scored again when a Spansh look-up of one of its boxels comes in.
-    galaxy ? huntLookupRevision() : 0,
+    visitShare,
+    // Scored again when a Spansh look-up of one of its boxels comes in.
+    huntLookupRevision(),
   ].join("|");
   const hit = fieldCache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
@@ -348,16 +387,26 @@ export async function expeditionField(
     : deps.catalogue;
   const scored: ExpeditionBoxelDTO[] = [];
   let passing = 0;
+  // A Stars hunt leaves the Bubble out (owner 2026-12-04, shared/bubble.ts): Frontier changes things there.
+  const skipBubble = target.kind === "star";
+  let bubbleOut = 0;
   // In slices: a whole-galaxy hunt scores 105k boxels on the app's own thread (the server runs in Electron's main process).
   function* scoreAll(): Generator<void, void> {
     let step = 0;
     for (const b of boxels) {
       if (++step % BOXELS_PER_STEP === 0) yield;
+      if (skipBubble && boxelTouchesBubble(b)) {
+        bubbleOut++;
+        continue;
+      }
       const region = deps.regionMap ? regionForCoords(deps.regionMap, b.center.x, b.center.y, b.center.z) : null;
       const rec = recorded.countIn(b);
       const vis = mine.countIn(b);
       const barren = barrenIn(barrenTable, b.code, gridIdOf(b));
-      const s = boxelEV(b, { table, region, genusValue, recorded: rec, visited: vis, barren });
+      // A boxel looked up on Spansh (a whole-galaxy hunt's nearest, the HUD's, the card's): its known numbers size it
+      // where there are 5 or more (plan §4h, every hunt since 2026-12-05).
+      const look = b.name ? huntLookupFor(systemPrefixOf(b.name)) : null;
+      const s = boxelEV(b, { table, region, genusValue, recorded: rec, visited: vis, barren, systems: lookedUpSize(look, b, deps.root) });
       const routed = b as typeof b & { detourLy?: number; offLy?: number; t?: number };
       const dto = dtoOf(b, region, s, rec, jumpRangeLy, vis, routed.detourLy);
       if (routed.detourLy != null) {
@@ -372,9 +421,9 @@ export async function expeditionField(
           the recorded ones had been left in (2026-11-24, for the whole-galaxy hunt, where well-flown boxels ranked as
           if untouched). Barren and recorded are apart (one has biology, the other none); his own are among them.
         */
-        // A whole-galaxy hunt's nearest boxels, looked up on Spansh: its known systems are flown too.
-        const look = galaxy && b.name ? huntLookupFor(systemPrefixOf(b.name)) : null;
-        const spanshKnown = look ? Object.keys(look.systems).length : 0;
+        // A boxel looked up on Spansh (a whole-galaxy hunt's nearest, the HUD's, the card's): its known systems are
+        // flown too, in every mode (owner 2026-12-04: the hunt is for first discoveries).
+        const spanshKnown = look ? Object.keys(lookupSystems(look)).length : 0;
         const unflown = Math.max(0, s.systems - Math.max(vis, s.barren + rec, spanshKnown));
         // A bio system carries the boxel's exobiology: its EV over the bio systems expected in it.
         const bioSystems = Math.max(0, s.remaining * s.pBio - s.recorded);
@@ -385,10 +434,27 @@ export async function expeditionField(
         // A star type by the boxel's height (owner 2026-12-01, queue item 4): 1,024 ly and more from the plane its
         // heavy stars are dead by now (shared/starHeightMix.ts); no more than one per system.
         if (target.kind === "star") m = Math.min(unflown, m * starHeightFactor(b.code, b.center.y, target.star));
+        /*
+          "Predictor first" (owner 2026-12-04, plan-1.4.5.md §4a3): where the star predictor covers the boxel (h boxels
+          with a known frame, a target the h odds give) its own count of the unlogged numbers replaces the tables'
+          average of boxels like it. Known numbers are left out of it, so nothing found is taken off twice.
+        */
+        const predicted =
+          target.kind === "star" && b.code === "h" && b.name ? predictedStarCount(b.name, target.star, s.systems, look, deps, visitShare) : null;
+        if (predicted != null) {
+          // Not capped by the tables' size: the count runs to the highest known number, which can pass it (each
+          // number adds at most one). The jumps follow it: one per unlogged number counted, in place of the tables'
+          // size, or a boxel counted to its number 687 ranked as if its 687 systems took 256 jumps (2026-12-04 gate:
+          // the galaxy hunt's top went 11,430 ly out).
+          m = predicted.count;
+          dto.jumps = dto.jumps - Math.max(1, Math.round(s.remaining ?? s.systems)) + Math.max(1, predicted.numbers);
+          dto.evPerJump = Math.round(s.ev / dto.jumps);
+          dto.countFrom = "predictor";
+        }
         if (look) {
           // Already found there (owner 2026-11-24): ranked lower by what was found, and kept in the list.
           const found = knownTargetsIn(look, target);
-          m = Math.max(0, m - (found ?? 0));
+          if (predicted == null) m = Math.max(0, m - (found ?? 0));
           dto.spansh = { known: spanshKnown, ...(found != null ? { found } : {}), fetchedAt: look.fetchedAt };
         } else if (!(m > 0)) continue;
         dto.matches = Math.round(m * 1000) / 1000;
@@ -423,6 +489,8 @@ export async function expeditionField(
     jumpRangeLy,
     scored: scored.length,
     skipped,
+    ...(bubbleOut > 0 ? { bubbleOut } : {}),
+    ...(visitShare > 0 ? { visitShare } : {}),
     species: entry?.id ?? null,
     target: targetKey,
     to: to ? { x: to.x, y: to.y, z: to.z } : null,
@@ -472,10 +540,78 @@ export function expeditionPlan(
   return { from: q.from, jumpRangeLy, stops: out, totalLy: Math.round(totalLy), totalJumps };
 }
 
+/**
+ * A boxel's own size from the numbers a Spansh look-up knows (and, for an h boxel, the Wolf-Rayet table's), by the
+ * serial estimate (huntStarPredictor.ts serialBoxelSize): null under 5 numbers known or with no look-up, and the tables
+ * decide (plan-1.4.5 §4h; owner 2026-12-05 for exobiology and every hunt).
+ */
+function lookedUpSize(look: ReturnType<typeof huntLookupFor>, b: { code: string; name: string | null }, root: string): number | null {
+  const nums = new Set<number>();
+  if (look) for (const n of Object.keys(lookupSystems(look))) if (/^\d+$/.test(n)) nums.add(Number(n));
+  if (b.code === "h" && b.name) for (const n of hFileKnown(root, systemPrefixOf(b.name))?.known ?? []) nums.add(n);
+  if (nums.size < SERIAL_FROM_KNOWN) return null;
+  let highest = -1;
+  for (const n of nums) if (n > highest) highest = n;
+  return serialBoxelSize(highest, nums.size);
+}
+
+/**
+ * The star predictor's count of a Stars target in a named h boxel (server/huntStarPredictor.ts), over its expected
+ * size; the numbers a Spansh look-up knows are left out and its main stars set the window verdict. Null where the
+ * predictor does not cover the boxel or the target.
+ */
+function predictedStarCount(
+  boxelName: string,
+  star: string,
+  systems: number,
+  look: ReturnType<typeof huntLookupFor>,
+  deps: ExpeditionDeps,
+  minShare = 0,
+): { count: number; numbers: number } | null {
+  const prefix = systemPrefixOf(boxelName);
+  const known = new Set<number>();
+  const knownStars = new Map<number, string>();
+  if (look)
+    for (const [n, f] of Object.entries(lookupSystems(look))) {
+      known.add(Number(n));
+      if (f.mainStar) knownStars.set(Number(n), f.mainStar);
+    }
+  const r = hPredictedCount(deps.root, prefix, starTargetKeys(star), Math.max(0, Math.ceil(systems) - 1), {
+    known,
+    knownStars,
+    nebulae: nebulaNumbersIn(deps.catalogue, prefix),
+    minShare,
+  });
+  return r ? { count: r.count, numbers: r.numbers } : null;
+}
+
+/** A hunt's "names of n % or more" as a share: 0 (the whole boxel) unless 1 % to 100 %. */
+export function visitShareOf(v: unknown): number {
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) && n >= 0.01 && n <= 1 ? Math.round(n * 100) / 100 : 0;
+}
+
+// The nebula numbers live in nebulaNumbers.ts (the Wolf-Rayet list uses them too); re-exported for the tests.
+export { nebulaNumbersIn } from "./nebulaNumbers.js";
+
+/** How many system numbers past the highest known one the card's star predictions reach at most. */
+const CARD_STARS_REACH = 20_000;
+
 /** One boxel's score and the system names in it nobody has recorded. */
 export function expeditionCandidates(
   key: string,
-  q: { from: Xyz; jumpRangeLy: number | null; knownNames: (prefix: string) => Set<string> },
+  q: {
+    from: Xyz;
+    jumpRangeLy: number | null;
+    knownNames: (prefix: string) => Set<string>;
+    /**
+     * The predicted main stars of the boxel's systems 0 .. upTo (server/boxelStars.ts boxelStarSet), for the names'
+     * star and the hunt's order (owner 2026-12-04: "Use procgen to determine a star"). Absent: no stars.
+     */
+    starsOf?: (prefix: string, upTo: number) => ReadonlyMap<number, PredictedStarDTO> | null;
+    /** The hunt's Stars target (`star:…`): names whose predicted star is likeliest that come first. */
+    target?: string | null;
+  },
   deps: ExpeditionDeps,
 ): ExpeditionCandidatesDTO | null {
   const table = loadEvTable(deps.root);
@@ -489,9 +625,69 @@ export function expeditionCandidates(
   if (b.name) for (const n of barrenNumbersIn(barrenTable, b.code, gridIdOf(b))) known.add(`${systemPrefixOf(b.name)}${n}`.toLowerCase());
   const s = boxelEV(b, { table, region, genusValue: genusValueTable(table, deps), barren: barrenIn(barrenTable, b.code, gridIdOf(b)) });
   const jumpRangeLy = q.jumpRangeLy && q.jumpRangeLy > 0 ? q.jumpRangeLy : DEFAULT_JUMP_RANGE_LY;
+  const prefix = b.name ? systemPrefixOf(b.name) : "";
+  const nebulae = b.name ? nebulaNumbersIn(deps.catalogue, prefix) : new Set<number>();
+  // An h boxel's numbers the Wolf-Rayet table knows (Spansh / EDAstro), as the hunt counts them (§4a3).
+  const fileKnown = b.name && b.code === "h" ? hFileKnown(deps.root, prefix) : null;
+  if (fileKnown) for (const n of fileKnown.known) known.add(`${prefix}${n}`.toLowerCase());
+  // The highest number known, for how far the stars are worked out (the split does the same).
+  let highest = fileKnown?.highest ?? -1;
+  for (const k of known) {
+    const rest = k.startsWith(prefix.toLowerCase()) ? k.slice(prefix.length) : "";
+    if (/^\d+$/.test(rest)) highest = Math.max(highest, Number(rest));
+  }
+  // The boxel's size: its own serial estimate from the numbers known (5 or more, as the hunt counts it, plan §4h),
+  // else the tables'.
+  let knownNumbers = 0;
+  for (const k of known) {
+    const rest = k.startsWith(prefix.toLowerCase()) ? k.slice(prefix.length) : "";
+    if (/^\d+$/.test(rest) && Number(rest) <= highest) knownNumbers++;
+  }
+  const size = serialBoxelSize(highest, knownNumbers) ?? s.systems;
+  const upTo = Math.min(Math.max(highest, Math.ceil(size) - 1), highest + CARD_STARS_REACH);
+  const stars = b.name && q.starsOf && upTo >= 0 ? q.starsOf(prefix, upTo) : null;
+  const keys = q.target?.startsWith("star:") ? starTargetKeys(q.target.slice(5)) : [];
+  const shareOf = (n: number): number => {
+    const p = stars?.get(n);
+    return p ? Math.min(1, keys.reduce((a, k) => a + predictedShareOf(p, k), 0)) : 0;
+  };
+  const parts = candidateParts(b, size, known, nebulae, keys.length && stars ? shareOf : undefined);
+  /*
+    How many of the target the star predictor itself expects among the names (owner 2026-12-04: a Wolf-Rayet hunt's card
+    was "a wall of TTS"): the hunt's count is the average of boxels like it (region tables), this is the sum of each
+    unlogged number's own share, below the highest known number and past it.
+  */
+  let predictedSure = 0;
+  let predictedMaybe = 0;
+  if (keys.length && stars && b.name) {
+    const lowKnown = new Set([...known].map((k) => k.slice(prefix.length)));
+    for (const n of stars.keys()) {
+      if (nebulae.has(n) || lowKnown.has(String(n))) continue;
+      if (parts.highestKnown != null && n <= parts.highestKnown) predictedSure += shareOf(n);
+      else predictedMaybe += shareOf(n);
+    }
+  }
+  // The words of each listed name's predicted star, and its share of the target.
+  const starsDto: Record<string, CandidateStarDTO> = {};
+  if (stars)
+    for (const name of [...parts.sure, ...parts.maybe]) {
+      const n = Number(name.slice(prefix.length));
+      const p = stars.get(n);
+      if (!p) continue;
+      const w = predictedStarLabel(p);
+      starsDto[String(n)] = { short: w.short, title: w.title, ...(keys.length ? { share: Math.round(shareOf(n) * 1000) / 1000 } : {}) };
+    }
   return {
+    ...(Object.keys(starsDto).length ? { stars: starsDto } : {}),
+    ...(nebulae.size ? { nebulae: nebulae.size } : {}),
+    ...(keys.length && stars ? { predicted: { sure: Math.round(predictedSure * 100) / 100, maybe: Math.round(predictedMaybe * 100) / 100 } } : {}),
     boxel: dtoOf(b, region, s, 0, jumpRangeLy),
-    candidates: candidateSystems(b, Math.max(s.systems, known.size), known),
+    candidates: parts.sure,
+    candidatesCount: parts.sureCount,
+    maybe: parts.maybe,
+    maybeCount: parts.maybeCount,
+    highestKnown: parts.highestKnown,
+    estimate: Math.ceil(size),
     knownSystems: known.size,
   };
 }

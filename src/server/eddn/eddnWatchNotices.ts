@@ -25,15 +25,20 @@ export interface EddnWatchNoticeSink {
   /** True when the bell has already told of this rule + subject (it is not told again, so it takes no hourly slot). */
   knowsEddn?(f: EddnFind): boolean;
   announceEddnHeldBack(h: { ruleKey: string; label: string; count: number; hour: string }, perHour: number): boolean;
+  withdrawEddn?(finds: readonly EddnFind[]): boolean;
 }
 
 export interface EddnWatchNotices {
   onBody(b: WatchBody): void;
   onCodex(e: Extract<WatchEvent, { kind: "codex" }>): void;
+  /** A find from elsewhere (the collector's "ring the bell" keep rules): through the same repeat check and hourly cap. */
+  announce(f: EddnFind): void;
   /** Tell the held-back counts of an hour that has closed, even if no find came after it. */
   tick(): void;
   /** The last finds that reached the bell, newest first (the Options panel's list; kept across restarts). */
   finds(): EddnFind[];
+  /** Take finds that turned out false out of the list and the bell; how many went. */
+  withdraw(isFalse: (f: EddnFind) => boolean): number;
 }
 
 /** How many finds the list keeps (plan §3.5). */
@@ -65,6 +70,9 @@ export function createEddnWatchNotices(opts: {
   const keep = (f: EddnFind) => {
     list.unshift(f);
     if (list.length > EDDN_FINDS_MAX) list.length = EDDN_FINDS_MAX;
+    persist();
+  };
+  const persist = () => {
     if (!opts.filePath) return;
     try {
       writeFileAtomic(opts.filePath, `${JSON.stringify({ finds: list })}\n`, "utf8");
@@ -112,6 +120,9 @@ export function createEddnWatchNotices(opts: {
       );
       if (finds.length) tell(finds);
     },
+    announce(f) {
+      tell([f]);
+    },
     tick() {
       const p = prefs();
       let added = false;
@@ -119,5 +130,14 @@ export function createEddnWatchNotices(opts: {
       if (added) opts.push();
     },
     finds: () => list,
+    withdraw(isFalse) {
+      const gone = list.filter(isFalse);
+      if (!gone.length) return 0;
+      list = list.filter((f) => !isFalse(f));
+      persist();
+      // No push: it runs at start-up, before any client is connected (and before ctx.push exists).
+      opts.notices.withdrawEddn?.(gone);
+      return gone.length;
+    },
   };
 }

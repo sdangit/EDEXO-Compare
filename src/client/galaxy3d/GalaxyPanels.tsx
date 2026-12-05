@@ -6,9 +6,8 @@ import { useEffect, useState } from "react";
 import type { GalaxyMySystemDTO, GalaxySectorDTO, GalaxySystemDTO } from "@shared/types";
 import { formatCount, formatValue } from "./clusters";
 import { PredictedStar } from "./PredictedStar";
-import { STAR_CLASSES } from "@shared/galaxyTraits";
-
-const starLabel = (k: string) => STAR_CLASSES.find((s) => s.key === k)?.label ?? k;
+import { mainStarLabel } from "@shared/galaxyTraits";
+import { starTypeLabel } from "@shared/starTypeNames";
 import { fmtCrExact, fmtLy } from "@shared/format";
 import type { CodexMapSystemDTO } from "@shared/dto/codexMap.js";
 import { CopySystemButton } from "../CopySystemButton";
@@ -92,7 +91,7 @@ export function IndexRecord({
       </p>
       {/* The main star as recorded, else (Options → Star predictions "All stars") as its address predicts it. */}
       <p className="g3d-panel__meta">
-        {d.mainStar ? `Main star ${starLabel(d.mainStar)}` : <PredictedStar name={d.name} ordinal={d.ordinal} />}
+        {d.mainGiant ? `Main star ${starTypeLabel(d.mainGiant)}` : d.mainStar ? `Main star ${mainStarLabel(d.mainStar, d.giantInSystem === true)}` : <PredictedStar name={d.name} ordinal={d.ordinal} />}
       </p>
       <p className="g3d-panel__chips">
         {d.evidence.dss ? <span className="g3d-chip g3d-chip--dss">Mapped (DSS)</span> : null}

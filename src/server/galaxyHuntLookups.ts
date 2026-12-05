@@ -5,22 +5,47 @@
   (server/boxelLookup.ts: a page every five seconds, kept 30 days in edexo-boxel-lookups.json), which gives how many of
   the boxel's systems are known and what they hold. A newer hunt replaces the queue; nothing blocks a request.
 */
-import type { BoxelLookupRecord, BoxelLookupService } from "./boxelLookup.js";
+import type { BoxelLookupRecord, BoxelLookupService, LookupSystemFacts } from "./boxelLookup.js";
 import { LOOKUP_GAP_MS, starLabel } from "./boxelLookup.js";
 import type { ExpeditionTarget } from "./expeditionTargets.js";
+import { inStarGroup, starGroupOfTarget } from "../shared/starGroups.js";
 
 /**
  * The last whole-galaxy hunt the galaxy map's drawer ran for bodies or stars (its target and the codes asked for),
  * for the HUD's line (owner 2026-11-24: "HUD your way"). This session only.
  */
-let lastHunt: { target: string; codes: string | null } | null = null;
+let lastHunt: { target: string; codes: string | null; visitShare: number } | null = null;
 
-export function rememberHunt(target: string, codes: string | null): void {
-  lastHunt = { target, codes };
+/** Moves when a hunt starts, changes or stops: in the snapshot, so the HUD asks again at once (owner 2026-12-04). */
+let huntRevisionN = 0;
+/** Pushes the snapshot (set where the routes are made). */
+let onHuntChange: (() => void) | null = null;
+
+export function setHuntChangeListener(fn: (() => void) | null): void {
+  onHuntChange = fn;
 }
 
-export function lastGalaxyHunt(): { target: string; codes: string | null } | null {
+export function huntRevision(): number {
+  return huntRevisionN;
+}
+
+export function rememberHunt(target: string, codes: string | null, visitShare = 0): void {
+  if (lastHunt?.target === target && lastHunt.codes === codes && lastHunt.visitShare === visitShare) return;
+  lastHunt = { target, codes, visitShare };
+  huntRevisionN++;
+  onHuntChange?.();
+}
+
+export function lastGalaxyHunt(): { target: string; codes: string | null; visitShare: number } | null {
   return lastHunt;
+}
+
+/** The hunt is over (owner 2026-12-04: the HUD's Hunt line stayed after the plan was cleared): the HUD drops its line. */
+export function forgetHunt(): void {
+  if (!lastHunt) return;
+  lastHunt = null;
+  huntRevisionN++;
+  onHuntChange?.();
 }
 
 /** Boxels looked up per hunt: the nearest of the listed ones not looked up in the last 30 days. */
@@ -35,6 +60,8 @@ let revision = 0;
 let done = 0;
 /** The hunt the queue was made for: the same one asked again (the drawer polls while it runs) leaves it be. */
 let queuedFor = "";
+/** The boxel being looked up now. */
+let current = "";
 
 /** The Boxels screen's look-up service, set where it is made (routes/boxelRoutes.ts). */
 export function setGalaxyHuntLookupService(s: BoxelLookupService | null): void {
@@ -45,6 +72,41 @@ export function setGalaxyHuntLookupService(s: BoxelLookupService | null): void {
 export function huntLookupFor(prefix: string): BoxelLookupRecord | null {
   const r = service?.get(prefix) ?? null;
   return r?.complete || r?.source === "edsm" ? r : null;
+}
+
+/**
+ * Any kept look-up of the boxel, finished or not: the systems it lists are known whatever it missed, so the list of
+ * names nobody has recorded leaves them out (owner 2026-12-04: the hunt showed systems Spansh and EDSM know).
+ */
+export function lookupRecordFor(prefix: string): BoxelLookupRecord | null {
+  return service?.get(prefix) ?? null;
+}
+
+/** Where one boxel's look-up stands: kept (with its date), waiting in the queue, being read, or none. */
+export function lookupStateOf(prefix: string): { state: "done" | "queued" | "running" | "none"; fetchedAt?: string } {
+  const r = service?.get(prefix) ?? null;
+  if (r?.complete || r?.source === "edsm") return { state: "done", fetchedAt: r.fetchedAt };
+  if (service?.status()?.running && current === prefix) return { state: "running" };
+  if (queue.includes(prefix) || current === prefix) return { state: "queued" };
+  return { state: "none" };
+}
+
+/**
+ * Looks one boxel up, first in the queue (the HUD's hunt boxel, the galaxy map card's button), unless it was looked up
+ * in the last 30 days or is already waiting. No Spansh service: false.
+ */
+export function queueHuntLookup(prefix: string): boolean {
+  if (!service || !prefix) return false;
+  const r = service.get(prefix);
+  if (r?.complete || r?.source === "edsm") return true;
+  if (current !== prefix && !queue.includes(prefix)) queue.unshift(prefix);
+  if (!running) void run();
+  return true;
+}
+
+/** Every system a look-up knows: Spansh's list and what EDSM has that Spansh has not taken in yet, by number. */
+export function lookupSystems(record: BoxelLookupRecord): Record<string, LookupSystemFacts> {
+  return record.edsmExtra ? { ...record.edsmExtra, ...record.systems } : record.systems;
 }
 
 /** Moves each time a look-up finishes, so a cached hunt is scored again with it. */
@@ -63,7 +125,9 @@ export function queueHuntLookups(prefixes: readonly string[]): void {
   const key = nearest.join("|");
   if (key === queuedFor) return;
   queuedFor = key;
-  queue = nearest.filter((p) => !service!.get(p));
+  // A boxel asked for on its own (queueHuntLookup) keeps its place in front.
+  const asked = queue.filter((p) => !nearest.includes(p));
+  queue = [...asked, ...nearest.filter((p) => !service!.get(p))];
   done = 0;
   if (!running) void run();
 }
@@ -77,15 +141,19 @@ async function run(): Promise<void> {
       // The Boxels screen may be looking one up: its turn first.
       while (service.status()?.running) await wait(POLL_MS);
       const prefix = queue.shift()!;
-      if (service.get(prefix) || !service.start(prefix)) continue;
+      const kept = service.get(prefix);
+      if (kept?.complete || kept?.source === "edsm" || !service.start(prefix)) continue;
+      current = prefix;
       await wait(POLL_MS);
       while (service.status()?.running) await wait(POLL_MS);
+      current = "";
       done++;
       revision++;
       if (queue.length) await wait(LOOKUP_GAP_MS);
     }
   } finally {
     running = false;
+    current = "";
   }
 }
 
@@ -95,8 +163,10 @@ async function run(): Promise<void> {
  * for what a look-up cannot tell (gas giants counted, system worth).
  */
 export function knownTargetsIn(record: BoxelLookupRecord, target: ExpeditionTarget): number | null {
-  const systems = Object.values(record.systems);
+  const systems = Object.values(lookupSystems(record));
   if (target.kind === "star") {
+    const group = starGroupOfTarget(target.star);
+    if (group) return systems.filter((s) => !!s.mainStar && inStarGroup(group, s.mainStar)).length;
     const want = starLabel(target.star).toLowerCase();
     const family = !/^[obafgkmlty]$/.test(want);
     return systems.filter((s) => {

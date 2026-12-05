@@ -33,7 +33,9 @@ index from the `galaxy-index` release). Since 1.2.16 the galaxy map's stations (
 (`neutrons.bin`, from Spansh's galaxy dump, each with its nearest scoopable star) and the Laboratory bodies
 (`laboratory.bin`: the top 1 % of landable bodies for each of the thirteen FSD injection and AFM refill
 elements, from the materials in Spansh's galaxy dump) are built from Spansh's dumps too and downloaded from the
-same release.
+same release. Since 1.4.5 `data/boxel/main-giants.bin` lists the systems whose main star is a giant or supergiant
+(262,943, from Spansh's galaxy dump), so the galaxy cards can name the giant the star-class index files under its
+letter.
 
 ### EDSM — [edsm.net](https://edsm.net)
 
@@ -72,6 +74,9 @@ licence ([`data/LICENSE-DATA.txt`](data/LICENSE-DATA.txt)). The EDAstro-derived 
 - `data/boxel/boxel-helium.bin` — the boxels whose gas giants read 29.5 % helium or more, from
   EDAstro's `metallicity.csv`; and the helium-rich shares in `src/shared/heliumRich.ts`, measured on
   the same file;
+- `data/boxel/boxel-metal-he.bin` and `src/shared/metallicityHeTable.ts` — each mass code a, f, g and h
+  boxel's gas giant helium (the mean of its systems' lowest), and per helium band what such boxels' systems hold,
+  from EDAstro's `metallicity.csv` (the boxel's metallicity where its stars cannot show it);
 - `data/boxel/h-boxels.bin` — each sector's h boxel, its highest system number taken from EDAstro's
   `sector-list-H-mass.csv` where that is higher than Spansh's (the rest from Spansh's galaxy dump);
 - `data/galaxy/bio-index.bin` — the galaxy map's index of systems with recorded biology: the species
@@ -197,9 +202,9 @@ Only the outline and a set of points are kept; no image from any of them ships w
 
 ## Species photographs
 
-`data/species/<genus>/<genus>_photos/` holds 195 images of Elite Dangerous exobiology (each also
-present as a cropped card and thumbnail, so 585 files). **177 of them were contributed by commanders
-of the Bahuckel clan, by the Stellar Exobiologists Guild and by CMDR Nimblor [TSEG]**; the remaining 18 are sourced from the ED-DSN community, are **not covered by
+`data/species/<genus>/<genus>_photos/` holds 196 images of Elite Dangerous exobiology (each also
+present as a cropped card and thumbnail, so 588 files). **179 of them were contributed by commanders
+of the Bahuckel clan, by the Stellar Exobiologists Guild and by CMDR Nimblor [TSEG]**; the remaining 17 are sourced from the ED-DSN community, are **not covered by
 this project's licences** and are not this project's to sublicense.
 
 ### Telling them apart, in the app and on disk
@@ -222,7 +227,7 @@ commander against each file:
 
 | commander                                     | images |
 | --------------------------------------------- | ------ |
-| Bahuckel — CMDR FALrenica (the project owner) | 149    |
+| Bahuckel — CMDR FALrenica (the project owner) | 151    |
 | Bahuckel — CMDR PhoEniXDFA                    | 7      |
 | Stellar Exobiologists Guild                   | 5      |
 | CMDR Nimblor [TSEG]                           | 16     |

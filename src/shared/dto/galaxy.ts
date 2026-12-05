@@ -405,6 +405,13 @@ export interface GalaxySystemDTO {
    * (the card may then show a predicted one, Options → Star predictions "All stars").
    */
   mainStar?: string | null;
+  /** Some star of the system is a giant or supergiant (the index does not say which; shared/galaxyTraits.ts mainStarLabel). */
+  giantInSystem?: boolean;
+  /**
+   * The main star's StarType when it is a giant or supergiant: his own scan of it, else the giants file
+   * (server/mainGiants.ts). "M_RedSuperGiant" for VY Canis Majoris.
+   */
+  mainGiant?: string | null;
   id64: string;
   name: string;
   x: number;

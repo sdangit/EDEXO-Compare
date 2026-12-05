@@ -45,6 +45,7 @@ const { watchForegroundOffMain, isGameOrOwn, isGame, nativeWatcherPath } = requi
 const { guardWindowNavigation, restrictPermissions, isOwnUrl, ALLOWED_PERMISSIONS } = require("./windowGuards.cjs");
 const { APP_WINDOW_PARTITION, createAppWindows } = require("./appWindows.cjs");
 const { createQuitFlow } = require("./quitFlow.cjs");
+const { createCloseAsk, createPageAsk, closeAppChoiceOf } = require("./closeAsk.cjs");
 const { registerLauncherIpc } = require("./launcherIpc.cjs");
 
 /** @typedef {import("./serverChild.cjs").ServerRuntime} ServerRuntime */
@@ -310,6 +311,35 @@ const tabWindows = createTabWindows({
   attachLinks: (win) => appWindows.attachLinks(win),
 });
 
+/*
+  Closing the app window asks whether to close the launcher too (owner 2026-12-04, plan-1.4.5.md §4f; closeAsk.cjs).
+  The choice is kept in window-state.json as `closeAppWindow` ("ask", "both", "app"), changed in the launcher.
+*/
+function closeAppChoice() {
+  return closeAppChoiceOf(readWindowStates().closeAppWindow);
+}
+/** @param {import("./closeAsk.cjs").CloseAppChoice} choice */
+function setCloseAppChoice(choice) {
+  try {
+    const all = readWindowStates();
+    all.closeAppWindow = closeAppChoiceOf(choice);
+    fs.mkdirSync(path.dirname(windowStatePath()), { recursive: true });
+    writeFileAtomic(windowStatePath(), JSON.stringify(all, null, 2), "utf8");
+  } catch (e) {
+    console.warn("[edexo-compare] could not save the close setting:", e);
+  }
+}
+const closeAsk = createCloseAsk({
+  // The app's own dialog in the app window's page (CloseAskHost.tsx); the system's box if the page does not answer.
+  askInPage: createPageAsk({ ipcMain }),
+  dialog,
+  readChoice: closeAppChoice,
+  saveChoice: setCloseAppChoice,
+  // appQuitting is declared below; read only when a window closes.
+  isQuitting: () => appQuitting,
+  quitAll: () => app.quit(),
+});
+
 /** The app, Colonize and galaxy map windows (appWindows.cjs). */
 const appWindows = createAppWindows({
   electron: { BrowserWindow, screen, shell },
@@ -319,6 +349,7 @@ const appWindows = createAppWindows({
   tabWindows,
   windowState: { readWindowStates, readWindowState, trackWindowState, windowStatePath },
   ownBase,
+  closeAsk,
 });
 
 /*
@@ -385,6 +416,7 @@ function registerFootOverlayIpc(iconForChild) {
       trayControl,
       quitFlow,
       tray: { closeToTray, setCloseToTray, trayAvailability },
+      closeApp: { get: closeAppChoice, set: setCloseAppChoice },
       graphics,
       gpuSafeDir,
       hotkey: {

@@ -3,7 +3,7 @@
   their table, the Spansh look-ups, the boxels flown before and the screen's options.
 */
 import { localOnly, requestIsFromThisPc } from "../lanAuth.js";
-import { boxelSystems, boxelTable, previousBoxelsPage, type SystemStats } from "../boxel.js";
+import { BOXEL_MAX_ROWS, boxelSystems, boxelTable, previousBoxelsPage, type SystemStats } from "../boxel.js";
 import { boxelIndexOf, parseBoxel, type SavedBoxelDTO } from "../../shared/boxel.js";
 import { shortestBoxelOrder } from "../../shared/boxelOrder.js";
 import { bioOddsOf } from "../../shared/bioByAgePath.js";
@@ -24,9 +24,12 @@ import type { Vec3 } from "../../shared/boxelOrder.js";
 import { createBoxelLookups } from "../boxelLookup.js";
 import { setGalaxyHuntLookupService } from "../galaxyHuntLookups.js";
 import { arrivalStarScan, boxelJournalFacts, notableBodiesForSystem, systemBodyTally } from "../snapshotSystemInfo.js";
-import { boxelArrivalScans, boxelStarCheck, boxelStarSet, setBoxelReplacedSource } from "../boxelStars.js";
+import { boxelArrivalScans, boxelStarCheck, boxelStarSet, setBoxelNebulaSource, setBoxelReplacedSource } from "../boxelStars.js";
+import { loadSpatialCatalogue } from "../spatialCatalogue.js";
 import { loadReplacedTable, nearReplaced, noteOwnReplaced, ownReplaced, ownReplacedVersion } from "../boxelReplacedMap.js";
 import { boxelHeliumOf, loadHeliumTable, systemHeliumOf } from "../boxelHelium.js";
+import { boxelMetalOf, loadMetalTable, scansMetalFactor } from "../boxelMetal.js";
+import { systemMetalAnswer } from "../systemMetal.js";
 import { logBoxelStarMisses } from "../boxelStarMissLog.js";
 import type { GameStateStore } from "../gameState.js";
 import { getCachedSpeciesDatabase } from "../snapshot.js";
@@ -165,6 +168,11 @@ export function registerBoxelRoutes(
     note: noteOwnReplaced,
     version: ownReplacedVersion,
   });
+  /*
+    The nebulae, real and procgen (data/exomastery/spatial-catalogue.json): the b and c T Tauri share goes by the
+    nearest one (shared/nebulaTTauri.ts). A build without the file keeps the Sol-only table.
+  */
+  setBoxelNebulaSource(() => loadSpatialCatalogue(ctx.root)?.nebulae ?? null);
   /*
     The systems he has flown, by boxel, with the journals' own positions: seen positions for the predictions
     (server/boxelPositions.ts). Built once per journal store and again when a system is added.
@@ -308,7 +316,7 @@ export function registerBoxelRoutes(
     and Plan): any system of the boxel; with no end, up to the highest system the journals or the
     galaxy index know (at least the one named), and a boxel already saved keeps its own end.
   */
-  app.post("/api/boxels", withBoxelIndex((req) => prefixOfQuery(req.body?.system)), (req, res) => {
+  app.post("/api/boxels", withBoxelIndex((req) => prefixOfQuery(req.body?.system)), async (req, res) => {
     if (!opts.savedBoxels)
       return void res.status(501).json({ ok: false, error: "Not available in this build." });
     let last = typeof req.body?.lastSystem === "string" ? req.body.lastSystem : "";
@@ -333,7 +341,21 @@ export function registerBoxelRoutes(
         visited: store ? store.visitedSystems.entries() : [],
         speciesName: (id) => id,
       });
-      last = `${b.prefix}${auto?.end ?? b.index ?? 0}`;
+      let end = auto?.end ?? b.index ?? 0;
+      if (asked == null) {
+        /*
+          With no end asked: also the routes he plotted through it and the highest system Spansh knows (owner
+          2026-12-04: Screakao UT-Z d13-0 was added as one row; the galaxy index knows none of it, Spansh d13-7450).
+          The row's end (⋯) still moves it either way.
+        */
+        for (const r of sightings(store)) {
+          const n = boxelIndexOf(r.name, b.prefix);
+          if (n != null && n > end) end = n;
+        }
+        const spansh = await lookups.highest(b.prefix);
+        if (spansh != null && spansh > end) end = spansh;
+      }
+      last = `${b.prefix}${Math.min(BOXEL_MAX_ROWS - 1, end)}`;
     }
     const added = opts.savedBoxels.add(last);
     if (!added) {
@@ -397,6 +419,13 @@ export function registerBoxelRoutes(
           const frame = boxelFrameFor(b.prefix);
           return frame ? boxelHeliumOf(Number(frame.base), mine, loadHeliumTable(ctx.root)) : null;
         },
+        // The boxel's metallicity (docs/plan-1.4.5.md §1d): his scans' temperature factor, else the EDDN year's file.
+        metal: (b, scans) => {
+          const frame = boxelFrameFor(b.prefix);
+          if (!frame) return null;
+          const set = scansMetalFactor(b.prefix, b.end, hereOf(store), scans);
+          return boxelMetalOf(set, loadMetalTable(ctx.root), "abcdefgh".indexOf(frame.code), Number(frame.base));
+        },
         dice: (b) => {
           const frame = boxelFrameFor(b.prefix);
           return frame ? (n) => systemDiceOf(frame.code, frame.base | (BigInt(n) << frame.shift)) : null;
@@ -427,7 +456,15 @@ export function registerBoxelRoutes(
       ...(started ? {} : { error: "A look-up is already running." }),
     });
   });
-  app.get("/api/boxels/lookup", (_req, res) => res.json({ ok: true, status: lookups.status() }));
+  /*
+    The System card's metallicity chip (owner 2026-12-05): `?name=` the system on show, `?address=` its id64 when the
+    client holds it exactly. His scans of the boxel's arrival stars first, else the EDDN year's file (§1d).
+  */
+  app.get("/api/boxel/metal", (req, res) => {
+    const store = opts.getJournalStore?.() ?? null;
+    res.json(systemMetalAnswer(store, ctx.root, String(req.query.name ?? "").slice(0, 80), Number(req.query.address), hereOf(store)));
+  });
+  app.get("/api/boxels/lookup",(_req, res) => res.json({ ok: true, status: lookups.status() }));
   app.delete("/api/boxels/lookup", localOnly, (_req, res) => {
     lookups.stop();
     res.json({ ok: true, status: lookups.status() });

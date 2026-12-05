@@ -10,14 +10,15 @@ import type { BoxelTableRowDTO, PredictedStarDTO } from "@shared/boxel";
 import { predictedStarKeys, predictedStarLabel } from "./boxel/boxelLabels";
 import { BODY_TRAITS, STAR_CLASSES } from "@shared/galaxyTraits";
 import { NOTABLE_KINDS, type NotableKind } from "@shared/notices";
+import { RARE_STAR_KEYS, RARE_STAR_SUMMARY, rareFamilyOfLabel } from "@shared/rareStars";
 
 export type BoxelFilterKind = "system" | "body" | "star" | "species";
 
 export const BOXEL_FILTER_KINDS: readonly { value: BoxelFilterKind; label: string; hint: string }[] = [
-  { value: "system", label: "System name", hint: "e.g. d1-12" },
-  { value: "body", label: "Body type", hint: "e.g. Earth-like, Water world, Helium gas giant, green" },
-  { value: "star", label: "Star type", hint: "pick a type (≈ predicted ones too)" },
-  { value: "species", label: "Exobio species", hint: "e.g. Stratum, Tussock Ignis, Anemone" },
+  { value: "system", label: "a name", hint: "e.g. d1-12" },
+  { value: "body", label: "a body type", hint: "e.g. Earth-like, Water world, Helium gas giant, green" },
+  { value: "star", label: "a star type", hint: "pick a type (≈ predicted ones too)" },
+  { value: "species", label: "an exobio species", hint: "e.g. Stratum, Tussock Ignis, Anemone" },
 ];
 
 /** Short names for the notable kinds, as the table shows them. */
@@ -60,6 +61,19 @@ function starQuery(q: string): Set<string> {
   return new Set(STAR_CLASSES.filter((c) => c.label.toLowerCase().includes(q)).map((c) => c.key));
 }
 
+/** The Star type filter's "Rare stars" choice (shared/rareStars.ts). */
+export const RARE_STAR_FILTER = "rare";
+
+/**
+ * A system with a rare star (shared/rareStars.ts, 1 in 150 main stars or rarer; owner 2026-12-05): a recorded one by its
+ * class or its words, else one its prediction gives 5 % or more.
+ */
+function rareStarRow(r: BoxelTableRowDTO): boolean {
+  if (r.starClasses.some((k) => RARE_STAR_KEYS.has(k))) return true;
+  if ([r.mainStar, ...r.otherStars].some((s) => rareFamilyOfLabel(s) != null)) return true;
+  return !r.mainStar && !!r.predictedStar && predictedStarKeys(r.predictedStar).some((k) => RARE_STAR_KEYS.has(k));
+}
+
 /** A predicate for one query, built once for the whole table. */
 export function boxelRowFilter(kind: BoxelFilterKind, raw: string): (r: BoxelTableRowDTO) => boolean {
   const q = raw.trim().toLowerCase().replace(/\s+/g, " ");
@@ -70,6 +84,7 @@ export function boxelRowFilter(kind: BoxelFilterKind, raw: string): (r: BoxelTab
     case "species":
       return (r) => !!r.bio?.species.some((s) => s.toLowerCase().includes(q));
     case "star": {
+      if (q === RARE_STAR_FILTER) return rareStarRow;
       const keys = starQuery(q);
       /*
         A star nobody recorded, as its address predicts it (shown "≈"; plan §6j): by the classes it answers to when
@@ -97,6 +112,7 @@ export function boxelRowFilter(kind: BoxelFilterKind, raw: string): (r: BoxelTab
  */
 export const BOXEL_STAR_OPTIONS: readonly { value: string; label: string }[] = [
   { value: "", label: "Any star type" },
+  { value: RARE_STAR_FILTER, label: `Any rare star (${RARE_STAR_SUMMARY})` },
   ...STAR_CLASSES.map((c) => ({ value: c.key, label: c.label })),
 ];
 

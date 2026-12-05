@@ -73,9 +73,13 @@ describe("whole-galaxy hunt", () => {
     expect(open.commonestCodes).toEqual(["h"]);
     expect(open.scored).toBeGreaterThan(10_000);
     expect(open.boxels).toHaveLength(500);
-    const top = open.boxels[0]!;
-    expect(top.distanceLy).toBeLessThan(3000);
-    // Recorded systems are flown systems: the boxel holds fewer to find (another jump range: a field is cached).
+    expect(open.boxels[0]!.distanceLy).toBeLessThan(3000);
+    // The Bubble is left out of a Stars hunt (owner 2026-12-04, shared/bubble.ts).
+    expect(open.bubbleOut).toBeGreaterThan(0);
+    expect(open.boxels.every((b) => Math.hypot(b.center.x, b.center.y, b.center.z) > 500)).toBe(true);
+    // Recorded systems are flown systems: the boxel holds fewer to find (another jump range: a field is cached). On a
+    // row the tables count: the star predictor counts the unlogged numbers, not points.
+    const top = open.boxels.find((b) => !b.countFrom)!;
     const flown = Array.from({ length: 30 }, () => top.center);
     const crowded = await expeditionField(
       { from: SOL, radiusLy: 0, jumpRangeLy: 61, target: WR, galaxy: true, limit: 500 },
@@ -84,5 +88,42 @@ describe("whole-galaxy hunt", () => {
     const again = crowded.boxels.find((b) => b.key === top.key)!;
     expect(again.recorded).toBe(30);
     expect(again.matches!).toBeLessThan(top.matches!);
+  });
+
+  it("flies only the likely names when the hunt's Visit setting says so: fewer jumps, more per jump", async () => {
+    const q = { from: SOL, radiusLy: 0, jumpRangeLy: 63, target: WR, galaxy: true, limit: 500 } as const;
+    const whole = await expeditionField(q, deps());
+    const likely = await expeditionField({ ...q, visitShare: 0.25 }, deps());
+    expect(whole.visitShare).toBeUndefined();
+    expect(likely.visitShare).toBe(0.25);
+    const row = whole.boxels.find((b) => b.countFrom === "predictor" && (b.matches ?? 0) > 1)!;
+    const again = likely.boxels.find((b) => b.key === row.key);
+    if (again) {
+      expect(again.jumps).toBeLessThan(row.jumps);
+      expect(again.matches!).toBeLessThanOrEqual(row.matches!);
+      expect(again.matchesPerJump!).toBeGreaterThan(row.matchesPerJump!);
+    }
+    // A boxel the tables count is counted whole either way.
+    const tables = whole.boxels.find((b) => !b.countFrom)!;
+    expect(likely.boxels.find((b) => b.key === tables.key)?.matches).toBe(tables.matches);
+  });
+
+  it("counts the recorded systems once per index, wherever the ship is next (review R11)", async () => {
+    const top = (await expeditionField({ from: SOL, radiusLy: 0, jumpRangeLy: 61, target: WR, galaxy: true, limit: 1 }, deps())).boxels[0]!;
+    const points = Array.from({ length: 12 }, () => top.center);
+    let passes = 0;
+    const d = deps(points);
+    const each = d.index!.forEachPointIn!.bind(d.index);
+    (d.index as { forEachPointIn: typeof each }).forEachPointIn = (from, to, cb) => {
+      if (from === 0) passes++;
+      each(from, to, cb);
+    };
+    const first = await expeditionField({ from: SOL, radiusLy: 0, jumpRangeLy: 62, target: WR, galaxy: true, limit: 500 }, d);
+    // A jump on: the field is scored again (another position), the index is not walked again.
+    const moved = await expeditionField({ from: { x: 120, y: 0, z: 40 }, radiusLy: 0, jumpRangeLy: 62, target: WR, galaxy: true, limit: 500 }, d);
+    expect(passes).toBe(1);
+    expect(first.boxels.find((b) => b.key === top.key)!.recorded).toBe(12);
+    expect(moved.boxels.find((b) => b.key === top.key)?.recorded ?? 12).toBe(12);
+    expect(moved.from).toEqual({ x: 120, y: 0, z: 40 });
   });
 });

@@ -217,11 +217,23 @@ export function createNoticesService(opts: {
     knowsEddn(f) {
       return seen.has(eddnNoticeId(f));
     },
+    withdrawEddn(finds) {
+      const ids = new Set(finds.map(eddnNoticeId));
+      // The rule's "N more held back" counts were made of the same false finds (owner 2026-12-04: "12 more for Codex
+      // entries new in their region" stayed after its finds went).
+      const held = [...new Set(finds.map((f) => `eddn-held:${f.ruleKey}:`))];
+      const before = state.items.length;
+      state.items = state.items.filter((n) => !ids.has(n.id) && !held.some((p) => n.id.startsWith(p)));
+      if (state.items.length === before) return false;
+      save(c);
+      return true;
+    },
     announceEddnHeldBack(h, perHour) {
       if (!h.count) return false;
       const added = add(c, {
         id: `eddn-held:${h.ruleKey}:${h.hour}`,
-        at: new Date().toISOString(),
+        // The injected clock (plan-1.4.4 §9c), as every other notice of this service.
+        at: new Date(now()).toISOString(),
         kind: "eddn",
         title: `Seen on EDDN: ${h.count.toLocaleString("en-US")} more for ${h.label}`,
         text: `Held back after ${perHour} in the hour from ${h.hour.slice(11, 13)}:00 UTC (the watch's hourly limit per rule).`,
@@ -250,6 +262,10 @@ export function createNoticesService(opts: {
         items: state.items,
         unread: state.items.filter((n) => !n.read).length,
         chime: state.prefs.chime,
+        chimeSound: state.prefs.chimeSound,
+        chimeVolume: state.prefs.chimeVolume,
+        chimeFor: state.prefs.chimeFor,
+        chimeForRule: Object.fromEntries((state.prefs.customRules ?? []).filter((r) => r.sound && r.sound !== "default").map((r) => [r.id, r.sound!])),
         recordMarks:
           systemAddress == null || !state.prefs.records
             ? []

@@ -8,6 +8,7 @@ import type { RouteProgressDTO } from "@shared/dto/neutron";
 import { liveProgressText } from "@shared/routeProgress";
 import { onServerChange } from "../serverChanges";
 import { jsonOrNull } from "../http";
+import { starTypeShort } from "@shared/starTypeNames";
 
 export interface LiveRouteView {
   at: number;
@@ -47,7 +48,13 @@ export function LiveRouteBanner({ view, onStop }: { view: LiveRouteView; onStop:
             {view.carrier
               ? "(on the clipboard when your carrier arrives: paste it in the carrier's galaxy map; F6 copies it again)"
               : (view.nextJumps ?? 1) > 1
-                ? `(on the clipboard: ${view.nextBoosted ? "supercharge, then " : ""}plot to it in the galaxy map, ${view.nextJumps} jumps; F6 copies it again)`
+                ? (
+                    // Bold (owner, 2026-12-04: "we need to SHOW the person that he needs to plot route instead of targeting").
+                    <>
+                      (on the clipboard: {view.nextBoosted ? "supercharge, then " : ""}
+                      <strong>plot to it in the galaxy map</strong>, {view.nextJumps} jumps; F6 copies it again)
+                    </>
+                  )
                 : "(on the clipboard: target it in the galaxy map, don't plot to it; F6 copies it again)"}
           </>
         ) : null}
@@ -56,7 +63,7 @@ export function LiveRouteBanner({ view, onStop }: { view: LiveRouteView; onStop:
       {view.notNeutron ? (
         <p className="g3d-panel__note g3d-panel__note--warn">
           {view.notNeutron.name}{" "}
-          {view.notNeutron.starClass ? `is not a neutron star (class ${view.notNeutron.starClass})` : "was flagged as not a neutron star"}:
+          {view.notNeutron.starClass ? `is not a neutron star (class ${starTypeShort(view.notNeutron.starClass)})` : "was flagged as not a neutron star"}:
           the route is plotted again without it.
         </p>
       ) : null}

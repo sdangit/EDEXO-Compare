@@ -39,6 +39,9 @@ const PAGE = 100;
 /** As far as a boxel can list (it was 30 pages, 3,000 systems: core boxels go to -17,719; T-MVS9JTOP-A782). */
 const MAX_PAGES = Math.ceil(BOXEL_MAX_ROWS / PAGE);
 export const LOOKUP_CACHE_DAYS = 30;
+/** The highest-system ask: one page sorted by address, so the highest numbers first; a short wait (it runs on Add). */
+const HIGHEST_PAGE = 25;
+const HIGHEST_TIMEOUT_MS = 10_000;
 
 /** What Spansh says about one system of the boxel. */
 export interface LookupSystemFacts {
@@ -64,7 +67,27 @@ export interface BoxelLookupRecord {
   systems: Record<string, LookupSystemFacts>;
   /** Read from EDSM because Spansh could not be: names, main stars and places only, no bodies. Absent: Spansh. */
   source?: "edsm";
+  /**
+   * The systems EDSM lists and Spansh does not (Spansh lags: owner 2026-12-04, systems he flew were missing), by
+   * number: known systems for the hunt and its card, not rows of Spansh's list.
+   */
+  edsmExtra?: Record<string, LookupSystemFacts>;
+  /**
+   * The query the record was made with: 2 = the prefix search (`<prefix>*`). Older records came from Spansh's word
+   * search, which stopped at the first other name (an AA-A h boxel saved "complete" with 0 of its 27 systems) and
+   * count as not looked up.
+   */
+  q?: number;
 }
+
+/** The record format of a look-up made with the prefix search. */
+export const LOOKUP_QUERY = 2;
+
+/**
+ * Spansh's name filter is a word search ("Eephaim AA-A h" lists Eephaim AA-A f systems first); a trailing `*` makes
+ * it a prefix search ("Eephaim AA-A h*": only the boxel's own; owner 2026-12-04).
+ */
+export const spanshPrefixQuery = (prefix: string): string => `${prefix}*`;
 
 const obj = (v: unknown): Record<string, unknown> | null =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -176,6 +199,13 @@ export interface BoxelLookupService {
   /** Starts looking a boxel up (one at a time). False when another is running or the name is no boxel. */
   start(prefix: string): boolean;
   stop(): void;
+  /**
+   * The highest system number Spansh knows in the boxel, from one search sorted by address (the system number sits in
+   * the address's top bits, so within a boxel address order is number order): what a boxel added by any of its
+   * systems reaches (owner 2026-12-04: Screakao UT-Z d13-0 added as one row; Spansh knows d13-7450). Null when Spansh
+   * cannot be read or knows none of it.
+   */
+  highest(prefix: string): Promise<number | null>;
 }
 
 type FetchLike = typeof fetch;
@@ -210,10 +240,11 @@ export function createBoxelLookups(opts: {
     let complete = false;
     const same = (r: BoxelLookupRecord) => r.prefix.toLowerCase() === prefix.toLowerCase();
     const before = records.find(same) ?? null;
+    let extra: Record<string, LookupSystemFacts> | null = null;
     // Kept page by page, so the table fills while it runs.
     const keep = () => {
       records = [
-        { prefix, fetchedAt: new Date(now()).toISOString(), complete, systems: { ...systems } },
+        { prefix, fetchedAt: new Date(now()).toISOString(), complete, systems: { ...systems }, ...(extra ? { edsmExtra: extra } : {}), q: LOOKUP_QUERY },
         ...records.filter((r) => !same(r)),
       ];
     };
@@ -224,29 +255,34 @@ export function createBoxelLookups(opts: {
         const res = await (opts.fetchImpl ?? fetch)(SEARCH_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json", "User-Agent": APP_USER_AGENT },
-          body: JSON.stringify({ filters: { name: { value: prefix } }, size: PAGE, page }),
+          body: JSON.stringify({ filters: { name: { value: spanshPrefixQuery(prefix) } }, size: PAGE, page }),
           signal: AbortSignal.timeout(60_000),
         });
         if (!res.ok) throw new Error(`Spansh answered HTTP ${res.status}`);
         const j = obj(await res.json());
         const results = Array.isArray(j?.results) ? j.results : [];
-        let left = false;
         for (const r of results) {
+          // The prefix search lists only the boxel's own; a near name ("d130-…" for "d13-") is skipped, not the end.
           const n = boxelIndexOf(str(obj(r)?.name), prefix);
-          if (n == null) {
-            // Spansh lists the boxel's own systems first; the first stranger ends it.
-            left = true;
-            continue;
-          }
+          if (n == null) continue;
           const f = spanshSearchSystemFacts(r, opts.isPlant);
           if (f) systems[String(n)] = f;
         }
         state = { ...state!, pages: page + 1, systems: Object.keys(systems).length };
         keep();
         const total = typeof j?.count === "number" ? j.count : 0;
-        if (left || results.length < PAGE || (page + 1) * PAGE >= total) {
+        if (results.length < PAGE || (page + 1) * PAGE >= total) {
           complete = true;
           break;
+        }
+      }
+      // EDSM's names too, one request: what Spansh has not taken in yet is known all the same.
+      if (complete && !stopAsked) {
+        const edsm = await fromEdsm(prefix).catch(() => null);
+        if (edsm) {
+          extra = {};
+          for (const [n, f] of Object.entries(edsm)) if (!systems[n]) extra[n] = f;
+          if (!Object.keys(extra).length) extra = null;
         }
       }
       keep();
@@ -259,12 +295,12 @@ export function createBoxelLookups(opts: {
           : !complete
             ? `${Object.keys(systems).length} systems read; Spansh has more past the last page read.`
             : Object.keys(systems).length
-            ? `${Object.keys(systems).length} systems on Spansh; the rest are not there.`
+            ? `${Object.keys(systems).length} systems on Spansh${extra ? `, ${Object.keys(extra).length} more on EDSM` : ""}; the rest are not there.`
             : "Spansh lists none of its systems (none uploaded yet, or its search missed them).",
       };
     } catch (e) {
       // A whole earlier Spansh look-up is worth more than EDSM's main stars: keep it (review R1).
-      if (before?.complete && before.source !== "edsm") {
+      if (before?.complete && before.source !== "edsm" && before.q === LOOKUP_QUERY) {
         records = [before, ...records.filter((r) => !same(r))];
         persist();
         state = {
@@ -280,7 +316,7 @@ export function createBoxelLookups(opts: {
       if (edsm) {
         records = [
           // Not `complete`: a system EDSM does not list says nothing about Spansh (the Boxels table's "not on Spansh").
-          { prefix, fetchedAt: new Date(now()).toISOString(), complete: false, systems: edsm, source: "edsm" as const },
+          { prefix, fetchedAt: new Date(now()).toISOString(), complete: false, systems: edsm, source: "edsm" as const, q: LOOKUP_QUERY },
           ...records.filter((r) => !same(r)),
         ];
         persist();
@@ -324,7 +360,8 @@ export function createBoxelLookups(opts: {
   return {
     get(prefix) {
       const r = records.find((x) => x.prefix.toLowerCase() === prefix.toLowerCase());
-      return r && fresh(r) ? r : null;
+      // A record from the old word search is not a look-up of the boxel (see `q`): looked up again.
+      return r && fresh(r) && r.q === LOOKUP_QUERY ? r : null;
     },
     status: () => state,
     start(prefix) {
@@ -338,6 +375,34 @@ export function createBoxelLookups(opts: {
     },
     stop() {
       stopAsked = true;
+    },
+    async highest(prefix) {
+      const b = parseBoxel(prefix);
+      if (!b) return null;
+      try {
+        const res = await (opts.fetchImpl ?? fetch)(SEARCH_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "User-Agent": APP_USER_AGENT },
+          body: JSON.stringify({
+            filters: { name: { value: spanshPrefixQuery(b.prefix) } },
+            sort: [{ id64: { direction: "desc" } }],
+            size: HIGHEST_PAGE,
+            page: 0,
+          }),
+          signal: AbortSignal.timeout(HIGHEST_TIMEOUT_MS),
+        });
+        if (!res.ok) return null;
+        const j = obj(await res.json());
+        let top = -1;
+        // The name filter also lists near names: only the boxel's own systems count.
+        for (const r of Array.isArray(j?.results) ? j.results : []) {
+          const n = boxelIndexOf(str(obj(r)?.name), b.prefix);
+          if (n != null && n > top) top = n;
+        }
+        return top >= 0 ? Math.min(BOXEL_MAX_ROWS - 1, top) : null;
+      } catch {
+        return null;
+      }
     },
   };
 }
