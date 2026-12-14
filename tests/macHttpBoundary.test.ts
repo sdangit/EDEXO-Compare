@@ -51,6 +51,17 @@ describe("platform boundaries in the shared HTTP server", () => {
     },
   );
 
+  it.each(["darwin", "win32", "linux"] as const)("serves System card facts on %s and limits the HUD route", async (platform) => {
+    const { base } = await start(platform);
+    const facts = await fetch(`${base}/api/system-facts?name=Sol`);
+    expect(facts.status).toBe(200);
+    const payload = await facts.json();
+    expect(payload).toMatchObject({ ok: true, system: "Sol" });
+    const hud = await fetch(`${base}/api/hud/next-dice?name=Sol`);
+    if (platform === "darwin") expect(hud.status).toBe(404);
+    else expect(await hud.json()).toEqual(payload);
+  });
+
   it("blocks all HUD entry points and preference writes on macOS", async () => {
     const { base, setHudPrefs } = await start("darwin");
     for (const route of [

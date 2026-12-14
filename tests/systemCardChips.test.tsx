@@ -90,7 +90,7 @@ describe("the card", () => {
   let host: HTMLDivElement;
   let root: Root;
   const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
-    if (String(url).startsWith("/api/hud/next-dice"))
+    if (String(url).startsWith("/api/system-facts"))
       return { ok: true, json: async () => ({ system: "X", dice: true, age: { text: "young", title: "t", from: "dice" }, bodies: { text: "12", title: "t", from: "honk" }, metal: null, birthMass: { text: "0.40 M☉", title: "t", from: "dice" } }) };
     return { ok: true, json: async () => ({ ok: true }) };
   });
@@ -133,7 +133,7 @@ describe("the card", () => {
   it("draws the default row; the planetary nebula chip asks the facts and stays hidden without one", async () => {
     await show(undefined);
     expect(rowTexts()).toEqual([["Empty", "Inner Orion Spur", "Honk: yes", "◆ First discovery"]]);
-    expect(fetchMock.mock.calls.filter(([u]) => String(u).startsWith("/api/hud/next-dice"))).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).startsWith("/api/system-facts"))).toHaveLength(1);
   });
 
   it("draws his order on two rows, with the dice's chips dimmer", async () => {
@@ -163,7 +163,7 @@ describe("the card", () => {
 
   it("a refused save puts the card back and says so (review 2026-12-10)", async () => {
     fetchMock.mockImplementation((async (url: string) => {
-      if (String(url).startsWith("/api/hud/next-dice"))
+      if (String(url).startsWith("/api/system-facts"))
         return { ok: true, json: async () => ({ system: "X", dice: true, age: { text: "young", title: "t", from: "dice" }, bodies: null, metal: null, birthMass: null }) };
       return { ok: true, json: async () => ({ ok: false, error: "Settings are read-only here." }) };
     }) as never);

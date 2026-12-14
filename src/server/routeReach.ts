@@ -303,6 +303,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   // routes/hudRoutes.ts
   "POST /api/hud-pitch": "pc",
   "POST /api/hud-target-distance": "pc",
+  "GET /api/system-facts": "lan", // the main app’s System card
   "GET /api/hud/next-dice": "lan", // the Next jump HUD's dice grid; the phone's HUD asks too
   "GET /api/hud/overlay": "lan",
   // The HUD's windows on the PC's screen: the phone is a window or a HUD, it does not drive the PC (owner 2026-11-13;

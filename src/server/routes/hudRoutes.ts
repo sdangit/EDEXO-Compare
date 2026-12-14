@@ -76,7 +76,7 @@ export function registerHudRoutes(app: express.Express, opts: HttpServerOptions,
     The next jump's dice under the Next jump HUD's route line (plan-1.4.6 §89): `?name=` the system, `?address=` its
     id64 when exact. Asked once per next system while the launcher's option is on.
   */
-  app.get("/api/hud/next-dice", async (req, res) => {
+  const systemFacts = async (req: express.Request, res: express.Response) => {
     const store = opts.getJournalStore?.() ?? null;
     const p = store?.commanderPos;
     const here = p && store?.currentSystem ? { name: store.currentSystem, pos: [p.x, p.y, p.z] as const } : null;
@@ -94,7 +94,10 @@ export function registerHudRoutes(app: express.Express, opts: HttpServerOptions,
     } catch (e) {
       fail(res, e);
     }
-  });
+  };
+  // The main app's System card also uses these facts on platforms without HUDs.
+  app.get("/api/system-facts", systemFacts);
+  app.get("/api/hud/next-dice", systemFacts);
 
   app.get("/api/hud/overlay", async (_req, res) => {
     const bridge = hudBridgeOr501(res);

@@ -38,7 +38,7 @@ export function useSystemFacts(name: string | null, address: number | null, on: 
     let live = true;
     const q = new URLSearchParams({ name });
     if (address != null && Number.isSafeInteger(address)) q.set("address", String(address));
-    void fetch(`/api/hud/next-dice?${q}`)
+    void fetch(`/api/system-facts?${q}`)
       .then((r) => (r.ok ? (r.json() as Promise<NextJumpDiceDTO>) : null))
       .then((j) => {
         // Kept while a newer ask runs; changed only when the answer differs (keepIfSame, owner 2026-12-10).
