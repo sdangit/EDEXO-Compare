@@ -640,6 +640,72 @@ html.hud-type--title .hud-section--credit-bottom .hud-head {
 .fss-line .honk--no {
   color: var(--warn, #ffd23f);
 }
+/* The jump view (owner 2026-12-10): StartJump to FSDJump; the triangles take turns, then it is gone. */
+.fss-jump {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.fss-jump__hex {
+  flex: 0 0 auto;
+  width: 2.6rem;
+  height: 2.6rem;
+  overflow: visible;
+}
+.fss-jump__rim {
+  fill: none;
+  stroke: var(--hud);
+  stroke-width: 3;
+  opacity: 0.8;
+}
+.fss-jump__tri {
+  fill: var(--hud-hi);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: fss-jump-dance 1.08s ease-in-out infinite;
+}
+@keyframes fss-jump-dance {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.7);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fss-jump__tri {
+    animation: none;
+    opacity: 0.7;
+  }
+}
+.fss-jump__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--hud-text);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+.fss-jump__nums {
+  flex: 0 0 auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 0.85rem;
+  line-height: 1.25;
+  color: var(--hud-hi);
+  text-shadow: var(--hud-glow), var(--hud-outline);
+}
+.fss-jump__nums small {
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--hud);
+  margin-left: 0.25rem;
+}
 .fss-line .nums {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
@@ -790,6 +856,13 @@ html.hud-type--title .hud-section--credit-bottom .hud-head {
   opacity: 0.8;
   transform-origin: 0 0;
   animation: hudRadarSweep 4s linear infinite;
+}
+/*
+  Folded shut (off a surface): nothing of the radar shows, so its sweep stops instead of keeping the window drawing at
+  the screen's refresh rate next to the game (plan-1.4.6 §88a item 9). Paused, not removed: it goes on where it was.
+*/
+.trk--away .minimap-sweep {
+  animation-play-state: paused;
 }
 .minimap-you {
   fill: var(--hud-hi);
@@ -1032,6 +1105,13 @@ html.hud-type--title .hud-section--credit-bottom .hud-head {
 .jump__disc--you {
   color: #5cb8ff;
 }
+/* Who answered (owner 2026-12-12): after the verdict, quieter, its own case so "EDEXO-API" reads as the name. */
+.jump__disc-by {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  opacity: 0.8;
+}
 /* what a boxel run / key put on the clipboard (hud/sections/jump.js) */
 .jump__copied {
   margin-top: 0.4rem;
@@ -1191,6 +1271,61 @@ html.hud-type--title .hud-section--credit-bottom .hud-head {
 }
 .jump__boxel-v {
   color: var(--bio);
+}
+/* The next jump's dice (plan-1.4.6 §89): 2×2 under the route line; a value from the dice is dimmer than a real one. */
+.jump__dice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.1rem 0.6rem;
+  margin-top: 0.3rem;
+  font-size: 0.62rem;
+  letter-spacing: 0.04em;
+}
+.jump__dice[hidden] {
+  display: none;
+}
+.jump__dice-c {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+.jump__dice-k {
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--hud);
+}
+/* The values bold (owner 2026-12-10: "readable, but barely", and a bigger HUD barely helped). */
+.jump__dice-v {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 700;
+  color: var(--hud-hi);
+}
+.jump__dice-c--dice .jump__dice-v {
+  opacity: 0.85;
+  font-style: italic;
+}
+/*
+  Age, birth mass and metallicity by where they sit in the galaxy (owner 2026-12-11: the System card's colours on the
+  grid too; shared/galacticRanks.ts): the bottom 30 % grey-blue, the middle as it is, the top 30 % white (the values
+  are already the HUD's bright orange), the top tenth gold. Fixed colours: they read the same in the blue and red states.
+*/
+/* The planetary nebula row (owner 2026-12-11): across both columns, only when the system has one or may have one. */
+.jump__dice-c--wide {
+  grid-column: 1 / -1;
+}
+.jump__dice-c--band-lowest .jump__dice-v,
+.jump__dice-c--band-low .jump__dice-v {
+  color: #8fa3b8;
+}
+.jump__dice-c--band-high .jump__dice-v {
+  color: #fff4e8;
+}
+.jump__dice-c--band-highest .jump__dice-v {
+  color: var(--warn, #ffd23f);
 }
 .jump--none .jump__tri {
   opacity: 0.35;

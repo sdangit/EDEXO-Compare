@@ -15,6 +15,7 @@ import type { Column } from "../ui/DataTable";
 import { NOTABLE_SHORT } from "../boxelFilter";
 import {
   fromIndex,
+  lookupName,
   mainStarSortKey,
   NOTABLE_LABEL,
   oddsText,
@@ -99,6 +100,11 @@ export function boxelColumns({
         ) : (
           <span className="boxel-sys">
             {r.name}
+            {r.nebula != null ? (
+              <span className="boxel-pn" title={`A planetary nebula${r.nebula ? ` (${r.nebula})` : ""}, on EDAstro's list`}>
+                Planetary nebula
+              </span>
+            ) : null}
             <CopySystemButton system={r.name} />
           </span>
         ),
@@ -177,9 +183,9 @@ export function boxelColumns({
           r.notOnSpansh && !r.from ? (
             <span
               className="dim"
-              title="Looked up: Spansh has no record of it — undiscovered, as far as anyone uploaded"
+              title={`Looked up: ${lookupName(r)} has no record of it — undiscovered, as far as anyone uploaded`}
             >
-              not on Spansh
+              not on {lookupName(r)}
             </span>
           ) : null;
         if (!r.mainStar && r.predictedStar) {

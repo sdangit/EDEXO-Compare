@@ -6,11 +6,15 @@
  * ten bodies) and `stations/search` with Tritium in the market and supply above zero, markets seen in the last 30
  * days (a carrier's market goes stale as soon as it jumps; without the date the nearest "seller" to Sol was a carrier
  * last seen in 2022). Spansh takes `reference_coords`, so the point needs no system name. Held ten minutes per point.
+ * EDEXO-API first while it is online (owner 2026-12-10; lookupPolicy.ts), Spansh for a list it can't give as Options
+ * allows; Spansh alone while it is "coming soon" (plan-1.4.6 §90a, §96).
  */
+import { askBothFor, edexoApiFirst, otherLookupsAllowed } from "./lookupPolicy.js";
 import { TtlCache } from "../shared/colonize/ttlCache.js";
 import { fetchJson, spanshGate } from "./colonize/httpGate.js";
 import { playerBuyPriceOf } from "../shared/colonize/marketPrice.js";
 import { errorText } from "./errorText.js";
+import { edexoApiTritiumRings, edexoApiTritiumSellers } from "./edexoApiReads.js";
 
 const BODIES_SEARCH = "https://spansh.co.uk/api/bodies/search";
 const STATIONS_SEARCH = "https://spansh.co.uk/api/stations/search";
@@ -56,6 +60,12 @@ export interface TritiumResult {
   sellers: TritiumSeller[];
   /** Set when one of the two searches failed; the other list still stands. */
   errors: string[];
+  /** The lists EDEXO-API gave rows to ("rings", "sellers"). */
+  fromEdexoApi?: Array<"rings" | "sellers">;
+  /** The lists Spansh gave rows to; a list in both is the two merged, nearest first. */
+  fromSpansh?: Array<"rings" | "sellers">;
+  /** EDEXO-API was asked first (it is online; lookupPolicy.ts). */
+  askedFirst?: "edexo-api";
 }
 
 type Obj = Record<string, unknown>;
@@ -131,18 +141,54 @@ export function tritiumSellersFrom(payload: unknown, limit = LIMIT): TritiumSell
 
 const cache = new TtlCache<string, TritiumResult>({ max: 20, ttlMs: 10 * 60 * 1000 });
 
+/**
+ * Two lists as one, nearest first, `limit` long: a row in both (same `key`) is kept once, the one `better` picks.
+ * Exported for the tests.
+ */
+export function mergeNearest<T extends { distanceLy: number }>(
+  a: readonly T[],
+  b: readonly T[],
+  key: (r: T) => string,
+  better: (x: T, y: T) => T,
+  limit = LIMIT,
+): T[] {
+  const byKey = new Map<string, T>();
+  for (const r of [...a, ...b]) {
+    const k = key(r);
+    const had = byKey.get(k);
+    byKey.set(k, had ? better(had, r) : r);
+  }
+  return [...byKey.values()].sort((x, y) => x.distanceLy - y.distanceLy).slice(0, limit);
+}
+const ringKey = (r: TritiumRing) => `${r.system}|${r.body}|${r.ring}`.toLowerCase();
+const sellerKey = (r: TritiumSeller) => `${r.system}|${r.station}`.toLowerCase();
+// The higher hotspot count (a newer scan may have found more); the newer market.
+const betterRing = (x: TritiumRing, y: TritiumRing) => (y.hotspots > x.hotspots ? y : x);
+const betterSeller = (x: TritiumSeller, y: TritiumSeller) => ((y.updatedAt ?? "") > (x.updatedAt ?? "") ? y : x);
+
 export async function findTritium(from: { x: number; y: number; z: number }, nowMs = Date.now()): Promise<TritiumResult> {
   const key = `${Math.round(from.x)},${Math.round(from.y)},${Math.round(from.z)}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const reference_coords = { x: from.x, y: from.y, z: from.z };
   const since = new Date(nowMs - TRITIUM_MARKET_MAX_AGE_DAYS * 86_400_000).toISOString();
+  /*
+    EDEXO-API while it is online (owner 2026-12-10, lookupPolicy.ts), and Spansh beside it as Options allows: its
+    rings and markets come from EDDN since it started listening, so its list is far from whole (review 2026-12-11 A1:
+    nearest ring 450 ly from Colonia where Spansh has one at 4.5 ly). Both lists merged, nearest first, until its
+    weekly Spansh fill carries hotspots and its markets cover the 30 days. Spansh alone while it is not online.
+  */
+  /*
+    Per front (review 2026-12-11 §1.5, edexoApiFronts.ts): rings are "hotspots", sellers "markets". A thin front asks
+    both at once and merges them; a whole one takes EDEXO-API's list as final and asks Spansh only when it could not be
+    asked; "others-only" in Options, or a front the service has off, asks Spansh alone.
+  */
   const errors: string[] = [];
   const say = (what: string) => (e: unknown) => {
     errors.push(`${what}: ${errorText(e)}`);
     return null;
   };
-  const [bodies, stations] = await Promise.all([
+  const spanshRingsAsk = () =>
     fetchJson(spanshGate, BODIES_SEARCH, {
       timeoutMs: TIMEOUT_MS,
       body: {
@@ -152,7 +198,8 @@ export async function findTritium(from: { x: number; y: number; z: number }, now
         page: 0,
         reference_coords,
       },
-    }).catch(say("Rings")),
+    }).catch(say("Rings"));
+  const spanshSellersAsk = () =>
     fetchJson(spanshGate, STATIONS_SEARCH, {
       timeoutMs: TIMEOUT_MS,
       body: {
@@ -165,14 +212,51 @@ export async function findTritium(from: { x: number; y: number; z: number }, now
         page: 0,
         reference_coords,
       },
-    }).catch(say("Sellers")),
+    }).catch(say("Sellers"));
+  async function both<A>(
+    front: "hotspots" | "markets",
+    api: () => Promise<A[] | null | undefined>,
+    spansh: () => Promise<unknown>,
+  ): Promise<{ api: A[] | undefined; spansh: unknown; refused: boolean }> {
+    const first = edexoApiFirst(front);
+    const allowed = otherLookupsAllowed(front);
+    if (!first) return { api: undefined, spansh: await spansh(), refused: false };
+    if (askBothFor(front)) {
+      const [a, b] = await Promise.all([api().catch(() => undefined), spansh()]);
+      return { api: a ?? undefined, spansh: b, refused: false };
+    }
+    const a = (await api().catch(() => undefined)) ?? undefined;
+    if (a !== undefined) return { api: a, spansh: null, refused: false };
+    return allowed ? { api: undefined, spansh: await spansh(), refused: false } : { api: undefined, spansh: null, refused: true };
+  }
+  const [ringAsk, sellerAsk] = await Promise.all([
+    both("hotspots", () => edexoApiTritiumRings(reference_coords, LIMIT), spanshRingsAsk),
+    both("markets", () => edexoApiTritiumSellers(reference_coords, TRITIUM_MARKET_MAX_AGE_DAYS, LIMIT), spanshSellersAsk),
   ]);
-  const result: TritiumResult = {
-    from: reference_coords,
-    rings: bodies ? tritiumRingsFrom(bodies) : [],
-    sellers: stations ? tritiumSellersFrom(stations) : [],
-    errors,
-  };
+  const apiRings = ringAsk.api;
+  const apiSellers = sellerAsk.api;
+  const bodies = ringAsk.spansh;
+  const stations = sellerAsk.spansh;
+  // Backup off and EDEXO-API without an answer: say so (an empty EDEXO-API list stands as its answer on a whole front).
+  if (ringAsk.refused) errors.push("Rings: EDEXO-API could not be asked; Spansh is off as its backup (Options).");
+  if (sellerAsk.refused) errors.push("Sellers: EDEXO-API could not be asked; Spansh is off as its backup (Options).");
+  const spanshRings = bodies ? tritiumRingsFrom(bodies) : [];
+  const spanshSellers = stations ? tritiumSellersFrom(stations) : [];
+  const rings = mergeNearest(apiRings ?? [], spanshRings, ringKey, betterRing);
+  const sellers = mergeNearest(apiSellers ?? [], spanshSellers, sellerKey, betterSeller);
+  const result: TritiumResult = { from: reference_coords, rings, sellers, errors };
+  const api = new Set([...(apiRings ?? []).map(ringKey), ...(apiSellers ?? []).map(sellerKey)]);
+  const sp = new Set([...spanshRings.map(ringKey), ...spanshSellers.map(sellerKey)]);
+  const fromApi: Array<"rings" | "sellers"> = [];
+  const fromSp: Array<"rings" | "sellers"> = [];
+  if (rings.some((r) => api.has(ringKey(r)))) fromApi.push("rings");
+  if (sellers.some((r) => api.has(sellerKey(r)))) fromApi.push("sellers");
+  if (rings.some((r) => sp.has(ringKey(r)))) fromSp.push("rings");
+  if (sellers.some((r) => sp.has(sellerKey(r)))) fromSp.push("sellers");
+  if (fromApi.length) result.fromEdexoApi = fromApi;
+  if (fromSp.length) result.fromSpansh = fromSp;
+  if (edexoApiFirst("hotspots") || edexoApiFirst("markets")) result.askedFirst = "edexo-api";
+  // Kept ten minutes when every list was answered.
   if (!errors.length) cache.set(key, result);
   return result;
 }

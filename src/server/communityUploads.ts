@@ -3,6 +3,9 @@
   hydration on jump, the EDSM upload catch-up and its live loop, and the Canonn and EDDN senders fed from the live
   journal tail.
 */
+import { edexoApiFirst, otherLookupsAllowed } from "./lookupPolicy.js";
+import { edexoApiSystemDump } from "./edexoApiRemoteSystem.js";
+import { remoteFromEdexoApiDump, writeRemoteSystemToCache } from "./remoteSystems.js";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import type { JournalLine } from "../shared/types.js";
@@ -12,6 +15,7 @@ import { readEdsmCredentials } from "./edsmCredentials.js";
 import { EdsmAutoFetcher } from "./edsmAutoFetch.js";
 import { CANONN_CLIENT_VERSION, CanonnUploader } from "./canonnUpload.js";
 import { EddnUploader } from "./eddnUploader.js";
+import { edexoApiCanSend, EdexoApiUploader, onEdexoApiBack } from "./edexoApiUploader.js";
 import { fetchEdsmBodiesAsExplorationRecords } from "./edsmSystemHydration.js";
 import { runEdsmCatchUp, type EdsmCatchUpScope } from "./edsmCatchUp.js";
 
@@ -23,6 +27,14 @@ export type CommunityUploadsDeps = {
 };
 
 export function createCommunityUploads({ store, push, getJournalDir, getJournalPath }: CommunityUploadsDeps) {
+  /** A file the game writes beside the journal (Market.json), parsed; null when it cannot be read. */
+  const readJournalSidecar = (file: string): unknown => {
+    try {
+      return JSON.parse(readFileSync(path.join(getJournalDir(), file), "utf8")) as unknown;
+    } catch {
+      return null;
+    }
+  };
   /**
    * Auto-hydration on jump (§50). Enabled only when the toggle is on **and** the commander has
    * stored their own EDSM key — the key is the consent, the toggle is the switch.
@@ -38,6 +50,30 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
       (arrived ? store.isKnownJournalSystem(systemAddress) : true) &&
       !store.hasMappableJournalExplorationForSystem(systemAddress),
     hydrate: async (systemAddress, systemName) => {
+      /*
+        EDEXO-API first while it is online (owner 2026-12-10: other services as its backup, if enabled; lookupPolicy):
+        when it knows the system, the System card shows its bodies (remoteSystemView) and EDSM is not asked.
+      */
+      if (edexoApiFirst("bodies")) {
+        const own = await edexoApiSystemDump(systemAddress).catch(() => undefined);
+        if (own) {
+          /*
+            Kept as the system's looked-up record (review 2026-12-11 A8: the answer was dropped and the System card asked
+            the same again; a jump target, not arrived yet, kept nothing): remoteSystemView finds it and asks no more.
+          */
+          const r = remoteFromEdexoApiDump(own, systemAddress, systemName);
+          if (r.ok) {
+            store.remoteSystems.set(systemAddress, r.system);
+            store.remoteLookups.delete(systemAddress);
+            writeRemoteSystemToCache(r.system);
+            push();
+          }
+          return { ok: true };
+        }
+        // Its "no record" is the answer (owner 2026-12-10): EDSM only when it could not be asked.
+        if (own === null) return { ok: false, error: "EDEXO-API has no bodies of this system." };
+        if (!otherLookupsAllowed("bodies")) return { ok: false, error: "EDEXO-API could not be asked; EDSM is off as its backup (Options)." };
+      }
       const edsm = await fetchEdsmBodiesAsExplorationRecords(
         systemName,
         systemAddress,
@@ -184,15 +220,49 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
         return null;
       }
     },
+    readMarket: () => readJournalSidecar("Market.json"),
   });
+
+  /**
+   * The same live events to EDEXO-API, EDEXO's own galaxy service (owner 2026-12-06), when the commander has asked
+   * for it: batched, without the commander's name (edexoApiUploader.ts).
+   */
+  const edexoApiUploader = new EdexoApiUploader({
+    // Nothing goes out while it is "coming soon"; once released, the switch alone decides (edexoApiCanSend): an outage
+    // keeps the events waiting instead of dropping them (owner 2026-12-12).
+    isEnabled: () => store.edexoApiUploadEnabled && edexoApiCanSend(),
+    onResult: (ok, count) => store.recordEdexoApiUploadResult(ok, count),
+    readStatus: () => {
+      try {
+        return JSON.parse(readFileSync(path.join(getJournalDir(), "Status.json"), "utf8")) as Record<string, unknown>;
+      } catch {
+        return null;
+      }
+    },
+    readNavRoute: () => {
+      try {
+        return JSON.parse(readFileSync(path.join(getJournalDir(), "NavRoute.json"), "utf8")) as unknown;
+      } catch {
+        return null;
+      }
+    },
+    readMarket: () => readJournalSidecar("Market.json"),
+  });
+  store.edexoApiPending = () => edexoApiUploader.pending;
+  // Back after an outage: the events that waited go at once (owner 2026-12-12: "Sending data - Everywhere").
+  onEdexoApiBack(() => edexoApiUploader.retryNow());
 
   /** Re-learn the session from the newest log without sending anything. */
   async function primeEddnFromNewestJournal(): Promise<void> {
     eddnUploader.resetSession();
+    edexoApiUploader.resetSession();
     const journalPath = getJournalPath();
     if (!journalPath) return;
     try {
-      await readJournalFull(journalPath, (line) => eddnUploader.observe(line));
+      await readJournalFull(journalPath, (line) => {
+        eddnUploader.observe(line);
+        edexoApiUploader.observe(line);
+      });
     } catch {
       /* the sender stays unprimed, which means it sends nothing until the next Fileheader */
     }
@@ -222,6 +292,7 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
   return {
     canonnUploader,
     eddnUploader,
+    edexoApiUploader,
     maybeAutoFetchOnArrival,
     primeEddnFromNewestJournal,
     startEdsmRun,

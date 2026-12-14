@@ -94,7 +94,8 @@ export function onScan(c: NoticesCore, line: Line, ctx: NoticesContext): boolean
   // The owner's photo list (his exe only: ctx.photoTarget is absent elsewhere): a gas giant worth a System map photo.
   if (ctx.photoTarget && /giant/i.test(planetClass)) {
     const he = gasSharePercent({ atmosphereComposition: line.AtmosphereComposition } as unknown as PlanetScan, "Helium");
-    const p = ctx.photoTarget({ planetClass, surfaceTemperature: num(line.SurfaceTemperature), heliumPct: he });
+    const ringed = Array.isArray(line.Rings) && line.Rings.length > 0;
+    const p = ctx.photoTarget({ planetClass, surfaceTemperature: num(line.SurfaceTemperature), heliumPct: he, ringed, systemAddress: addr });
     if (p) {
       const ls = num(line.DistanceFromArrivalLS);
       added =
@@ -151,9 +152,10 @@ export function onScan(c: NoticesCore, line: Line, ctx: NoticesContext): boolean
     const parent = dp && dp.kind !== "Null" ? (ctx.scanOf?.(toBodyKey(addr, dp.id)) ?? null) : null;
     for (const f of bodyFeatures(featureRecordFromScan(line), parent)) {
       if (!state.prefs.features[f.key]) continue;
-      added =
-        add(c, { ...base, id: `feature:${f.key}:${bodyKey}`, kind: "notable", title: f.label, text: `${body} in ${system} — ${f.why}` }) ||
-        added;
+      // A helium-rich boxel is the boxel's mark, not the body's: once per system (owner 2026-12-08: "activate only once
+      // per system, as it gets annoying in systems like Dryoea Flyao TO-H d10-1340").
+      const id = f.key === "heliumRich" ? `feature:${f.key}:system:${addr}` : `feature:${f.key}:${bodyKey}`;
+      added = add(c, { ...base, id, kind: "notable", title: f.label, text: `${body} in ${system} — ${f.why}` }) || added;
     }
   }
   // His own rules, as a feature (shared/customBodyRules.ts; owner, 2026-11-02).

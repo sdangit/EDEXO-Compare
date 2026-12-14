@@ -11,12 +11,12 @@ import { IconChevronDown } from "./ui/icons";
 import { useValueFlash } from "./ui/useValueFlash";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, ReactNode } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
-import { useFdevServerStatus } from "./useFdevServerStatus";
 import type { EncyclopediaSpawnCompare } from "./EncyclopediaModal";
 import type { AppSnapshot, FootScannedEntry, NotableBodyInfo } from "@shared/types";
 import { useFeederStatus } from "./FeederStatusPanel";
 import { ExoDataAlertsHeaderHub } from "./ExoDataAlertsHub";
 import { NoticesBell } from "./NoticesBell";
+import { ApisPill } from "./ApisPill";
 import { measurePopoverSide, type PopoverSide } from "./ui/popoverSide";
 import { useMediaQuery, useMenuButton } from "./ui/Menu";
 import { prefetchMenuModals } from "./SharedModals";
@@ -324,14 +324,6 @@ export const HeaderBar = memo(function HeaderBar({
   };
 
   const cmdr = snap.commanderName?.trim();
-  const fdev = useFdevServerStatus();
-  const fdevDotClass =
-    fdev.statusText === "Checking…"
-      ? "appbar-dot--pending"
-      : fdev.healthy
-        ? "appbar-dot--ok"
-        : "appbar-dot--err";
-
   /*
     What the header picture says about the body on show (HeaderArt.tsx): its kind of land, and the genera the app
     shows for it (not the unlikely ones), likeliest first. Plain strings, so the picture rebuilds only when they change.
@@ -361,16 +353,18 @@ export const HeaderBar = memo(function HeaderBar({
       */}
       <div className="appbar">
         <div className="appbar-left">
-          <img src="/edexo-icon-124.webp" alt="" className="appbar-mark" width={24} height={24} />
-          <span className="appbar-wordmark logo">
-            EDEXO <span className="appbar-wordmark__app">{compare ? "Compare" : "Colonize"}</span>
+          {/* Two rows (plan-1.4.6 §92, owner 2026-12-10): the mark as tall as both, EDEXO over the app's name. */}
+          <img src="/edexo-icon-124.webp" alt="" className="appbar-mark" width={36} height={36} />
+          <span className="appbar-wordmark logo" aria-label={compare ? "EDEXO Compare" : "EDEXO Colonize"}>
+            <span className="appbar-wordmark__brand">EDEXO</span>
+            <span className="appbar-wordmark__app">{compare ? "Compare" : "Colonize"}</span>
           </span>
         </div>
 
         <div className="appbar-centre">
           {compare ? (
             <div className="appbar-search">
-              <JournalSystemSearch snap={snap} onGoToBioBody={onGoToBioBody} />
+              <JournalSystemSearch snap={snap} onGoToBioBody={onGoToBioBody} collapsible />
             </div>
           ) : null}
         </div>
@@ -397,15 +391,10 @@ export const HeaderBar = memo(function HeaderBar({
             </span>
           </Tooltip>
 
-          <Tooltip
-            className="appbar-status"
-            text={`Frontier server status: ${fdev.statusText}${fdev.fromEdsm ? " (via EDSM)" : ""}`}
-          >
-            <span className={`appbar-dot ${fdevDotClass}`}>
-              <span className="top-live-dot" aria-hidden />
-              <span className="appbar-dot-text appbar-dot-text--compact">FDev</span>
-            </span>
-          </Tooltip>
+
+          {/* Online services EDEXO asks and sends to (owner 2026-12-12); a button: its list opens below. The game
+              servers' status (the FDev pill until 2026-12-12) is its Frontier row. */}
+          <ApisPill snap={snap} />
 
           {/* Pinned to the right, on the same row as the wordmark and the system — the owner's ask. */}
           {cmdr ? (

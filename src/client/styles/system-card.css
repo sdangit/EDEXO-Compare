@@ -71,6 +71,120 @@
   border-color: var(--accent);
   color: var(--accent-bright);
 }
+/* The gear at the card's top-right (plan-1.4.6 §91): what the card shows under the name. */
+.sys-card__gear {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-grid;
+  place-items: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--accent-a22);
+  cursor: pointer;
+}
+.sys-card__gear:hover,
+.sys-card__gear:focus-visible,
+.sys-card__gear[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+}
+.sys-chooser {
+  z-index: 60;
+  width: min(19rem, 92vw);
+  padding: 0.6rem 0.75rem;
+  font-size: var(--fs-xs);
+  background: var(--surface-2);
+  border: 1px solid var(--accent-a22);
+}
+.sys-chooser__head {
+  margin: 0 0 0.4rem;
+  font-size: var(--fs-sm);
+  color: var(--accent-bright);
+  letter-spacing: 0.04em;
+}
+.sys-chooser__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+.sys-chooser__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.1rem 0;
+}
+.sys-chooser__row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+.sys-chooser__row--break {
+  margin: 0.2rem 0;
+  border-top: 1px dashed var(--accent-a45);
+  padding-top: 0.25rem;
+}
+.sys-chooser__break {
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.sys-chooser__arrows {
+  display: inline-flex;
+  gap: 0.2rem;
+  flex: 0 0 auto;
+}
+/*
+  The chooser's buttons as the launcher's HUD order list draws them (launcher.css .hud-order button, owner 2026-12-10:
+  "theme specific, not just default white"): the theme's accent on clear ground, filled with it on hover. The accent
+  follows the UI style (ui-styles.css), so they change with it.
+*/
+.sys-chooser__btn {
+  display: inline-grid;
+  place-items: center;
+  font: inherit;
+  font-size: var(--fs-2xs);
+  line-height: 1;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid var(--accent-a45);
+  cursor: pointer;
+}
+.sys-chooser__btn:hover:not(:disabled),
+.sys-chooser__btn:focus-visible {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: rgb(var(--shade-top-rgb));
+}
+.sys-chooser__btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.sys-chooser__arrows .sys-chooser__btn {
+  width: 1.6rem;
+  height: 1.4rem;
+  padding: 0;
+}
+.sys-chooser__reset {
+  padding: 0.25rem 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+.sys-chooser__note {
+  margin: 0.5rem 0 0.4rem;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
 .sys-card__name {
   font-size: var(--fs-xl);
   font-weight: 700;
@@ -116,6 +230,36 @@
 .sys-chip--src {
   color: var(--accent-bright);
   border-style: dashed;
+}
+/* Age, bodies, birth mass (plan-1.4.6 §91): the value bright; the dice's own values dimmer and slanted, as on the HUD. */
+.sys-chip--fact b {
+  color: var(--text);
+  font-weight: 700;
+}
+.sys-chip--dice {
+  font-style: italic;
+  opacity: 0.72;
+}
+/*
+  Age and birth mass by where they sit in the galaxy (owner 2026-12-11; shared/galacticRanks.ts), in the metallicity
+  chip's colours: the bottom 30 % grey-blue, the middle 40 % as they are, the top 30 % bright, the top tenth gold.
+*/
+.sys-chip--band-lowest,
+.sys-chip--band-low {
+  border-color: rgba(143, 163, 184, 0.35);
+}
+.sys-chip--band-lowest b,
+.sys-chip--band-low b {
+  color: #8fa3b8;
+}
+.sys-chip--band-high b {
+  color: var(--accent-bright);
+}
+.sys-chip--band-highest {
+  border-color: rgba(255, 210, 63, 0.45);
+}
+.sys-chip--band-highest b {
+  color: var(--warn);
 }
 /* The boxel's metallicity (SystemMetalChip.tsx): a button, its colour by level. */
 .sys-chip--btn {
@@ -264,12 +408,17 @@
   flex-direction: row;
   align-items: center;
   gap: 0.6rem;
+  /* Never wider than the header: a long name shortens with "…" instead of running past the edge. */
+  min-width: 0;
+  max-width: 100%;
 }
 .sys-notable-card ul {
   display: grid;
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  /* --notable-rows from SystemCard.tsx: 2, or more past 6 notables (three columns at most). */
+  grid-template-rows: repeat(var(--notable-rows, 2), minmax(0, 1fr));
   grid-auto-flow: column;
-  grid-auto-columns: max-content;
+  grid-auto-columns: minmax(0, max-content);
+  min-width: 0;
   gap: 0.35rem 0.5rem;
   height: 100%;
   list-style: none;
@@ -279,7 +428,14 @@
 .sys-notable-card__item {
   display: flex;
   align-items: center;
+  min-width: 0;
   padding-block: 0.1rem;
+}
+.sys-notable-card__item .sys-notable-card__row {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* One notable body: one card the full height, like a lone star. */
 .sys-notable-card--solo ul {

@@ -30,6 +30,7 @@ import type { RemoteViewDTO } from "./remote.js";
 import type { JumpTargetSource } from "./scan.js";
 import type { SystemMapSnapshot } from "./systemMap.js";
 import type { NoticesSnapshotDTO } from "../notices.js";
+import type { SystemCardChipsPrefs } from "../systemCardChips.js";
 import type { BookmarkDTO } from "../bookmarks.js";
 import type { FsdHealthDTO, NeutronLiveDTO } from "./neutron.js";
 import type { JumponiumDTO } from "../jumponium.js";
@@ -160,6 +161,37 @@ export interface AppSnapshot {
   canonnUpload: { enabled: boolean; sent: number; failed: number };
   /** Sending live events to EDDN. `sent` / `failed` are this session's tally. See `eddnUpload.ts`. */
   eddnUpload: { enabled: boolean; sent: number; failed: number };
+  /**
+   * Sending the same live events to EDEXO-API (no CMDR name). `pending`: waiting for the service. `comingSoon`: the
+   * service can't be used now; the switch is shown greyed out and `enabled` is false. `live`: the service is released
+   * (so `comingSoon` means "not answering right now", asked again every 2 minutes), not "not online yet".
+   */
+  edexoApiUpload: {
+    enabled: boolean;
+    comingSoon: boolean;
+    live?: boolean;
+    /** The stored switch, whatever the service's state (events wait while it is not answering). */
+    switchOn?: boolean;
+    sent: number;
+    failed: number;
+    pending: number;
+  };
+  /**
+   * Where look-ups go now (owner 2026-12-10, lookupPolicy.ts): `primary` EDEXO-API while it is online, else Spansh;
+   * `backup` the Options switch (Spansh and EDSM behind EDEXO-API); `local` the owner's own service on this PC answers.
+   * Optional: older test snapshots leave it out (read as Spansh).
+   */
+  lookups?: {
+    primary: "edexo-api" | "spansh";
+    backup: boolean;
+    local: boolean;
+    /** Options' choice of three (review 2026-12-11 §1.5). */
+    mode?: "api-then-others" | "api-only" | "others-only";
+    /** How whole the service says each front is (whole, basic, thin, off), while it is online. */
+    fronts?: Record<string, "whole" | "basic" | "thin" | "off">;
+  };
+  /** Ask once whether to share discoveries (neither EDDN nor EDEXO-API on, never answered). */
+  contributePromptDue: boolean;
   edsmAutoFetch: {
     enabled: boolean;
     commanderName: string | null;
@@ -314,6 +346,8 @@ export interface AppSnapshot {
    * default; the EDEXO stamp itself has no option.
    */
   photoStamp: PhotoStampPrefs;
+  /** The header System card's chips, his order, two rows (shared/systemCardChips.ts, plan-1.4.6 §91). */
+  systemCardChips?: SystemCardChipsPrefs;
   /** True when the odometer is accumulating for the active `organic_sample_session` body (survives Embark). */
   footTravelOdometerTracking: boolean;
   /** Metres walked while tracking (great-circle on `PlanetRadius`); persisted in `data/organic_sample_session.json`. */
@@ -401,7 +435,23 @@ export interface AppSnapshot {
      * guess from EDSM would be the weaker source.
      */
     likelyFirstFootfall: boolean | null;
+    /** Who settled `likelyFirstFootfall` (server/firstFootfallLookup.ts); null while unknown. */
+    firstFootfallBy?: "edexo-api" | "edsm" | "journal" | null;
     /** The commander's journals say he discovered it (first to scan its arrival star). */
     discoveredByYou?: boolean;
+  } | null;
+  /**
+   * A hyperspace jump under way, StartJump to FSDJump (owner 2026-12-10: the HUD Discovery scan's jump view); null
+   * when none. See server/hyperspaceJump.ts.
+   */
+  hyperspaceJump?: {
+    starSystem: string;
+    starClass: string;
+    /** ISO time of the StartJump line. */
+    at: string;
+    /** The jump's length, ly: where the ship left to the target's NavRoute.json position; null off the plotted route. */
+    distanceLy: number | null;
+    /** Fuel the jump takes, t, by the drive's law at the ship's mass (an estimate); null when not known. */
+    fuelT: number | null;
   } | null;
 }

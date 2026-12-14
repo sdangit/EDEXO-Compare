@@ -75,6 +75,20 @@ export type RouteRefuelAlertDTO = "none" | "yellow" | "red";
 /** How many hops the HUD's route strip carries; the page fills its row and clips the rest. */
 export const ROUTE_AHEAD_HOPS = 40;
 
+/** Where the ship is on the plotted route: by the system's address, else its name; -1 off the route. */
+export function routeIndexOf(
+  route: readonly { systemAddress: number; starSystem: string }[],
+  currentSystemAddress: number | null | undefined,
+  currentSystemName: string | null | undefined,
+): number {
+  let idx = currentSystemAddress != null ? route.findIndex((w) => w.systemAddress === currentSystemAddress) : -1;
+  if (idx < 0) {
+    const nn = normalizedSystemName(currentSystemName ?? null);
+    if (nn) idx = route.findIndex((w) => normalizedSystemName(w.starSystem) === nn);
+  }
+  return idx;
+}
+
 export interface RouteAheadHop {
   starSystem: string;
   starClass: string;
@@ -84,6 +98,8 @@ export interface RouteAheadHop {
   likelyFirstFootfall: boolean | null;
   /** See `RouteAheadHopDTO.firstFootfallNote`. */
   firstFootfallNote?: string | null;
+  /** See `RouteAheadHopDTO.firstFootfallBy`. */
+  firstFootfallBy?: "edexo-api" | "edsm" | "journal" | null;
 }
 
 export interface NavRouteFuelAnalysis {
@@ -243,6 +259,8 @@ export function analyzeNavRouteFuel(opts: {
   firstFootfallVerdict?: (systemName: string) => boolean | null;
   /** Why a system has no verdict yet, for the HUD tooltip. See `FirstFootfallLookup.note`. */
   firstFootfallNote?: (systemName: string) => string | null;
+  /** Who settled a system's verdict. See `FirstFootfallLookup.answeredBy`. */
+  firstFootfallBy?: (systemName: string) => "edexo-api" | "edsm" | "journal" | null;
 }): NavRouteFuelAnalysis | null {
   const {
     route,
@@ -262,14 +280,7 @@ export function analyzeNavRouteFuel(opts: {
   }
   const routeTotalLy = legLy.reduce((s, d) => s + d, 0);
 
-  let idx =
-    currentSystemAddress != null ? route.findIndex((w) => w.systemAddress === currentSystemAddress) : -1;
-  if (idx < 0) {
-    const nn = normalizedSystemName(currentSystemName ?? null);
-    if (nn) {
-      idx = route.findIndex((w) => normalizedSystemName(w.starSystem) === nn);
-    }
-  }
+  const idx = routeIndexOf(route, currentSystemAddress, currentSystemName);
   const onPlot = idx >= 0;
 
   const scoop = route.map((w) => scoopableAtWaypoint(w, starRoles));
@@ -423,6 +434,7 @@ export function analyzeNavRouteFuel(opts: {
       refuel: j === refuelIdx ? refuelLevel : "none",
       likelyFirstFootfall: opts.firstFootfallVerdict?.(w.starSystem) ?? null,
       firstFootfallNote: opts.firstFootfallNote?.(w.starSystem) ?? null,
+      firstFootfallBy: opts.firstFootfallBy?.(w.starSystem) ?? null,
     });
   }
 

@@ -5,6 +5,7 @@
   is still an own property of the store, initialised in the same order as before.
 */
 import type { BodyExoState, ExplorationScanRecord, HudPrefsDTO, PhotoStampPrefs } from "../shared/types.js";
+import { DEFAULT_SYSTEM_CARD_CHIPS, type SystemCardChipsPrefs } from "../shared/systemCardChips.js";
 import { DEFAULT_STAR_PREDICTIONS, type StarPredictionMode } from "../shared/starPredictions.js";
 import type { JournalHistoryPreset } from "../shared/journalHistoryPreset.js";
 import { JOURNAL_POLL_DEFAULT_MS, STATUS_POLL_DEFAULT_MS } from "../shared/pollRates.js";
@@ -83,6 +84,8 @@ export class GameStateSessionFields extends GameStateJournalFields {
   footTravelOdometerEnabled = false;
   /** User pref: extra lines on a branded panel snapshot (Options), all off by default. */
   photoStamp: PhotoStampPrefs = { commander: false, system: false, timestamp: false };
+  /** User pref: the header System card's chips, his order, two rows (plan-1.4.6 §91); the old row by default. */
+  systemCardChips: SystemCardChipsPrefs = DEFAULT_SYSTEM_CARD_CHIPS;
   /** True while odometer accumulates distance for the persisted organic sample session body. */
   footTravelOdometerTracking = false;
   /** Metres accumulated while tracking (great-circle); cleared when a new tracking session starts or pref off. */
@@ -126,6 +129,26 @@ export class GameStateSessionFields extends GameStateJournalFields {
     starClass: string;
     at: string;
     arrived: boolean;
+  } | null = null;
+  /**
+   * A hyperspace jump under way, for the HUD's "Hyperspace jump in progress" (owner 2026-12-10): set by StartJump
+   * (JumpType Hyperspace), kept through the FSDTarget the game writes for the next hop mid-jump, cleared by FSDJump or
+   * by whatever else ends it (Location, LoadGame, Died, Resurrect, Shutdown). Session only: never in the journal cache.
+   */
+  /**
+   * The jump under way (hyperspaceJump.ts). `targetPos`: the target's place on the route when the jump started, kept
+   * because a one-jump route is cleared mid-jump (NavRouteClear ~6 s after StartJump empties NavRoute.json).
+   */
+  hyperspaceJump: {
+    starSystem: string;
+    systemAddress: number;
+    starClass: string;
+    at: string;
+    taxi?: boolean;
+    targetPos?: [number, number, number];
+    /** The tank and cargo when it started (review 2026-12-11: the game may write the lower fuel during the tunnel). */
+    fuelT0?: number;
+    cargoT0?: number;
   } | null = null;
 
   /**
@@ -178,6 +201,28 @@ export class GameStateSessionFields extends GameStateJournalFields {
   eddnUploadEnabled = false;
 
   /**
+   * Send the same live events to EDEXO-API, EDEXO's own galaxy service (owner, 2026-12-06). Default off, the switch
+   * is the consent; no commander name is sent. See `edexoApiUploader.ts`.
+   */
+  edexoApiUploadEnabled = false;
+
+  /**
+   * Spansh and EDSM as EDEXO-API's backup (owner 2026-12-10: "if EDEXO-API is on, users can only send data and have
+   * other API services as backup, if enabled"; on by default, his pick). Read through lookupPolicy.ts; no effect
+   * while EDEXO-API is not online (Spansh and EDSM are asked as before then).
+   */
+  lookupBackupEnabled = true;
+  /** Options' choice of three (review 2026-12-11 §1.5; lookupPolicy.ts): EDEXO-API then Spansh / EDSM by default. */
+  lookupMode: "api-then-others" | "api-only" | "others-only" = "api-then-others";
+
+  /**
+   * The app version the "share your discoveries?" question was last answered in, either way (null: never). Owner
+   * 2026-12-06: ask when neither EDDN nor EDEXO-API sending is on; 2026-12-10: once per update, only while both are
+   * off ("prompt once an update if they have both EDDN and EDEXO disabled, in a nice tone").
+   */
+  contributePromptAnsweredIn: string | null = null;
+
+  /**
    * Contributing the journal itself to EDSM, the way EDMC and EDDiscovery do.
    *
    * **Default off, and gated on the API key like auto-fetch** — but this one sends far more than the
@@ -217,6 +262,12 @@ export class GameStateSessionFields extends GameStateJournalFields {
   /** This session's tally of what EDDN accepted and refused. Not persisted, for the same reason. */
   eddnUploadSent = 0;
   eddnUploadFailed = 0;
+
+  /** This session's tally for EDEXO-API (messages), and how many wait for the service. */
+  edexoApiUploadSent = 0;
+  edexoApiUploadFailed = 0;
+  /** Messages waiting for EDEXO-API (set by communityUploads.ts to its sender's queue). */
+  edexoApiPending: () => number = () => 0;
 
   /**
    * How much journal history to merge: all logs in the folder, or a rolling window from “now”.

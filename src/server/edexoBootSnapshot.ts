@@ -18,6 +18,10 @@ import { createPushScheduler } from "./pushScheduler.js";
 import { onColonizeHudChange } from "./colonize/hudSummary";
 import { createCommanderWatch } from "./commanderWatch.js";
 import { resolveCommanderDataDir, resolveUserSettingsJsonPath } from "./paths.js";
+import { ownerToolsOn } from "./ownerTools.js";
+import { watchOwnerLocalEdexoApi, watchPublicEdexoApi } from "./edexoApiLocal.js";
+import { edexoApiLive } from "./edexoApiUploader.js";
+import { sharedEdexoApi } from "./edexoApiClient.js";
 import type { BootContext } from "./edexoBootContext.js";
 
 export function createSnapshotAndPush(ctx: BootContext): void {
@@ -101,4 +105,22 @@ export function createSnapshotAndPush(ctx: BootContext): void {
   // Who the game is playing and every commander the journals name (per-commander profiles, 1.3.1).
   const commanderWatch = createCommanderWatch({ getJournalDir: () => ctx.journalDir, onChange: () => push() });
   ctx.commanderWatch = commanderWatch;
+  // The owner's EDEXO-API on this PC, his exe only (edexoApiLocal.ts): on while it answers; Options follows.
+  if (ownerToolsOn(ctx.projectRoot)) {
+    watchOwnerLocalEdexoApi({
+      onChange: () => {
+        sharedEdexoApi().resetBreaker();
+        push();
+      },
+    });
+  }
+  // The public service, once it is live (review 2026-12-11 §1.5): online only while it answers and has a front on.
+  if (edexoApiLive() && !process.env.EDEXO_API_URL?.trim()) {
+    watchPublicEdexoApi({
+      onChange: () => {
+        sharedEdexoApi().resetBreaker();
+        push();
+      },
+    });
+  }
 }

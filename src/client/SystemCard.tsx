@@ -13,7 +13,8 @@
  * figures, and the journal is the default source. Each star is one line with a coloured dot for what it
  * is good for.
  */
-import type { MouseEvent as ReactMouseEvent } from "react";
+import { lookupSourceName } from "@shared/lookupSource";
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from "react";
 import type { NotableBodyInfo, PrimaryStarHeaderEntryDTO, SystemKind } from "@shared/types";
 import { CopySystemButton } from "./CopySystemButton";
 import { BOOKMARK_STAR_FIELDS, BookmarkStar } from "./BookmarkButton";
@@ -24,6 +25,10 @@ import { RecordMedal, recordMarksByBodyId, recordMarksTitle } from "./noticesCli
 import { NspCard } from "./NspCard";
 import { Disclosure } from "./ui/glyphs";
 import { SystemMetalChip, SystemMetalNoDataChip, useSystemMetal } from "./SystemMetalChip";
+import { SystemCardChooser, SystemFactChip, useSystemFacts } from "./SystemCardChooser";
+import { useToast } from "./ui/feedback";
+import { systemCardRows, type SystemCardChip, type SystemCardChipsPrefs } from "@shared/systemCardChips";
+import { useState, type ReactNode } from "react";
 
 const KIND_LABEL: Record<SystemKind, string> = {
   bubble: "Bubble",
@@ -66,6 +71,7 @@ const SYSTEM_CARD_FIELDS = [
   "dScanBodies",
   "focusedSystemUndiscovered",
   "notices",
+  "systemCardChips",
   ...BOOKMARK_STAR_FIELDS,
 ] as const;
 
@@ -87,7 +93,22 @@ export const SystemCardRow = memoOnSnapSlice(SYSTEM_CARD_FIELDS, function System
   // The boxel's metallicity (owner 2026-12-05): asked again when the system or its scanned stars change.
   const address = snap.viewingSystemAddress ?? (name === snap.currentSystem ? snap.currentSystemAddress : null) ?? null;
   // Asked again when a star is added or the FSS finds more bodies (a gas giant reads a, f, g, h boxels).
-  const metal = useSystemMetal(name, address, `${header?.stars?.length ?? 0}|${snap.dScanBodies?.found ?? 0}`);
+  const refresh = `${header?.stars?.length ?? 0}|${snap.dScanBodies?.found ?? 0}`;
+  /*
+    A change in the gear shows at once and stays until a snapshot carries the same choice (review 2026-12-10: two quick
+    changes, then a snapshot with only the first, and the next click started from it and lost the second). A choice no
+    snapshot confirms within a few seconds (another window changed it meanwhile) gives way to the snapshot's.
+  */
+  const [picked, setPicked] = useState<{ over: unknown; p: SystemCardChipsPrefs; at: number } | null>(null);
+  const toast = useToast();
+  const confirmed = picked != null && JSON.stringify(picked.p) === JSON.stringify(snap.systemCardChips ?? null);
+  const chipPrefs =
+    picked && !confirmed && (picked.over === snap.systemCardChips || Date.now() - picked.at < 4000) ? picked.p : snap.systemCardChips;
+  const rows = systemCardRows(chipPrefs);
+  const shown = new Set<SystemCardChip>([...rows[0], ...rows[1]]);
+  const metal = useSystemMetal(shown.has("metal") ? name : null, address, refresh);
+  // Age, bodies, birth mass (plan-1.4.6 §91): asked only while one of them is on.
+  const facts = useSystemFacts(name, address, shown.has("age") || shown.has("bodies") || shown.has("birthMass") || shown.has("nebula"), refresh);
   if (!name) return null;
 
   const rv = snap.remoteView?.state === "ready" ? snap.remoteView : null;
@@ -95,6 +116,59 @@ export const SystemCardRow = memoOnSnapSlice(SYSTEM_CARD_FIELDS, function System
   const notable = snap.notableBodies ?? [];
   // Records broken here (owner, 2026-09-30): a gold border on a star, a medal on a notable planet.
   const records = recordMarksByBodyId(snap);
+
+  /* One chip by its name (shared/systemCardChips.ts), or nothing when it has nothing to say for this system. */
+  const chipNode = (c: SystemCardChip): ReactNode => {
+    switch (c) {
+      case "kind":
+        return snap.currentSystemKind ? (
+          <Tooltip key={c} text={KIND_TIP[snap.currentSystemKind]}>
+            <span className={`sys-chip sys-chip--kind-${snap.currentSystemKind}`}>{KIND_LABEL[snap.currentSystemKind]}</span>
+          </Tooltip>
+        ) : null;
+      case "region":
+        return snap.currentRegion ? (
+          <Tooltip
+            key={c}
+            text={`${snap.currentRegion.name} — the galactic region. Several species never appear outside particular regions.`}
+          >
+            <span className="sys-chip">{snap.currentRegion.name}</span>
+          </Tooltip>
+        ) : null;
+      case "metal":
+        return metal?.metal ? (
+          <SystemMetalChip key={c} m={metal.metal} />
+        ) : metal?.noData ? (
+          <SystemMetalNoDataChip key={c} d={metal.noData} />
+        ) : null;
+      case "honk":
+        // A honk is something you did; a looked-up system has none to report.
+        return snap.dScanBodies && !rv ? (
+          <span
+            key={c}
+            className={`sys-chip ${snap.dScanBodies.honked ? "sys-chip--ok" : "sys-chip--warn"}`}
+            title="Discovery scan (honk) in this system"
+          >
+            Honk: {snap.dScanBodies.honked ? "yes" : "no"}
+          </span>
+        ) : null;
+      case "first":
+        return snap.focusedSystemUndiscovered ? (
+          <span key={c} className="sys-chip sys-chip--first" title="You were the first to discover this system">
+            {/* ◆ is first discovery (the system), ⬢ first footfall (a body) — plan V4, 2026-10-04. */}
+            ◆ First discovery
+          </span>
+        ) : null;
+      case "age":
+        return facts?.age ? <SystemFactChip key={c} label="Age" cell={facts.age} /> : null;
+      case "bodies":
+        return facts?.bodies ? <SystemFactChip key={c} label="Bodies" cell={facts.bodies} /> : null;
+      case "nebula":
+        return facts?.nebula ? <SystemFactChip key={c} label="Planetary nebula" cell={facts.nebula} /> : null;
+      case "birthMass":
+        return facts?.birthMass ? <SystemFactChip key={c} label="Birth mass" cell={facts.birthMass} /> : null;
+    }
+  };
 
   return (
     <div className="sys-row" aria-label="System">
@@ -114,52 +188,40 @@ export const SystemCardRow = memoOnSnapSlice(SYSTEM_CARD_FIELDS, function System
             >
               Map <Disclosure open={false} />
             </button>
+            <SystemCardChooser
+              prefs={chipPrefs}
+              onChange={(p) => setPicked({ over: snap.systemCardChips, p, at: Date.now() })}
+              onFailed={(err) => {
+                setPicked(null);
+                toast.error(err);
+              }}
+            />
           </div>
-          <div className="sys-card__chips">
-            {snap.currentSystemKind ? (
-              <Tooltip text={KIND_TIP[snap.currentSystemKind]}>
-                <span className={`sys-chip sys-chip--kind-${snap.currentSystemKind}`}>
-                  {KIND_LABEL[snap.currentSystemKind]}
+          {[0, 1].map((row) => {
+            const chips = rows[row]!.map(chipNode).filter((n) => n != null);
+            // Only a looked-up system says where it came from (automatic, not in the gear); the journal goes unsaid.
+            const src =
+              row === 0 && rv ? (
+                <span
+                  key="src"
+                  className="sys-chip sys-chip--src"
+                  title={
+                    rv.source === "edexo-api"
+                      ? "Not from your journals: bodies, signals and genera from EDEXO-API, kept 30 days."
+                      : "Not from your journals: bodies, signals and logged species from Spansh, kept 30 days."
+                  }
+                >
+                  {lookupSourceName(rv.source)} · {rv.fetchedAt?.slice(5, 10) ?? ""}
                 </span>
-              </Tooltip>
-            ) : null}
-            {snap.currentRegion ? (
-              <Tooltip
-                text={`${snap.currentRegion.name} — the galactic region. Several species never appear outside particular regions.`}
-              >
-                <span className="sys-chip">{snap.currentRegion.name}</span>
-              </Tooltip>
-            ) : null}
-            {metal?.metal ? (
-              <SystemMetalChip m={metal.metal} />
-            ) : metal?.noData ? (
-              <SystemMetalNoDataChip d={metal.noData} />
-            ) : null}
-            {/* A honk is something you did; a looked-up system has none to report. */}
-            {snap.dScanBodies && !rv ? (
-              <span
-                className={`sys-chip ${snap.dScanBodies.honked ? "sys-chip--ok" : "sys-chip--warn"}`}
-                title="Discovery scan (honk) in this system"
-              >
-                Honk: {snap.dScanBodies.honked ? "yes" : "no"}
-              </span>
-            ) : null}
-            {snap.focusedSystemUndiscovered ? (
-              <span className="sys-chip sys-chip--first" title="You were the first to discover this system">
-                {/* ◆ is first discovery (the system), ⬢ first footfall (a body) — plan V4, 2026-10-04. */}
-                ◆ First discovery
-              </span>
-            ) : null}
-            {/* Only a looked-up system says where it came from; the journal is the default and goes unsaid. */}
-            {rv ? (
-              <span
-                className="sys-chip sys-chip--src"
-                title="Not from your journals: bodies, signals and logged species from Spansh, kept 30 days."
-              >
-                Spansh · {rv.fetchedAt?.slice(5, 10) ?? ""}
-              </span>
-            ) : null}
-          </div>
+              ) : null;
+            if (!chips.length && !src) return null;
+            return (
+              <div key={row} className={`sys-card__chips${row === 1 ? " sys-card__chips--row2" : ""}`}>
+                {chips}
+                {src}
+              </div>
+            );
+          })}
         </section>
 
         {/*
@@ -197,6 +259,9 @@ export const SystemCardRow = memoOnSnapSlice(SYSTEM_CARD_FIELDS, function System
           <section
             className={`sys-notable-card${notable.length === 1 ? " sys-notable-card--solo" : ""}`}
             aria-label="Notable bodies"
+            // Two to a column up to 6; more get a third row (and more), three columns at most, so a long list
+            // does not run off the header (owner 2026-12-08: 8 notables ran past the right edge).
+            style={{ "--notable-rows": notable.length <= 6 ? 2 : Math.ceil(notable.length / 3) } as CSSProperties}
           >
             <span className="sys-card__k sys-notable-card__k">Notable</span>
             <ul>

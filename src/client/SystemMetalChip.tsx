@@ -4,7 +4,7 @@
  * the boxel's systems against the mass code's average (shared/metallicity.ts, docs/plan-1.4.5.md §1d). Procedural
  * systems only; a boxel nothing has read yet shows "No data" and what to scan to read it (owner 2026-12-05).
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { METAL_LEVEL_SHORT, type SystemMetalAnswer, type SystemMetalDTO, type SystemMetalNoData } from "@shared/metallicity";
 import { Popover } from "./ui/Popover";
 import { sendJson } from "./http";
@@ -17,6 +17,22 @@ interface MetalFileStatus {
   release: { boxels: number; bytes: number } | null;
 }
 
+/*
+  A metallicity file landed (this offer or Options → Download / update data): every chip asks again. The server lets
+  go of its tables when the file is in place, but the chip's own answer was keyed on the system and its scans only
+  (review 2026-12-05 night: it kept "No data" until the next jump).
+*/
+let metalFileVersion = 0;
+const metalFileListeners = new Set<() => void>();
+export function bumpMetalFileVersion(): void {
+  metalFileVersion++;
+  for (const f of metalFileListeners) f();
+}
+const subscribeMetalFile = (f: () => void) => {
+  metalFileListeners.add(f);
+  return () => metalFileListeners.delete(f);
+};
+
 /**
  * The full metallicity file, offered where the shipped one has nothing or only the EDDN year (owner 2026-12-05: "Big
  * factor file > Separate download"; server/boxelMetalFile.ts). Nothing shows when it is here or the release has none.
@@ -25,10 +41,15 @@ export function MetalFileOffer() {
   const [st, setSt] = useState<MetalFileStatus | null>(null);
   // Started from this panel: once it is in place, say so here (and nowhere else).
   const [started, setStarted] = useState(false);
+  const wasDownloading = useRef(false);
   const load = useCallback(async () => {
     try {
       const r = await fetch("/api/boxel/metal-file");
-      if (r.ok) setSt((await r.json()) as MetalFileStatus);
+      if (!r.ok) return;
+      const next = (await r.json()) as MetalFileStatus;
+      if (wasDownloading.current && !next.downloading && next.present) bumpMetalFileVersion();
+      wasDownloading.current = !!next.downloading;
+      setSt(next);
     } catch {
       /* no offer */
     }
@@ -44,7 +65,7 @@ export function MetalFileOffer() {
   if (!st) return null;
   if (st.present)
     return started && st.boxels != null ? (
-      <p className="sys-metal-pop__line dim">Full file in place: {(st.boxels / 1e6).toFixed(1)} million boxels. Close and reopen the panel.</p>
+      <p className="sys-metal-pop__line dim">Full file in place: {(st.boxels / 1e6).toFixed(1)} million boxels.</p>
     ) : null;
   if (!st.release) return null;
   const d = st.downloading;
@@ -72,8 +93,10 @@ export function MetalFileOffer() {
 
 /** The boxel's metallicity for `name` (`address` when the snapshot holds it exactly); null before the answer. */
 export function useSystemMetal(name: string | null, address: number | null, refresh: string): SystemMetalAnswer | null {
-  const [got, setGot] = useState<{ key: string; answer: SystemMetalAnswer | null } | null>(null);
-  const key = `${name ?? ""}|${address ?? ""}|${refresh}`;
+  const [got, setGot] = useState<Kept<SystemMetalAnswer> | null>(null);
+  const fileVersion = useSyncExternalStore(subscribeMetalFile, () => metalFileVersion);
+  const sys = `${name ?? ""}|${address ?? ""}`;
+  const key = `${sys}|${refresh}|${fileVersion}`;
   useEffect(() => {
     if (!name) return;
     let live = true;
@@ -82,16 +105,28 @@ export function useSystemMetal(name: string | null, address: number | null, refr
     void fetch(`/api/boxel/metal?${q}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((j: SystemMetalAnswer | null) => {
-        if (live) setGot({ key, answer: j?.ok ? j : null });
+        if (live) setGot((g) => keepIfSame(g, sys, j?.ok ? j : null));
       })
       .catch(() => {
-        if (live) setGot({ key, answer: null });
+        // A failed ask keeps what the card shows for this system; another system's is not shown.
+        if (live) setGot((g) => (g?.sys === sys ? g : { sys, value: null, json: "null" }));
       });
     return () => {
       live = false;
     };
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return got?.key === key ? got.answer : null;
+  return got?.sys === sys ? got.value : null;
+}
+
+/**
+ * The last answer for a system, kept while a newer ask runs (owner 2026-12-10: the System card "gets refreshed on every
+ * body scan ... only change it if values change"): the asks still follow the scans, but the chips stay as they are
+ * and change only when an answer differs.
+ */
+export type Kept<T> = { sys: string; value: T | null; json: string };
+export function keepIfSame<T>(g: Kept<T> | null, sys: string, value: T | null): Kept<T> {
+  const json = JSON.stringify(value);
+  return g && g.sys === sys && g.json === json ? g : { sys, value, json };
 }
 
 /** A boxel nothing has read yet: "No data", and a click says what to scan there (owner 2026-12-05). */

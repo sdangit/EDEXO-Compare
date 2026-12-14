@@ -5,6 +5,7 @@
 */
 import path from "node:path";
 import { readFileSync } from "node:fs";
+import { platformFeatures } from "./platformFeatures.js";
 import type { ExoLiveDTO } from "../shared/types.js";
 import type { GameStateStore } from "./gameState.js";
 import type { createJournalSideFiles } from "./journalSideFiles.js";
@@ -28,8 +29,50 @@ export type StatusTickDeps = {
 
 export function createStatusTick(d: StatusTickDeps): () => void {
   const { store, push } = d;
+  const { hud } = platformFeatures();
   const readStatus = d.readStatus ?? ((file: string) => readFileSync(file, "utf8"));
   let lastJumpKey: string | null = null;
+  /*
+    While a sample run or the foot odometer is on, what the snapshot shows of it: the radar's frame and the metres
+    walked (HUD review 2026-12-10, plan-1.4.6 §88a item 1). Every tick used to push, and the 250 ms window made that four
+    full snapshot builds a second for the whole time on a body, while Status.json changes about once in two seconds:
+    nine in ten of those frames went out identical and were dropped. Now only a change pushes. A time-driven change
+    (the celebration's countdown, its end) shows in the radar's frame, which is built on every tick.
+  */
+  let lastTrackKey: string | null = null;
+  const trackChangedNow = (live: ExoLiveDTO | null, footHud: boolean): boolean => {
+    const on = footHud || !!store.exoOrganicTracker;
+    const key = on ? `${JSON.stringify(live)}|${footHud ? Math.round(store.footTravelDistanceMeters * 10) : ""}` : null;
+    if (key === lastTrackKey) return false;
+    lastTrackKey = key;
+    return key !== null;
+  };
+  /*
+    The HUD's jump view (StartJump → FSDJump) ends without an event when the charge is cancelled (mass lock, a turn
+    away, an interdiction) or the game stops mid-jump (review 2026-12-10). Status.json says it: neither FsdCharging
+    (bit 17) nor FsdJump (bit 30) for a few seconds after StartJump = no jump under way. Past 3 minutes it is stale
+    whatever the file says (a crashed game leaves the last flags behind).
+  */
+  let jumpIdleSince: number | null = null;
+  const JUMP_IDLE_MS = 3_000;
+  const JUMP_STALE_MS = 3 * 60_000;
+  const jumpEndedNow = (flags: number | null, nowMs: number): boolean => {
+    const j = store.hyperspaceJump;
+    if (!j) {
+      jumpIdleSince = null;
+      return false;
+    }
+    const at = Date.parse(j.at);
+    const stale = Number.isFinite(at) && nowMs - at > JUMP_STALE_MS;
+    const busy = flags != null && (flags & ((1 << 17) | (1 << 30))) !== 0;
+    if (flags == null || busy) jumpIdleSince = null;
+    else jumpIdleSince ??= nowMs;
+    const idle = jumpIdleSince != null && nowMs - jumpIdleSince >= JUMP_IDLE_MS && (!Number.isFinite(at) || nowMs - at >= JUMP_IDLE_MS);
+    if (!stale && !idle) return false;
+    store.hyperspaceJump = null;
+    jumpIdleSince = null;
+    return true;
+  };
   const jumpChangedNow = (): boolean => {
     const jt = store.nextJumpTarget();
     const key = jt ? `${jt.source}|${jt.systemAddress}|${jt.starSystem}|${jt.arrived ? 1 : 0}` : "";
@@ -53,12 +96,17 @@ export function createStatusTick(d: StatusTickDeps): () => void {
         blanked the radar and re-armed the sample cue.
       */
       if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") return;
+      const jumpGone = store.hyperspaceJump != null;
+      store.hyperspaceJump = null;
+      const hadFix = store.exoOrganicLastFix != null;
       store.exoOrganicLastFix = null;
       const hadDest = store.statusDestination != null;
       store.statusDestination = null;
-      store.applyLiveShipFuel(null, null);
+      const fuelGone = store.applyLiveShipFuel(null, null);
       const footHudEmpty = store.footTravelOdometerEnabled && store.footTravelOdometerTracking;
-      if (footHudEmpty || store.exoOrganicTracker || navChanged || hadDest || jumpChanged) push();
+      // The file gone (the game closed): the radar loses its fix once, which is news; every tick after it is not.
+      if (hud && hadFix) d.broadcastExoLive(d.buildExoLive());
+      if ((hadFix && (footHudEmpty || store.exoOrganicTracker)) || fuelGone || navChanged || hadDest || jumpChanged || jumpGone) push();
       return;
     }
     /*
@@ -73,6 +121,8 @@ export function createStatusTick(d: StatusTickDeps): () => void {
     */
     const status = parseStatusJson(raw);
     if (!status) return;
+    const flagsRaw = (status as Record<string, unknown>).Flags;
+    const jumpEnded = jumpEndedNow(typeof flagsRaw === "number" && Number.isFinite(flagsRaw) ? flagsRaw : null, Date.now());
     const read = statusFootFix(status);
     const fix = read.kind === "fix" ? read.fix : null;
     // The odometer's sample, the nose's pitch from the flight path, and the radar's fix (null: off the surface).
@@ -94,10 +144,16 @@ export function createStatusTick(d: StatusTickDeps): () => void {
 
       Identical frames are dropped inside the broadcaster, so standing still costs nothing.
     */
-    if (process.platform !== "darwin" && (store.exoOrganicTracker || store.overlayTouchdownBodyKey))
-      d.broadcastExoLive(d.buildExoLive());
-
+    /*
+      Also with no body underfoot (2026-12-10): the radar of the planet flown over ("near") came only with the HUD's
+      state frames, which no longer carry the radar (wsChannels.ts). Both builders return nothing without a surface
+      position, so in space this is a null frame, sent once.
+    */
     const footHud = store.footTravelOdometerEnabled && store.footTravelOdometerTracking;
-    if (footHud || store.exoOrganicTracker || fuelChanged || navChanged || destChanged || jumpChanged) push();
+    // On macOS only active tracking needs the frame to detect changes in the main app.
+    const live = hud || footHud || store.exoOrganicTracker ? d.buildExoLive() : null;
+    if (hud && live) d.broadcastExoLive(live);
+    const trackChanged = trackChangedNow(live, footHud);
+    if (trackChanged || fuelChanged || navChanged || destChanged || jumpChanged || jumpEnded) push();
   };
 }

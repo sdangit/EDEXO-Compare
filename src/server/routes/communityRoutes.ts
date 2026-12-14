@@ -22,7 +22,7 @@ export function registerCommunityRoutes(app: express.Express, opts: HttpServerOp
         res.status(400).json({ error: result.error });
         return;
       }
-      res.json({ systems: result.systems });
+      res.json({ systems: result.systems, source: result.source ?? "spansh" });
     } catch (e) {
       res.status(500).json({ error: errorText(e) });
     }
@@ -216,6 +216,70 @@ export function registerCommunityRoutes(app: express.Express, opts: HttpServerOp
       return;
     }
     const r = opts.setEddnUploadEnabled(enabled);
+    if (r.ok) opts.scheduleBroadcast?.();
+    res.status(r.ok ? 200 : 400).json(r);
+  });
+
+  app.post("/api/settings/edexo-api-upload", localOnly, (req, res) => {
+    if (typeof opts.setEdexoApiUploadEnabled !== "function") {
+      res.status(501).json({ ok: false, error: "Not available" });
+      return;
+    }
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== "boolean") {
+      res.status(400).json({ ok: false, error: "enabled must be a boolean." });
+      return;
+    }
+    const r = opts.setEdexoApiUploadEnabled(enabled);
+    if (r.ok) opts.scheduleBroadcast?.();
+    res.status(r.ok ? 200 : 400).json(r);
+  });
+
+  /** Spansh and EDSM as EDEXO-API's backup (owner 2026-12-10; lookupPolicy.ts). */
+  app.post("/api/settings/lookup-backup", localOnly, (req, res) => {
+    if (typeof opts.setLookupBackupEnabled !== "function") {
+      res.status(501).json({ ok: false, error: "Not available" });
+      return;
+    }
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== "boolean") {
+      res.status(400).json({ ok: false, error: "enabled must be a boolean." });
+      return;
+    }
+    const r = opts.setLookupBackupEnabled(enabled);
+    if (r.ok) opts.scheduleBroadcast?.();
+    res.status(r.ok ? 200 : 400).json(r);
+  });
+
+  /** Options' choice of three (review 2026-12-11 §1.5; lookupPolicy.ts). */
+  app.post("/api/settings/lookup-mode", localOnly, (req, res) => {
+    if (typeof opts.setLookupMode !== "function") {
+      res.status(501).json({ ok: false, error: "Not available" });
+      return;
+    }
+    const mode = req.body?.mode;
+    if (typeof mode !== "string") {
+      res.status(400).json({ ok: false, error: "mode must be a string." });
+      return;
+    }
+    const r = opts.setLookupMode(mode);
+    if (r.ok) opts.scheduleBroadcast?.();
+    res.status(r.ok ? 200 : 400).json(r);
+  });
+
+  /** The one-time "share your discoveries?" answer (owner 2026-12-06). */
+  app.post("/api/settings/contribute-prompt", localOnly, (req, res) => {
+    if (typeof opts.answerContributePrompt !== "function") {
+      res.status(501).json({ ok: false, error: "Not available" });
+      return;
+    }
+    const eddn = req.body?.eddn;
+    const edexoApi = req.body?.edexoApi;
+    if (typeof eddn !== "boolean" || typeof edexoApi !== "boolean") {
+      res.status(400).json({ ok: false, error: "eddn and edexoApi must be booleans." });
+      return;
+    }
+    const r = opts.answerContributePrompt({ eddn, edexoApi });
     if (r.ok) opts.scheduleBroadcast?.();
     res.status(r.ok ? 200 : 400).json(r);
   });

@@ -378,6 +378,8 @@ export function createWsHub(deps: {
       try {
         sendFrame(ws, stateMessage(recentSnapshot(), first));
         needsFull.add(ws);
+        // The radar is not in the HUD's state frame (wsChannels.ts): a new HUD gets the last radar frame with it.
+        if (first === "hud") sendFrame(ws, lastExoLiveMsg ?? NO_RADAR_MSG);
       } catch {
         /* ignore */
       }
@@ -395,6 +397,7 @@ export function createWsHub(deps: {
               channelOf.set(ws, ch);
               sendFrame(ws, stateMessage(recentSnapshot(), ch));
               needsFull.add(ws);
+              if (ch === "hud") sendFrame(ws, lastExoLiveMsg ?? NO_RADAR_MSG);
             }
           }
         } catch {
@@ -476,20 +479,36 @@ export function createWsHub(deps: {
    * Identical frames are dropped. A commander standing still produces the same numbers every tick,
    * and at a 100 ms poll that would be ten redundant sends a second into a window redrawing an SVG.
    */
+  /*
+    The last frame, kept whether or not a HUD was listening (HUD review 2026-12-10): a HUD that connects gets it with its
+    first state frame, which no longer carries the radar. Kept only while one listened, it could be a planet of an hour
+    ago once the game had closed.
+  */
   let lastExoLiveMsg: string | null = null;
+  const NO_RADAR_MSG = JSON.stringify({ type: "exoLive", channel: "hud", payload: { exoOrganicOverlay: null, exoMinimap: null } });
+  /*
+    Review 2026-12-10: a HUD socket skipped for its backlog missed a frame, and identical frames after it were dropped
+    for everyone, so it never caught up; it gets the next frame whatever it is. A HUD that connects with no frame kept
+    (a server started with the game closed) gets an empty one, so it drops a radar it kept from before.
+  */
+  const missedExoLive = new WeakSet<WebSocket>();
   const broadcastExoLive = (live: ExoLiveDTO) => {
-    let msg: string | null = null;
+    const msg = JSON.stringify({ type: "exoLive", channel: "hud", payload: live });
+    const same = msg === lastExoLiveMsg;
+    if (same) perfCount("ws.exoLive.skippedIdentical");
+    lastExoLiveMsg = msg;
+    let counted = false;
     for (const ws of clients) {
       if (ws.readyState !== ws.OPEN) continue;
       if ((channelOf.get(ws) ?? "app") !== "hud") continue;
-      if (ws.bufferedAmount > WS_BACKLOG_LIMIT) continue;
-      if (msg === null) {
-        msg = JSON.stringify({ type: "exoLive", channel: "hud", payload: live });
-        if (msg === lastExoLiveMsg) {
-          perfCount("ws.exoLive.skippedIdentical");
-          return;
-        }
-        lastExoLiveMsg = msg;
+      if (same && !missedExoLive.has(ws)) continue;
+      if (ws.bufferedAmount > WS_BACKLOG_LIMIT) {
+        missedExoLive.add(ws);
+        continue;
+      }
+      missedExoLive.delete(ws);
+      if (!counted) {
+        counted = true;
         perfCount("ws.exoLive");
         perfBytes("ws.exoLive.bytes", Buffer.byteLength(msg));
       }

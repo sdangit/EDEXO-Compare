@@ -25,8 +25,8 @@ export interface RouteSystemValuesDTO {
   name: string;
   /** `none`: Spansh has no bodies for it (undiscovered, or never reported). */
   state: "ok" | "none" | "error";
-  /** Where the bodies come from: his journals (own scans, then EDSM) or Spansh (absent: Spansh). */
-  source?: "journal" | "spansh";
+  /** Where the bodies come from: his journals (own scans, then EDSM), Spansh (absent: Spansh) or EDEXO-API. */
+  source?: "journal" | "spansh" | "edexo-api";
   error?: string;
   bodyCount: number;
   /** The honk's count (Spansh `bodyCount`), when somebody reported it; and how many of those nobody scanned. */
@@ -74,6 +74,11 @@ export interface ScanRouteBodyDTO {
   moon: boolean;
   orbitLs: number | null;
   radiusKm: number | null;
+  /** Planets: journal SurfaceTemperature (K) and MassEM, for the gas giant look (shared/gasGiantLook.ts). */
+  tempK?: number | null;
+  /** The temperature is EDSM's (whole kelvin): no default green from it. */
+  edsmTemp?: boolean;
+  massEM?: number | null;
   fssCr: number;
   /** Mapped value (planets), at the rate this commander would get. */
   dssCr: number | null;
@@ -144,8 +149,8 @@ export interface ScanRouteShipDTO {
 export interface ScanRouteDTO {
   addr: string;
   name: string;
-  /** Where the bodies come from: the commander's journals (own scans, then EDSM), or Spansh. */
-  source: "journal" | "spansh";
+  /** Where the bodies come from: the commander's journals (own scans, then EDSM), Spansh or EDEXO-API. */
+  source: "journal" | "spansh" | "edexo-api";
   state: "ok" | "none" | "error";
   error?: string;
   atMs: number;
@@ -164,6 +169,10 @@ export interface ScanRouteDTO {
    */
   startId: number | null;
   startShip?: boolean;
+  /** The system's main (most luminous) star: the System map tints gas giants by it (shared/gasGiantLook.ts). */
+  mainStar?: { starType: string; subclass: number | null } | null;
+  /** The system's address: a gas giant's look is seeded by "<address>:<body id>", as on the System map. */
+  systemAddress?: number;
   bodies: ScanRouteBodyDTO[];
   /** Body ids in the order to fly them, and the whole way (ls). */
   route: { order: number[]; totalLs: number };

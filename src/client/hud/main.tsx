@@ -23,9 +23,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { Settings } from "lucide-react";
 import { HUD, api, setPort } from "./core";
 import { audioOn, cueFromOverlay } from "./audio";
-import { PHONE, PRESETS, applyTheme, onThemeApplied, readOpacity, readScale, currentScreenPlace } from "./theme";
+import { PHONE, PRESETS, applyTheme, onThemeApplied, pref, readOpacity, readScale, currentScreenPlace } from "./theme";
 import { hudStore } from "./store";
-import { Panel, RELEVANT_HOLD_MS } from "./Panel";
+import { Panel, RELEVANT_HOLD_MS, relevantOn, sectionTicks } from "./Panel";
 import type { HudSection } from "./parts";
 import type { HudExoLive, HudSnapshot } from "./types";
 import { HUD_SECTION_KEYS } from "@shared/hudSections";
@@ -76,11 +76,13 @@ const electron = (): ElectronHud | undefined =>
  * read again as the window moves (free move, another monitor), written only when it changed. A window moved on its
  * screen gets its angle again (theme.ts `currentScreenPlace`), pointed at the screen's middle.
  */
-function trackTiltDepth(shell: HTMLElement | null): void {
-  if (!shell) return;
+function trackTiltDepth(shell: HTMLElement | null): () => void {
+  if (!shell) return () => {};
   let last = "";
   let place = JSON.stringify(currentScreenPlace());
   const set = () => {
+    // Only the Elite Style reads the depth and the angle (hud.css); the other styles skip the check (HUD review 2026-12-10).
+    if (pref("edexoHudType", "original") !== "elite") return;
     const depth = `${sharedTiltDepthPx(window.screen.availHeight)}px`;
     if (depth !== last) {
       last = depth;
@@ -90,11 +92,12 @@ function trackTiltDepth(shell: HTMLElement | null): void {
     const now = JSON.stringify(currentScreenPlace());
     if (now !== place) {
       place = now;
-      applyTheme();
+      applyTheme({ quiet: true });
     }
   };
   set();
-  window.setInterval(set, 1000);
+  // Called from the page's one-second clock (mount), not a timer of its own.
+  return set;
 }
 
 /* ============================================================== HUD object ================== */
@@ -102,7 +105,7 @@ HUD.SECTIONS = ORDER.slice();
 HUD.PRESETS = PRESETS;
 HUD.applyTheme = applyTheme;
 // The Elite Style's slant needs room in proportion to the window's width (theme.ts), which changes with the scale.
-window.addEventListener("resize", () => applyTheme());
+window.addEventListener("resize", () => applyTheme({ quiet: true }));
 HUD.starKind = starKind;
 HUD.readScale = readScale;
 HUD.readOpacity = readOpacity;
@@ -462,7 +465,7 @@ HUD.mount = function (names: string[] | null | undefined, opts?: { noTimers?: bo
     /* the snapshot mirror still arrives; no free move outside the app */
   }
   if (single) document.title = SECTIONS[list[0]!]!.title;
-  trackTiltDepth(shell);
+  const tiltCheck = trackTiltDepth(shell);
 
   /*
     Tell the host window how tall this overlay actually is. The window is transparent, so height it is not using
@@ -522,7 +525,17 @@ HUD.mount = function (names: string[] | null | undefined, opts?: { noTimers?: bo
   HUD.applyRelevance = () => flushSync(() => hudStore.bumpTick());
 
   let lastPrefsJson = "";
+  /*
+    The radar's last frame (renderExoLive). The state frames no longer carry the radar (server wsChannels.ts, HUD review
+    2026-12-10), so each new snapshot gets it from here; the fallback poll's snapshot still has it, and is newer.
+  */
+  let lastLive: HudExoLive | null = null;
   const render = (d: HudSnapshot) => {
+    if (d && "exoMinimap" in d) lastLive = { exoOrganicOverlay: d.exoOrganicOverlay, exoMinimap: d.exoMinimap };
+    else if (d && lastLive) {
+      d.exoOrganicOverlay = lastLive.exoOrganicOverlay;
+      d.exoMinimap = lastLive.exoMinimap;
+    }
     HUD.lastSnapshot = d;
     shell.classList.remove("shell--off");
     // The launcher's settings, mirrored: re-theme when they change (the phone's only source).
@@ -549,16 +562,17 @@ HUD.mount = function (names: string[] | null | undefined, opts?: { noTimers?: bo
 
   /*
     The radar's own frame (server: ExoLiveDTO): the two fields the radar draws, at the Status.json poll rate rather
-    than through the snapshot's coalescing window. Merged into the snapshot in place; only the tracker draws again.
+    than through the snapshot's coalescing window. Merged into a new snapshot object (hudStore.mergeLive): the tracker
+    and every section reading the overlay (Candidates' sample count) draw again, the rest keep their objects.
     Nothing before the first snapshot: there is nothing to merge into, and guessing an empty one would blank the rest.
   */
   const renderExoLive = (live: HudExoLive) => {
-    const d = HUD.lastSnapshot as HudSnapshot | null;
-    if (!d || !live) return;
-    d.exoOrganicOverlay = live.exoOrganicOverlay;
-    d.exoMinimap = live.exoMinimap;
-    if (list.indexOf("distance") === -1) return;
-    flushSync(() => hudStore.bumpLive());
+    if (live) lastLive = live;
+    if (!HUD.lastSnapshot || !live) return;
+    flushSync(() => {
+      const next = hudStore.mergeLive({ exoOrganicOverlay: live.exoOrganicOverlay, exoMinimap: live.exoMinimap });
+      if (next) HUD.lastSnapshot = next;
+    });
   };
 
   if (!o.noTimers) {
@@ -570,8 +584,24 @@ HUD.mount = function (names: string[] | null | undefined, opts?: { noTimers?: bo
     if (typeof ResizeObserver === "function") new ResizeObserver(() => requestAnimationFrame(reportHeight)).observe(shell);
     onThemeApplied(() => requestAnimationFrame(reportHeight));
     setInterval(reportHeight, typeof ResizeObserver === "function" ? 5000 : 250);
-    // Once a second: the run clock, notices leaving, and the "only when relevant" hold running out.
-    setInterval(() => hudStore.bumpTick(), 1000);
+    /*
+      Once a second, one clock for the page (HUD review 2026-12-10): the Elite Style's angle, then a redraw only when a
+      section counts something (the run clock, notices leaving, a carrier's countdown) or the "only when relevant"
+      hold may run out. Every page used to redraw each second, with nothing to count.
+    */
+    let lastMinute = Math.floor(Date.now() / 60_000);
+    // The second a count stops (a notice's 20 s up, a carrier's countdown at zero) still draws once (review 2026-12-10).
+    let tickedLast = false;
+    setInterval(() => {
+      tiltCheck();
+      const d = HUD.lastSnapshot as HudSnapshot | null;
+      const minute = Math.floor(Date.now() / 60_000);
+      const newMinute = minute !== lastMinute && list.some((n) => SECTIONS[n]?.ticks === "minute");
+      lastMinute = minute;
+      const ticking = list.some((n) => SECTIONS[n] && sectionTicks(SECTIONS[n]!, d));
+      if (newMinute || relevantOn() || ticking || tickedLast) hudStore.bumpTick();
+      tickedLast = ticking;
+    }, 1000);
   }
 
   /*
@@ -615,6 +645,9 @@ HUD.mount = function (names: string[] | null | undefined, opts?: { noTimers?: bo
         ws.onopen = () => {
           wsRetryMs = 1000;
           wsOpen = true;
+          // The server sends its radar frame with the first state frame (an empty one when it has none): the last
+          // connection's radar is not carried into this one's snapshots (review 2026-12-10).
+          lastLive = null;
           try {
             ws.send(JSON.stringify({ type: "hello", channel: "hud" }));
           } catch {

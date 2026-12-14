@@ -78,6 +78,8 @@ function Notices({ d }: { d: HudSnapshot }) {
 }
 
 export const notices: HudSection = {
+  // What it reads of the snapshot: drawn again only when one of these changed (Panel.tsx; tests/hudSectionKeys.test.tsx).
+  keys: ["notices"],
   title: "Notices",
   // Not through freshItems: a notice already in the first snapshot is not news, so nothing may be seen before it.
   initial: () => (
@@ -90,6 +92,6 @@ export const notices: HudSection = {
   relevant: (d) => freshItems(d).length > 0,
   state: (d) => (freshItems(d).length ? "ok" : null),
   render: (d) => <Notices d={d} />,
-  // Drawn again each second so a notice leaves when its twenty seconds are up.
-  ticks: true,
+  // Drawn again each second so a notice leaves when its twenty seconds are up: only while one is showing.
+  ticks: (d) => freshItems(d).length > 0,
 };

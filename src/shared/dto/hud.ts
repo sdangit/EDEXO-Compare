@@ -5,7 +5,11 @@ import type { RuleHit } from "../customBodyRules.js";
 export interface ExoOrganicOverlayDTO {
   visible: boolean;
   phase: "tracking" | "celebrate";
-  celebrationRemainSec: number;
+  /**
+   * When the completion banner hides (epoch ms), null while tracking. The HUD counts down to it itself: a seconds
+   * count here changed the radar frame every second for the banner's minute (plan-1.4.6 §88a item 8).
+   */
+  celebrationUntilMs: number | null;
   speciesDisplay: string;
   minSampleDistanceM: number;
   distToFirstM: number | null;
@@ -232,6 +236,8 @@ export interface RouteAheadHopDTO {
   likelyFirstFootfall: boolean | null;
   /** When `likelyFirstFootfall` is null: why — "Waiting for EDSM", "EDSM rate limit — will retry"… */
   firstFootfallNote?: string | null;
+  /** Who settled `likelyFirstFootfall` (EDEXO-API, EDSM, or his own journals); null while unknown. */
+  firstFootfallBy?: "edexo-api" | "edsm" | "journal" | null;
 }
 
 /** Live ship fuel from `Status.json` + jump calibration from merged `Loadout` / `FSDJump`. */
