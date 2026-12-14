@@ -14,7 +14,7 @@ export interface Layout {
   h: number;
   /** What is drawn in the header (cards, pills, borders, runs of bare text). */
   taken: Rect[];
-  /** The runs of bare text among them: shaded with a soft shadow, not a box (they have no box of their own). */
+  /** The runs of bare text among them (they have no box of their own; their dark edge is CSS, header.css). */
   text?: Rect[];
 }
 

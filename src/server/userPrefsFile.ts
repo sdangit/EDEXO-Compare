@@ -32,6 +32,10 @@ export function persistUserPreferences(store: GameStateStore, file: string): voi
           edsmAutoFetchEnabled: store.edsmAutoFetchEnabled,
           canonnUploadEnabled: store.canonnUploadEnabled,
           eddnUploadEnabled: store.eddnUploadEnabled,
+          edexoApiUploadEnabled: store.edexoApiUploadEnabled,
+          lookupBackupEnabled: store.lookupBackupEnabled,
+          lookupMode: store.lookupMode,
+          contributePromptAnsweredIn: store.contributePromptAnsweredIn,
           edsmUploadEnabled: store.edsmUploadEnabled,
           edsmLiveUploadEnabled: store.edsmLiveUploadEnabled,
           statusPollMs: store.statusPollMs,
@@ -39,6 +43,7 @@ export function persistUserPreferences(store: GameStateStore, file: string): voi
           minimapRadiusM: store.minimapRadiusM,
           hudPrefs: store.hudPrefs,
           photoStamp: store.photoStamp,
+          systemCardChips: store.systemCardChips,
           trackedAchievementId: store.trackedAchievementId,
         },
         null,
@@ -66,6 +71,13 @@ export type PersistedUserPrefs = {
   edsmAutoFetchEnabled?: boolean;
   canonnUploadEnabled?: boolean;
   eddnUploadEnabled?: boolean;
+  edexoApiUploadEnabled?: boolean;
+  lookupBackupEnabled?: boolean;
+  /** Options' choice of three (2026-12-11); a file with only `lookupBackupEnabled` is read through that. */
+  lookupMode?: string;
+  /** The version the share question was answered in (2026-12-10); `contributePromptAnswered` is the older flag. */
+  contributePromptAnsweredIn?: string | null;
+  contributePromptAnswered?: boolean;
   edsmUploadEnabled?: boolean;
   edsmLiveUploadEnabled?: boolean;
   statusPollMs?: number;
@@ -73,12 +85,14 @@ export type PersistedUserPrefs = {
   minimapRadiusM?: number;
   hudPrefs?: unknown;
   photoStamp?: Partial<PhotoStampPrefs>;
+  systemCardChips?: unknown;
   trackedAchievementId?: string | null;
 };
 
 export function applyPersistedUserPrefs(store: GameStateStore, j: PersistedUserPrefs): void {
   if (j.hudPrefs && typeof j.hudPrefs === "object") store.setHudPrefs(j.hudPrefs);
   if (j.photoStamp && typeof j.photoStamp === "object") store.setPhotoStamp(j.photoStamp);
+  if (j.systemCardChips && typeof j.systemCardChips === "object") store.setSystemCardChips(j.systemCardChips);
   if (typeof j.trackedAchievementId === "string") store.setTrackedAchievement(j.trackedAchievementId);
   if (typeof j.statusPollMs === "number" || typeof j.journalPollMs === "number") {
     // Read back through the same clamp that wrote them: a hand-edited settings file is the case
@@ -117,6 +131,13 @@ export function applyPersistedUserPrefs(store: GameStateStore, j: PersistedUserP
   // the switch is the whole consent — so a settings file that says on means the commander said on.
   if (j.canonnUploadEnabled === true) store.setCanonnUploadEnabled(true);
   if (j.eddnUploadEnabled === true) store.setEddnUploadEnabled(true);
+  if (j.edexoApiUploadEnabled === true) store.setEdexoApiUploadEnabled(true);
+  // On by default (owner 2026-12-10): only an explicit false turns the backup off.
+  if (j.lookupMode === "api-then-others" || j.lookupMode === "api-only" || j.lookupMode === "others-only") store.setLookupMode(j.lookupMode);
+  else if (j.lookupBackupEnabled === false) store.setLookupBackupEnabled(false);
+  if (typeof j.contributePromptAnsweredIn === "string") store.setContributePromptAnsweredIn(j.contributePromptAnsweredIn);
+  // The flag from before it was asked once per update: answered in an earlier version, so a new one asks again.
+  else if (j.contributePromptAnswered === true) store.setContributePromptAnsweredIn("before 1.4.6");
   if (j.edsmUploadEnabled === true) store.setEdsmUploadEnabled(true);
   // Only meaningful with the upload on; a settings file saying otherwise is a file that was edited.
   if (j.edsmLiveUploadEnabled === true && store.edsmUploadEnabled) store.setEdsmLiveUploadEnabled(true);

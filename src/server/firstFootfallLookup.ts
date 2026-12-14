@@ -36,6 +36,8 @@
  * in its default colour, and the next snapshot after the reply carries the verdict.
  */
 import { EDSM_USER_AGENT } from "./edsmSystemHydration.js";
+import { edexoApiKnownNames } from "./edexoApiReads.js";
+import { edexoApiFirst, otherLookupsAllowed } from "./lookupPolicy.js";
 
 const EDSM_SYSTEMS_URL = "https://www.edsm.net/api-v1/systems";
 
@@ -64,14 +66,21 @@ const MIN_REQUEST_GAP_MS = 5_000;
 /** After EDSM says HTTP 429, wait this long before asking again. */
 export const RATE_LIMIT_BACKOFF_MS = 60_000;
 
+/**
+ * Who settled a verdict (owner 2026-12-12: "add who answered to the HUD discovered verdict"): EDEXO-API or EDSM, or
+ * the commander's own journals (he has been there). Shown beside Discovered / Undiscovered and in the arrows' titles.
+ */
+export type FirstFootfallBy = "edexo-api" | "edsm" | "journal";
+
 /** Why a name has no verdict. The HUD shows the arrow grey for all of them (owner, 2026-09-24). */
 export type LookupFailure = "rate-limit" | "http" | "network" | "bad-response";
 
-const FAILURE_NOTE: Record<LookupFailure, string> = {
-  "rate-limit": "EDSM rate limit — will retry",
-  http: "EDSM answered with an error — will retry",
-  network: "Could not reach EDSM — will retry",
-  "bad-response": "EDSM sent an unexpected reply — will retry",
+/** The service in the notes: EDEXO-API while it is online (owner 2026-12-10, lookupPolicy.ts), else EDSM. */
+const FAILURE_NOTE: Record<LookupFailure, (who: string) => string> = {
+  "rate-limit": (who) => `${who} rate limit — will retry`,
+  http: (who) => `${who} answered with an error — will retry`,
+  network: (who) => `Could not reach ${who} — will retry`,
+  "bad-response": (who) => `${who} sent an unexpected reply — will retry`,
 };
 
 export interface FirstFootfallDeps {
@@ -80,6 +89,8 @@ export interface FirstFootfallDeps {
   /** Seam for tests. Defaults to `fetch`. */
   fetchImpl?: typeof fetch;
   now?: () => number;
+  /** Seam for tests: EDEXO-API's known names (edexoApiReads). */
+  edexoApiKnown?: (names: string[]) => Promise<Map<string, boolean> | undefined>;
 }
 
 const key = (name: string) => name.trim().toLowerCase();
@@ -87,6 +98,8 @@ const key = (name: string) => name.trim().toLowerCase();
 export class FirstFootfallLookup {
   /** name → EDSM has a record. Absent means "not asked yet or still in flight". */
   private readonly known = new Map<string, boolean>();
+  /** name → which service gave that answer. */
+  private readonly by = new Map<string, "edexo-api" | "edsm">();
   private readonly pending = new Set<string>();
   /**
    * `-Infinity` so the first request is never held back.
@@ -117,6 +130,14 @@ export class FirstFootfallLookup {
     return hit === undefined ? null : !hit;
   }
 
+  /** Who settled `verdict(name)`, or null while it is unknown. */
+  answeredBy(systemName: string): FirstFootfallBy | null {
+    const name = systemName?.trim();
+    if (!name) return null;
+    if (this.deps.hasVisited(name)) return "journal";
+    return this.known.has(key(name)) ? (this.by.get(key(name)) ?? null) : null;
+  }
+
   /**
    * Why a system has no verdict, for the arrow's tooltip — or null when it has one.
    *
@@ -130,7 +151,8 @@ export class FirstFootfallLookup {
     const name = systemName?.trim();
     if (!name) return null;
     const failure = this.failures.get(key(name));
-    return failure ? FAILURE_NOTE[failure] : "Waiting for EDSM";
+    const who = edexoApiFirst("known") ? "EDEXO-API" : "EDSM";
+    return failure ? FAILURE_NOTE[failure](who) : `Waiting for ${who}`;
   }
 
   /** Queue whatever is still unanswered, and send one request for the lot. Never throws. */
@@ -156,6 +178,29 @@ export class FirstFootfallLookup {
     if (now < this.backoffUntil) return;
     this.inFlight = true;
     this.lastRequestAt = now;
+    /*
+      EDEXO-API first while it is online (owner 2026-12-10: "users can only send data and have other API services as
+      backup, if enabled"): one request for every name waiting; EDSM only when it can't be asked and Options allows.
+    */
+    if (edexoApiFirst("known")) {
+      const all = [...this.pending];
+      const known = await (this.deps.edexoApiKnown ?? edexoApiKnownNames)(all).catch(() => undefined);
+      if (known) {
+        for (const n of all) {
+          this.known.set(key(n), known.get(n) === true);
+          this.by.set(key(n), "edexo-api");
+          this.pending.delete(key(n));
+          this.failures.delete(key(n));
+        }
+        this.inFlight = false;
+        return;
+      }
+      if (!otherLookupsAllowed("known")) {
+        for (const n of all) this.failures.set(key(n), "network");
+        this.inFlight = false;
+        return;
+      }
+    }
     const batch = [...this.pending].slice(0, MAX_NAMES_PER_REQUEST);
     const fail = (why: LookupFailure) => {
       for (const n of batch) this.failures.set(key(n), why);
@@ -205,6 +250,7 @@ export class FirstFootfallLookup {
       */
       for (const n of batch) {
         this.known.set(key(n), returned.has(key(n)));
+        this.by.set(key(n), "edsm");
         this.pending.delete(key(n));
         this.failures.delete(key(n));
       }

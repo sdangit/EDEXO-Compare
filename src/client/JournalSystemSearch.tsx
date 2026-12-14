@@ -1,6 +1,7 @@
 /**
  * The header's system search over the journals and Spansh. Split out of HeaderBar.tsx (code review D, 2026-09-27).
  */
+import { lookupSourceName, primaryLookupName } from "@shared/lookupSource";
 import { CopySystemButton } from "./CopySystemButton";
 import { InlineSpinner } from "./SharedModals";
 import { bodyPartOfQuery, ownerFirst } from "./systemSearchMatch";
@@ -11,6 +12,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Tooltip } from "./ui/Tooltip";
 import { sendJson } from "./http";
 import { useLazyList } from "./useLazyList";
+import { Search } from "lucide-react";
+import { useWindowKey } from "./windowKeys";
 
 /**
  * The header's system search: the journals first, Spansh as you type (owner, 2026-09-25).
@@ -32,19 +35,49 @@ const SEARCH_FIELDS = [
   "journalBoot",
   "remoteView",
   "viewingSystemAddress",
+  "lookups",
 ] as const;
 
 /** Re-rendered when the systems or the viewed system change, not on every push (snapSlice.ts). */
 export const JournalSystemSearch = memoOnSnapSlice(SEARCH_FIELDS, function JournalSystemSearch({
   snap,
   onGoToBioBody,
+  collapsible = false,
 }: {
   snap: SnapSlice<(typeof SEARCH_FIELDS)[number]>;
   onGoToBioBody?: (bodyKey: string) => void;
+  /**
+   * The header's search (plan-1.4.6 §92, owner 2026-12-10: "Search bar hidden behind a magnifying glass icon that needs
+   * to be clicked to show it"): a magnifier until it is clicked or the window key ("/" by default, the launcher's key
+   * binds) is pressed; Escape, a click outside with nothing typed, or a chosen system closes the field again. The
+   * "Return to commander" button and the Spansh line stay beside the magnifier.
+   */
+  collapsible?: boolean;
 }) {
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState(!collapsible);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  // Closed from the keyboard (Escape, a pick): the focus goes back to the magnifier, not to the page (review 2026-12-10).
+  const toggleRef = useRef<HTMLButtonElement | null>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (shown || !refocus.current) return;
+    refocus.current = false;
+    toggleRef.current?.focus();
+  }, [shown]);
+  const showField = () => {
+    setShown(true);
+    // Focused once it is in the page (the effect below), or now when it already is.
+    inputRef.current?.focus();
+  };
+  const searchKey = useWindowKey("searchOpen", "/", () => {
+    if (collapsible || inputRef.current) showField();
+  });
+  useEffect(() => {
+    if (shown && collapsible) inputRef.current?.focus();
+  }, [shown, collapsible]);
   // Not in the live state (server/wsChannels.ts APP_LAZY): fetched when the search opens, again when it changes.
   const fetchedSystems = useLazyList<JournalSystemInfo>(
     "/api/journal-systems",
@@ -58,7 +91,11 @@ export const JournalSystemSearch = memoOnSnapSlice(SEARCH_FIELDS, function Journ
     busy: boolean;
     hits: JournalSystemInfo[];
     error: string | null;
+    /** Who answered the search (owner 2026-12-10: "Lookups should show EDEXO-API"). */
+    source?: "edexo-api" | "spansh";
   }>({ q: "", busy: false, hits: [], error: null });
+  // Who look-ups go to now: EDEXO-API while it is online, else Spansh (server/lookupPolicy.ts).
+  const primary = primaryLookupName(snap.lookups);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   /** A pasted body name: its tab opens once the chosen system's bodies are in. */
   const [pendingBody, setPendingBody] = useState<{ name: string; at: number } | null>(null);
@@ -66,14 +103,18 @@ export const JournalSystemSearch = memoOnSnapSlice(SEARCH_FIELDS, function Journ
   const journalLoading = snap.journalBoot != null;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open && !(collapsible && shown)) return;
     const onDoc = (ev: MouseEvent) => {
       const el = wrapRef.current;
-      if (el && ev.target instanceof Node && !el.contains(ev.target)) setOpen(false);
+      if (el && ev.target instanceof Node && !el.contains(ev.target)) {
+        setOpen(false);
+        // A half-typed name keeps the field open; an empty one goes back behind the magnifier.
+        if (collapsible && !inputRef.current?.value) setShown(false);
+      }
     };
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
-  }, [open]);
+  }, [open, collapsible, shown]);
 
   const typed = query.trim();
   const q = typed.toLowerCase();
@@ -124,9 +165,10 @@ export const JournalSystemSearch = memoOnSnapSlice(SEARCH_FIELDS, function Journ
           const j = (await r.json().catch(() => null)) as {
             systems?: JournalSystemInfo[];
             error?: string;
+            source?: "edexo-api" | "spansh";
           } | null;
           if (!r.ok) throw new Error(j?.error || r.statusText);
-          if (live) setRemote({ q: typed, busy: false, hits: j?.systems ?? [], error: null });
+          if (live) setRemote({ q: typed, busy: false, hits: j?.systems ?? [], error: null, source: j?.source });
         } catch (e) {
           if (live) {
             setRemote({ q: typed, busy: false, hits: [], error: e instanceof Error ? e.message : String(e) });
@@ -174,28 +216,55 @@ export const JournalSystemSearch = memoOnSnapSlice(SEARCH_FIELDS, function Journ
     })();
     setQuery("");
     setOpen(false);
+    if (collapsible) {
+      refocus.current = !!wrapRef.current?.contains(document.activeElement);
+      setShown(false);
+    }
   };
 
   const rv = snap.remoteView ?? null;
+  const keyHint = searchKey ? ` (${searchKey.replace(/Control/g, "Ctrl").replace(/\+/g, " + ")})` : "";
 
   return (
-    <div className="journal-system-search" ref={wrapRef}>
-      <input
-        type="search"
-        className="journal-system-search-input"
-        autoComplete="off"
-        placeholder={journalLoading ? "Loading journals…" : "Search or paste a system name…"}
-        value={query}
-        disabled={journalLoading}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setOpen(true);
-        }}
-        onFocus={() => !journalLoading && setOpen(true)}
-        aria-label="Search systems in your journals and on Spansh"
-        aria-expanded={open}
-        aria-controls="journal-system-search-results"
-      />
+    <div className={"journal-system-search" + (shown ? "" : " journal-system-search--closed")} ref={wrapRef}>
+      {shown ? (
+        <input
+          ref={inputRef}
+          type="search"
+          className="journal-system-search-input"
+          autoComplete="off"
+          placeholder={journalLoading ? "Loading journals…" : "Search or paste a system name…"}
+          value={query}
+          disabled={journalLoading}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setOpen(true);
+          }}
+          onFocus={() => !journalLoading && setOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || !collapsible) return;
+            e.preventDefault();
+            setQuery("");
+            setOpen(false);
+            refocus.current = true;
+            setShown(false);
+          }}
+          aria-label={`Search systems in your journals and on ${primary}`}
+          aria-expanded={open}
+          aria-controls="journal-system-search-results"
+        />
+      ) : (
+        <button
+          type="button"
+          ref={toggleRef}
+          className="journal-system-search-toggle"
+          onClick={showField}
+          title={`Search systems in your journals and on ${primary}` + keyHint}
+          aria-label={"Search systems" + keyHint}
+        >
+          <Search size={16} strokeWidth={2.4} aria-hidden />
+        </button>
+      )}
       {(snap.viewingSystemAddress != null || rv) && !journalLoading ? (
         <div className="journal-system-view-actions">
           {snap.viewingSystemAddress != null ? (
@@ -211,16 +280,22 @@ export const JournalSystemSearch = memoOnSnapSlice(SEARCH_FIELDS, function Journ
           {/* A looked-up system: say where its bodies came from, or why there are none. */}
           {rv?.state === "loading" ? (
             <span className="journal-system-remote dim">
-              <InlineSpinner /> Fetching {rv.starSystem} from Spansh…
+              <InlineSpinner /> Fetching {rv.starSystem} from {primary}…
             </span>
           ) : rv?.state === "error" ? (
             <span className="journal-system-remote journal-system-remote--error">
               {rv.starSystem}: {rv.error ?? "could not be fetched."}
             </span>
           ) : rv?.state === "ready" ? (
-            <Tooltip text="Not from your journals: bodies, signals and logged species from Spansh, kept 30 days. Species other commanders logged are marked; the rest is the app’s prediction.">
+            <Tooltip
+              text={
+                rv.source === "edexo-api"
+                  ? "Not from your journals: bodies, signals and genera from EDEXO-API, kept 30 days. The species are the app’s prediction."
+                  : "Not from your journals: bodies, signals and logged species from Spansh, kept 30 days. Species other commanders logged are marked; the rest is the app’s prediction."
+              }
+            >
               <span className="journal-system-remote dim">
-                From Spansh · {rv.bioBodyCount ?? 0} bio {(rv.bioBodyCount ?? 0) === 1 ? "body" : "bodies"} of{" "}
+                From {lookupSourceName(rv.source)} · {rv.bioBodyCount ?? 0} bio {(rv.bioBodyCount ?? 0) === 1 ? "body" : "bodies"} of{" "}
                 {rv.bodyCount ?? 0}
                 {rv.fetchedAt ? ` · fetched ${rv.fetchedAt.slice(0, 10)}` : ""}
               </span>
@@ -228,7 +303,7 @@ export const JournalSystemSearch = memoOnSnapSlice(SEARCH_FIELDS, function Journ
           ) : null}
         </div>
       ) : null}
-      {open && !journalLoading ? (
+      {shown && open && !journalLoading ? (
         <ul
           className="journal-system-search-results"
           id="journal-system-search-results"
@@ -267,30 +342,30 @@ export const JournalSystemSearch = memoOnSnapSlice(SEARCH_FIELDS, function Journ
                   <span className="journal-system-search-body">→ {bodyPartOfQuery(typed, s.starSystem)}</span>
                 ) : null}
                 <span className="journal-system-search-addr dim tab">{s.systemAddress}</span>
-                <span className="journal-system-search-edsm-badge dim">Spansh</span>
+                <span className="journal-system-search-edsm-badge dim">{lookupSourceName(remote.source)}</span>
               </button>
               <CopySystemButton system={s.starSystem} />
             </li>
           ))}
           {typed.length >= 3 && (remote.busy || !searched) ? (
             <li className="journal-system-search-empty dim">
-              <InlineSpinner /> Searching Spansh…
+              <InlineSpinner /> Searching {primary}…
             </li>
           ) : null}
           {searched && !remote.busy && remote.error ? (
             <li className="journal-system-search-empty">
-              Spansh could not be searched ({remote.error}).
+              {primary} could not be searched ({remote.error}).
               {filtered.length === 0 ? ` “${typed}” is not in your journals.` : ""}
             </li>
           ) : null}
           {searched && !remote.busy && !remote.error && filtered.length === 0 && spanshHits.length === 0 ? (
             <li className="journal-system-search-empty dim">
-              “{typed}” is not in your journals or on Spansh.
+              “{typed}” is not in your journals or on {lookupSourceName(remote.source ?? snap.lookups?.primary)}.
             </li>
           ) : null}
           {typed.length > 0 && typed.length < 3 && filtered.length === 0 ? (
             <li className="journal-system-search-empty dim">
-              Not in your journals — type 3 letters or more to search Spansh.
+              Not in your journals — type 3 letters or more to search {primary}.
             </li>
           ) : null}
         </ul>

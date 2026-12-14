@@ -1,0 +1,189 @@
+/**
+ * The Engineering tab's fetches: the data once per window (it is the same for everyone), the commander's state again
+ * whenever the snapshot's `engineeringRev` moves, and the shopping list (saved on the PC).
+ */
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import type { EngData, EngReply } from "./engData";
+import { sendJson } from "../http";
+
+let dataOnce: Promise<EngData> | null = null;
+function loadData(): Promise<EngData> {
+  dataOnce ??= fetch("/api/engineering/data")
+    .then(async (r) => {
+      if (!r.ok) throw new Error(`Engineering data (${r.status})`);
+      return (await r.json()) as EngData;
+    })
+    .catch((e) => {
+      dataOnce = null;
+      throw e;
+    });
+  return dataOnce;
+}
+
+export function useEngData(): { data: EngData | null; error: string | null } {
+  const [data, setData] = useState<EngData | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    loadData()
+      .then((d) => alive && setData(d))
+      .catch((e: unknown) => alive && setError(e instanceof Error ? e.message : String(e)));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return { data, error };
+}
+
+export function useEngState(rev: number | undefined): { reply: EngReply | null; error: string | null } {
+  const [reply, setReply] = useState<EngReply | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const asked = useRef(-1);
+  useEffect(() => {
+    const r = rev ?? 0;
+    if (asked.current === r && reply) return;
+    asked.current = r;
+    let alive = true;
+    // A burst of lines (a login) moves the counter many times: ask once it settles.
+    const t = window.setTimeout(() => {
+      fetch("/api/engineering")
+        .then(async (res) => {
+          if (!res.ok) throw new Error(`Engineering (${res.status})`);
+          return (await res.json()) as EngReply;
+        })
+        .then((j) => {
+          if (alive) {
+            setReply(j);
+            setError(null);
+          }
+        })
+        .catch((e: unknown) => alive && setError(e instanceof Error ? e.message : String(e)));
+    }, reply ? 600 : 0);
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- asked again on the counter only
+  }, [rev]);
+  return { reply, error };
+}
+
+export interface ListItem {
+  kind: "blueprint" | "effect" | "synthesis" | "broker" | "onfoot";
+  ref: string;
+  mtype?: string;
+  from?: number;
+  to?: number;
+  /** How far grade `from` is done (0–1), from a fitted module: the rest of it is counted. */
+  quality?: number;
+  qty: number;
+  label: string;
+  /** The EDSY build it came from (Plan from EDSY): reading the build again replaces its items. */
+  plan?: string;
+}
+
+/**
+ * One line on the list: the same thing from the same start to the same end (Fable review K4: two modules to the same
+ * grade from different grades are two lines, or the lower one's first grades are never counted).
+ */
+export function sameItem(a: ListItem, b: ListItem): boolean {
+  return (
+    a.kind === b.kind &&
+    a.ref === b.ref &&
+    (a.mtype ?? "") === (b.mtype ?? "") &&
+    (a.from ?? 0) === (b.from ?? 0) &&
+    (a.to ?? 0) === (b.to ?? 0) &&
+    // The PC keeps quality to three decimals.
+    Math.abs((a.quality ?? 1) - (b.quality ?? 1)) < 0.0015 &&
+    (a.plan ?? "") === (b.plan ?? "")
+  );
+}
+
+/** Items into a list: equal ones add up; with `plan`, that plan's earlier items go first (a build read again). */
+export function mergeItems(cur: readonly ListItem[], its: readonly ListItem[], plan?: string): ListItem[] {
+  let next = plan ? cur.filter((x) => x.plan !== plan) : [...cur];
+  for (const it of its) {
+    const i = next.findIndex((x) => sameItem(x, it));
+    next = i >= 0 ? next.map((x, k) => (k === i ? { ...x, qty: x.qty + it.qty } : x)) : [...next, it];
+  }
+  return next;
+}
+
+export function useShoppingList(canSave: boolean) {
+  const [items, setItems] = useState<ListItem[]>([]);
+  // Saved only once the list on the PC was read: a failed read must not let the next "+ List" write a one-item list
+  // over the file (Fable review 2026-12-13).
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/engineering/list")
+      .then(async (r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        return (await r.json()) as { items?: ListItem[] };
+      })
+      .then((j) => {
+        if (!alive) return;
+        setItems(Array.isArray(j.items) ? j.items : []);
+        setLoaded(true);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const writable = canSave && loaded;
+  const put = useCallback((next: ListItem[]) => void sendJson("/api/engineering/list", { items: next }, { method: "PUT" }).catch(() => {}), []);
+  const save = useCallback(
+    (next: ListItem[]) => {
+      setItems(next);
+      if (writable) put(next);
+    },
+    [writable, put],
+  );
+  const add = useCallback(
+    (it: ListItem) => {
+      setItems((cur) => {
+        const next = mergeItems(cur, [it]);
+        if (writable) put(next);
+        return next;
+      });
+    },
+    [writable, put],
+  );
+  /** A plan from EDSY: its earlier items replaced, one save, so no earlier request can land after the last. */
+  const addMany = useCallback(
+    (its: readonly ListItem[], plan?: string) => {
+      setItems((cur) => {
+        const next = mergeItems(cur, its, plan);
+        if (writable) put(next);
+        return next;
+      });
+    },
+    [writable, put],
+  );
+  /** Every line equal to `it` off the list ("On the list ✓ · remove"). */
+  const remove = useCallback(
+    (it: ListItem) => {
+      setItems((cur) => {
+        const next = cur.filter((x) => !sameItem(x, it));
+        if (writable) put(next);
+        return next;
+      });
+    },
+    [writable, put],
+  );
+  return { items, save, add, addMany, remove, loaded };
+}
+
+/**
+ * The shopping list for every view's "Add to shopping list" (Fable review E6: a button that says afterwards that the
+ * thing is on the list, and takes it off again).
+ */
+export interface ListApi {
+  items: readonly ListItem[];
+  canSave: boolean;
+  add: (it: ListItem) => void;
+  remove: (it: ListItem) => void;
+}
+export const ListContext = createContext<ListApi | null>(null);
+export const useListApi = (): ListApi | null => useContext(ListContext);

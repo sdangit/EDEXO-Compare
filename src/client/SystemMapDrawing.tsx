@@ -2,21 +2,30 @@
  * The system map drawing: the layout from `systemMapLayout.ts`, drawn to look like the game's map
  * (owner, 2026-09-27). No rendered planets or backdrops — a schematic with the game's language:
  * - stars coloured and sized by class, the class letter inside, their full class under the name;
- * - planets and moons tinted by type with the type letter inside (I, RI, HMC…);
+ * - planets and moons tinted by type with a placeholder picture inside (snowflake for ice, a rock for rocky, half of
+ *   each for rocky ice, stacked ingots for metal, leaf / drop / NH3 molecule for Earth-like / water / ammonia worlds;
+ *   systemMapGlyphs.tsx), else the type letter;
  * - a **full ring = atmosphere**, a **⅔ arc = landable** (the game's two blue marks);
  * - a badge with the biological signal count, orange with ×5 when first footfall pays;
  * - ▼ where the ship is, the planet's rings, and a faint grid behind it all;
- * - a green ring on a green gas giant: solid when confirmed or catalogued, dashed for a guess.
+ * - a green ring on a green gas giant: solid when confirmed or catalogued, dashed for a guess;
+ * - gas giants drawn with their predicted look (owner, 2026-12-07): colours from the cloud ladder and the palette
+ *   fitted on his photos, tinted by the system's main star (shared/gasGiantLook.ts); the belt pattern is
+ *   illustrative, seeded per body.
  *
  * Every colour and stroke is an SVG attribute, never a CSS class: the snapshot camera clones the
  * SVG without its stylesheet, and a class-only stroke is why snapshots used to lose every line.
  */
+import { useEffect, useState } from "react";
 import type { SystemMapBodyDetailDTO, SystemMapSnapshot } from "@shared/types";
 import { RECORD_GOLD } from "./noticesClient";
 import { MARK_PAD, NAME_FONT, type MapItem, type MapLayout, type StarClassKey } from "./systemMapLayout";
 import { atmosphereRingColor } from "./planetDisplayUtils";
 import { greenGiantLabel, type GreenGiantVerdict } from "@shared/greenGasGiant";
 import { isGiantStarType, starTypeLabel } from "@shared/starTypeNames";
+import { BodyGlyph, bodyGlyphOf, GLYPH_MIN_R } from "./systemMapGlyphs";
+import { RingBack, RingFront, ringBands, ringWords } from "./systemMapRings";
+import { brightestStar, gasGiantStripes, predictGasGiantLook, renderGasGiantDisc, rgbCss, type GasGiantLook } from "@shared/gasGiantLook";
 
 /** The game's blue for the landable arc (and the atmosphere ring when its gas has no colour). */
 export const MAP_BLUE = "#4aa3ff";
@@ -115,6 +124,11 @@ export function SystemMapDefs() {
       <radialGradient id="smStarGlow" cx="50%" cy="50%" r="50%">
         <stop offset="55%" stopColor="#ffffff" stopOpacity="0.28" />
         <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
+      </radialGradient>
+      {/* The limb of a drawn gas giant: clear in the middle, darker to the edge (the same in every map). */}
+      <radialGradient id="smGasLimb" cx="50%" cy="50%" r="50%">
+        <stop offset="62%" stopColor="#000000" stopOpacity="0" />
+        <stop offset="100%" stopColor="#000000" stopOpacity="0.55" />
       </radialGradient>
       <pattern id="smGrid" width="40" height="40" patternUnits="userSpaceOnUse">
         <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#5a7aa8" strokeOpacity="0.16" strokeWidth="1" />
@@ -228,8 +242,17 @@ export function itemTitle(it: MapItem, det: SystemMapBodyDetailDTO | undefined):
     parts.push(
       `${bio} biological signal${bio === 1 ? "" : "s"}${n.firstFootfallX5 ? ", first footfall ×5" : ""}`,
     );
-  if ((n.rings ?? 0) > 0) parts.push(`${n.rings} ring${n.rings === 1 ? "" : "s"}`);
+  if ((n.rings ?? 0) > 0) parts.push(ringWords(det?.ringList, n.rings ?? 0));
   if (det?.green) parts.push(greenGiantLabel(det.green));
+  const look = it.starClass ? null : lookOf(det, null);
+  if (look)
+    parts.push(
+      look.nudge === "always" && look.nudgeRangeK
+        ? `drawn as predicted (its clouds use a hidden temperature of ${look.nudgeRangeK[0]}-${Math.round(look.nudgeRangeK[1])} K; the middle is shown; belt pattern generated)`
+        : look.greenStop != null
+          ? `drawn as predicted: cloud layer ${look.greenStop + 1} sits exactly on a colour border and keeps the default green (belt pattern generated)`
+          : "drawn as predicted (cloud layers from its temperature and density; belt pattern generated)",
+    );
   if (n.youAreHere) parts.push("you are here");
   return parts.join(" — ");
 }
@@ -258,6 +281,7 @@ export function SystemMapDrawing({
 }) {
   const lit = (ids: number[]) => chain != null && chain.size > 0 && ids.some((id) => chain.has(id));
   const sorted = [...layout.lines].sort((a, b) => Number(lit(a.ids)) - Number(lit(b.ids)));
+  const mainStar = mainStarOf(map);
   return (
     <>
       <g>
@@ -289,11 +313,131 @@ export function SystemMapDrawing({
           dim={dimmed?.(it) ?? false}
           selected={selectedId != null && it.id === selectedId}
           record={recordIds?.has(it.id) === true}
+          mainStar={mainStar}
           onSelect={onSelect}
           onHover={onHover}
         />
       ))}
     </>
+  );
+}
+
+type MainStar = { starType: string; subclass: number | null } | null;
+
+/**
+ * The system's main star for the System map's tint: the brightest (radius² × T⁴, shared/gasGiantLook.ts brightestStar),
+ * the same star the scan route and the photo alerts take.
+ */
+export function mainStarOf(map: SystemMapSnapshot): MainStar {
+  const stars = Object.values(map.detailsByBodyId).filter((d): d is SystemMapBodyDetailDTO => !!d?.isStar && !!d.starType);
+  const best = brightestStar(stars);
+  if (!best?.starType) return null;
+  const m = /^[A-Z]+[a-z]*\s*(\d)/.exec(best.fullSpectralNotation ?? "");
+  return { starType: best.starType, subclass: m ? Number(m[1]) : null };
+}
+
+/** The predicted look of a gas giant on the map, or null for every other body. */
+function lookOf(det: SystemMapBodyDetailDTO | undefined, mainStar: MainStar): GasGiantLook | null {
+  if (!det || det.isStar || det.isInferredPlaceholder) return null;
+  return predictGasGiantLook({
+    planetClass: det.planetClass,
+    surfaceTempK: det.surfaceTemperature,
+    massEM: det.massEM,
+    radiusM: det.radius,
+    mainStar,
+    seed: det.bodyKey || det.bodyName,
+    tempPrecise: !det.edsmTemp,
+  });
+}
+
+/** Generated disc pictures, by body + tint + size: drawn once, reused on every render. */
+const discUrlCache = new Map<string, string | null>();
+
+/**
+ * Can this page draw a disc picture? A page with a document, not jsdom (tests: its canvas only logs "not
+ * implemented"; they get the stripes). The check used to be OffscreenCanvas, which the picture does not use: a browser
+ * without it (an older phone) got stripes for nothing (review 2026-12-10).
+ */
+function canDrawDisc(): boolean {
+  return typeof document !== "undefined" && !(typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent));
+}
+
+/** The cache key: the whole look (review 2026-12-10: the green stop and the class III tail were not in it) + size. */
+const discKey = (look: GasGiantLook, px: number) => `${JSON.stringify(look)}|${px}`;
+
+/**
+ * The generated picture of a gas giant (shared/gasGiantLook.ts renderGasGiantDisc: bands, eddies, storms, the
+ * default green of a rung on a crack) as a PNG data URL, or null where no canvas can draw. `px`: the picture's side in
+ * pixels. About 30 ms the first time at 96 px: called after paint (GasGiantDisc), never in a render.
+ */
+function gasGiantDiscUrl(look: GasGiantLook, px: number, key = discKey(look, px)): string | null {
+  if (!canDrawDisc()) return null;
+  const hit = discUrlCache.get(key);
+  if (hit !== undefined) return hit;
+  let url: string | null = null;
+  const canvas = document.createElement("canvas");
+  canvas.width = px;
+  canvas.height = px;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const img = ctx.createImageData(px, px);
+    img.data.set(renderGasGiantDisc(look, px));
+    ctx.putImageData(img, 0, 0);
+    url = canvas.toDataURL("image/png");
+  }
+  // The oldest picture out, not all of them (review 2026-12-11 C3: a clear left every disc on screen as stripes).
+  if (discUrlCache.size >= 400) discUrlCache.delete(discUrlCache.keys().next().value!);
+  discUrlCache.set(key, url);
+  return url;
+}
+
+/**
+ * The disc of a gas giant in its predicted look: the generated picture where a canvas can draw it; otherwise
+ * horizontal stripes cut to the circle (each a chord, no clip path, so snapshots keep the colours as SVG attributes)
+ * with a darker limb on top.
+ */
+function GasGiantDisc({ look, cx, cy, r }: { look: GasGiantLook; cx: number; cy: number; r: number }) {
+  const px = Math.max(24, Math.min(96, Math.ceil(r * 4)));
+  const key = discKey(look, px);
+  const cached = discUrlCache.get(key);
+  // A picture not drawn yet: the stripes now, the picture in its own task after paint (one giant per task, so a map
+  // of many giants never holds a frame), then this disc again (review 2026-12-10: ~30 ms per giant was in the render).
+  const [, setDrawn] = useState(0);
+  useEffect(() => {
+    if (cached !== undefined || !canDrawDisc()) return;
+    let live = true;
+    const t = setTimeout(() => {
+      gasGiantDiscUrl(look, px, key);
+      if (live) setDrawn((n) => n + 1);
+    }, 0);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+    // Also when its picture left the cache: drawn again rather than stripes until the map is reopened (C3).
+  }, [key, cached === undefined]); // eslint-disable-line react-hooks/exhaustive-deps
+  const url = cached ?? null;
+  if (url) {
+    return (
+      <g pointerEvents="none">
+        <image href={url} x={cx - r} y={cy - r} width={2 * r} height={2 * r} />
+      </g>
+    );
+  }
+  const n = Math.max(8, Math.min(48, Math.round(r * 2)));
+  const stripes = gasGiantStripes(look, n);
+  return (
+    <g pointerEvents="none">
+      <circle cx={cx} cy={cy} r={r} fill={rgbCss(look.disc)} />
+      {stripes.map((s, i) => {
+        const ya = cy - r + 2 * r * s.y0;
+        const yb = cy - r + 2 * r * s.y1;
+        const ym = Math.min(Math.abs(ya - cy), Math.abs(yb - cy));
+        const half = Math.sqrt(Math.max(0, r * r - ym * ym));
+        return <rect key={i} x={cx - half} y={ya} width={2 * half} height={yb - ya + 0.35} fill={rgbCss(s.rgb)} />;
+      })}
+      <circle cx={cx} cy={cy} r={r} fill="url(#smGasLimb)" />
+    </g>
   );
 }
 
@@ -303,6 +447,7 @@ function MapNode({
   dim,
   selected,
   record = false,
+  mainStar = null,
   onSelect,
   onHover,
 }: {
@@ -311,6 +456,7 @@ function MapNode({
   dim: boolean;
   selected: boolean;
   record?: boolean;
+  mainStar?: MainStar;
   onSelect?: (it: MapItem) => void;
   onHover?: (it: MapItem | null) => void;
 }) {
@@ -354,6 +500,7 @@ function MapNode({
   const starLike = it.starClass != null;
   const sc = starLike ? STAR_COLOURS[it.starClass!] : null;
   const bc = starLike ? null : bodyColours(n.isInferredPlaceholder ? "?" : n.label);
+  const look = starLike ? null : lookOf(det, mainStar);
   const atmo = starLike || n.isInferredPlaceholder ? null : hasAtmosphere(det);
   const landable = !starLike && det?.landable === true;
   const bio = n.bioSignals ?? 0;
@@ -361,12 +508,16 @@ function MapNode({
   const ringRx = r + 9;
   const ringRy = Math.max(3, ringRx * 0.3);
   const ringTilt = `rotate(-18 ${cx} ${cy})`;
+  // Each ring at its distance, in its class's colour and density (systemMapRings.tsx); a count only: the old ring.
+  const bands = ringed ? ringBands(det?.ringList, det?.radius, r) : [];
   const letter = starLike
     ? STAR_COLOURS[it.starClass!].label
     : n.isInferredPlaceholder
       ? "?"
       : n.label.replace(/[*+]/g, "");
   const letterSize = Math.min(r * 0.95, (r * 1.45) / Math.max(1, letter.length * 0.62));
+  // A placeholder picture instead of the letter, for the types that have one (owner 2026-12-10), not over a drawn giant.
+  const glyph = starLike || look || n.isInferredPlaceholder || r < GLYPH_MIN_R ? null : bodyGlyphOf(n.label);
   const name =
     (!n.isStar && !n.isInferredPlaceholder && n.mapLabel.includes("*") ? "*" : "") +
     n.bodyName +
@@ -411,7 +562,8 @@ function MapNode({
           pointerEvents="none"
         />
       ) : null}
-      {ringed ? (
+      {bands.length ? <RingBack bands={bands} cx={cx} cy={cy} tilt={ringTilt} /> : null}
+      {ringed && !bands.length ? (
         <ellipse
           cx={cx}
           cy={cy}
@@ -425,16 +577,19 @@ function MapNode({
           pointerEvents="none"
         />
       ) : null}
+      {look ? <GasGiantDisc look={look} cx={cx} cy={cy} r={r} /> : null}
       <circle
         cx={cx}
         cy={cy}
         r={r}
-        fill={starLike ? `url(#smStar-${it.starClass})` : bc!.fill}
+        fill={look ? MAP_BG : starLike ? `url(#smStar-${it.starClass})` : bc!.fill}
+        fillOpacity={look ? 0.01 : undefined}
         stroke={starLike ? sc!.edge : bc!.stroke}
         strokeWidth={starLike ? 1 : 1.6}
         strokeDasharray={n.isInferredPlaceholder ? "3 2.5" : undefined}
       />
-      {ringed ? (
+      {bands.length ? <RingFront bands={bands} cx={cx} cy={cy} tilt={ringTilt} /> : null}
+      {ringed && !bands.length ? (
         <path
           d={`M ${cx - ringRx} ${cy} A ${ringRx} ${ringRy} 0 0 0 ${cx + ringRx} ${cy}`}
           transform={ringTilt}
@@ -485,13 +640,19 @@ function MapNode({
           />
         </>
       ) : null}
+      {glyph ? <BodyGlyph kind={glyph} cx={cx} cy={cy} r={r} colours={bc!} /> : null}
       <text
         x={cx}
         y={cy}
         textAnchor="middle"
         dominantBaseline="central"
-        fill={starLike ? starText(sc!.core) : bc!.text}
-        fontSize={letterSize}
+        visibility={glyph ? "hidden" : undefined}
+        fill={starLike ? starText(sc!.core) : look ? "#f4f0ff" : bc!.text}
+        stroke={look ? HALO : undefined}
+        strokeWidth={look ? Math.max(1.5, letterSize * 0.16) : undefined}
+        strokeOpacity={look ? 0.85 : undefined}
+        paintOrder={look ? "stroke" : undefined}
+        fontSize={look ? letterSize * 0.6 : letterSize}
         fontWeight={800}
         pointerEvents="none"
       >

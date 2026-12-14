@@ -53,8 +53,18 @@ export interface SystemMapNodeDTO {
   youAreHere?: boolean;
 }
 
+/** One planetary ring for the System map's drawing (1.4.7): its class, mass (Mt) and radii (m), from Scan.Rings. */
+export interface MapRingDTO {
+  cls: "icy" | "rocky" | "metalrich" | "metallic" | "other";
+  massMt: number;
+  innerRadM: number;
+  outerRadM: number;
+}
+
 export interface SystemMapBodyDetailDTO {
   bodyId: number;
+  /** The planet's rings (belts left out), when its scan listed them; the map draws each by class and density. */
+  ringList?: MapRingDTO[];
   /** Green gas giant verdict, when this gas giant is a candidate (shared/greenGasGiant.ts). */
   green?: GreenGiantVerdict;
   /** The commander's own call on this gas giant (null: none); absent when it cannot be green. */
@@ -81,6 +91,8 @@ export interface SystemMapBodyDetailDTO {
   stellarMass?: number;
   semiMajorAxis?: number;
   surfaceTemperature?: number;
+  /** The temperature is EDSM's (whole kelvin): the gas giant look draws no default green from it. */
+  edsmTemp?: boolean;
   surfaceGravity?: number;
   surfacePressure?: number;
   atmosphereType?: string;
@@ -171,4 +183,10 @@ export interface SystemMapSnapshot {
    * depending on completion) — scales with discoveries and DSS state.
    */
   journalExplorationSaleCreditsFocused: number;
+  /**
+   * The system's biology in one number (GitHub issue 3, 2026-12-02: "I could see the individual body redemption
+   * totals, I could not find a way to view the total for the entire system"): the sum of every body's
+   * {@link ExoPayoutRangeDTO} floor and ceiling, the same ranges the body cards show. Absent when no body has one.
+   */
+  exoTotal?: { minCr: number; maxCr: number; bodies: number; signals: number };
 }

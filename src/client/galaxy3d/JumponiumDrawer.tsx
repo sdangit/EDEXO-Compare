@@ -59,14 +59,20 @@ const isLevel = (v: unknown): v is "any" | "rich" | "top" => v === "any" || v ==
 
 
 export function JumponiumDrawer({
-  onRows,
+  onRows = () => {},
   onPick,
   shipKey,
+  embedded = false,
 }: {
-  onRows: (rows: JumpRow[]) => void;
+  onRows?: (rows: JumpRow[]) => void;
   onPick: (r: JumpRow) => void;
   /** Changes when the ship jumps, so the list is asked again from where it is (review 1.2.16). */
   shipKey: string;
+  /**
+   * Inside the Engineering tab's Synthesis view (1.4.7; owner 2026-12-13: "Fold into Engineering"): a section there
+   * instead of a map drawer, without the drawer's head.
+   */
+  embedded?: boolean;
 }) {
   const [tab, setTab] = usePersistedState<LabTab>("galaxy.lab.kind", "fsd", isKind);
   const guardian = tab === "guardian";
@@ -187,13 +193,14 @@ export function JumponiumDrawer({
     }
   };
 
+  const Frame = embedded ? "section" : "aside";
   return (
-    <aside
-      className="g3d-drawer g3d-menu g3d-plan g3d-stations-drawer g3d-jump-drawer"
+    <Frame
+      className={embedded ? "eng-lab g3d-menu" : "g3d-drawer g3d-menu g3d-plan g3d-stations-drawer g3d-jump-drawer"}
       aria-label="Laboratory"
       data-testid="g3d-jumponium"
     >
-      <MenuHead title="Laboratory" help={G3D_HELP.jumponium} />
+      {embedded ? null : <MenuHead title="Laboratory" help={G3D_HELP.jumponium} />}
       {/* The app's keyboard for an option strip (ui/Tabs.tsx, audit 2026-10-22): one Tab stop, arrows choose. */}
       <div className="lab-tabs" role="tablist" aria-label="What to make" onKeyDown={(ev) => tabListKeyDown(ev, { follow: true })}>
         {(["fsd", "afm", "guardian"] as const).map((k) => (
@@ -272,9 +279,11 @@ export function JumponiumDrawer({
                     <span className="jump-tiers__name">
                       {t.name} {t.bonus ? <span className="dim">{t.bonus}</span> : null}
                     </span>
-                    <span className={t.count ? "jump-tiers__n" : "jump-tiers__n is-zero"}>{t.count}</span>
-                    <span className="dim">
-                      {t.short.length ? `next: ${t.short.map((x) => `${x.symbol} ${x.need}`).join(", ")}` : ""}
+                    <span className={t.count ? "jump-tiers__n" : "jump-tiers__n is-zero"} title={`You can make ${t.count}`}>
+                      can make {t.count}
+                    </span>
+                    <span className="dim" title="Short for one more">
+                      {t.short.length ? `· ${t.short.map((x) => `${x.need} ${x.symbol}`).join(", ")} short` : ""}
                     </span>
                   </li>
                 ))}
@@ -447,7 +456,7 @@ export function JumponiumDrawer({
           </>
         )}
       </div>
-    </aside>
+    </Frame>
   );
 }
 

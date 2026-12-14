@@ -24,6 +24,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import {
+  backupComplete,
   defaultBackupFolder,
   listBackups,
   normaliseBackupSettings,
@@ -32,6 +33,7 @@ import {
   restoreJournals,
   runBackup,
   stageAppDataRestore,
+  stageMissingAppData,
   writeBackupSettings,
   type BackupInfo,
   type BackupResult,
@@ -41,6 +43,15 @@ import {
 } from "./backup.js";
 import { assessBackupFolder, type DiskProbe, type FolderRisk } from "./backupFolderRisk.js";
 import { errorText } from "./errorText.js";
+
+/** What "Restore logs from backup" found (or wrote): the totals, then the journal folder's and EDEXO's own. */
+export interface MissingRestoreResult extends JournalRestoreResult {
+  logs: { written: number; skippedExisting: number };
+  /** Staged for the next start (the launcher then offers "Restart now"). */
+  appData: { written: number; skippedExisting: number };
+  backup: string;
+  created: string;
+}
 
 /** After `Shutdown`, before the backup starts. */
 export const AFTER_SHUTDOWN_MS = 60_000;
@@ -107,6 +118,12 @@ export interface BackupService {
   checkFolder(folder?: string): Promise<FolderRisk & { folder: string }>;
   restoreAppData(file: string): Promise<{ staged: number }>;
   restoreJournals(file: string, target: string, allowGameFolder: boolean): Promise<JournalRestoreResult>;
+  /**
+   * "Restore logs from backup" (plan-1.4.6 §59): every file of the newest complete backup that is missing — the
+   * journal folder's into the folder the app reads, EDEXO's own (when the backup has them) staged for the next start.
+   * Never replaces. `dryRun` only counts. `written` / `skippedExisting` are the totals.
+   */
+  restoreMissingLogs(dryRun: boolean): Promise<MissingRestoreResult>;
   /** Every live journal line (not the replay). */
   onJournalLine(event: string | undefined): void;
   /** For tests: run the periodic check now. */
@@ -314,6 +331,26 @@ export function createBackupService(o: BackupServiceOptions): BackupService {
     },
     restoreJournals: (file, target, allowGameFolder) =>
       restoreJournals(folder(), file, target, { gameJournalDir: o.getJournalDir(), allowGameFolder }),
+    async restoreMissingLogs(dryRun) {
+      const target = o.getJournalDir();
+      if (!target) throw new Error("The app has no journal folder yet: set it in Options first.");
+      const complete = (await listBackups(folder())).filter(backupComplete);
+      const newest = complete[complete.length - 1];
+      if (!newest) throw new Error(`No complete backup in ${folder()} yet.`);
+      // The journal folder the app reads is usually the game's own: missing files only, so it is allowed here.
+      const logs = await restoreJournals(folder(), newest.file, target, { gameJournalDir: target, allowGameFolder: true, dryRun });
+      const appData = await stageMissingAppData(folder(), newest.file, o.appDataDir, { dryRun });
+      return {
+        written: logs.written + appData.written,
+        skippedExisting: logs.skippedExisting + appData.skippedExisting,
+        damaged: (logs.damaged ?? 0) + appData.damaged,
+        target,
+        logs: { written: logs.written, skippedExisting: logs.skippedExisting },
+        appData,
+        backup: newest.file,
+        created: newest.manifest.created,
+      };
+    },
     onJournalLine(event) {
       lastJournalLineAt = now();
       if (event === "Shutdown" && settings.onLeaveGame && settings.folder) scheduleAfterShutdown();

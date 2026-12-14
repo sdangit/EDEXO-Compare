@@ -68,10 +68,17 @@ function Distance({ d, waiting = false }: { d: HudSnapshot; waiting?: boolean })
   // 1 / 3: the game keeps the run until a sample elsewhere, Status.json has no position there); the head still says
   // "Sampling 1 / 3".
   const showTracker = waiting || onSurface || (live && !!map);
+  // What the radar last drew (HUD review 2026-12-10): the clock, a snapshot and a settings change drew the same map
+  // again, folded too. A new radar frame is a new object; an unchanged one is the same object, merged into each snapshot.
+  const drawn = useRef<{ el: SVGSVGElement | null; map: unknown; tooClose: boolean } | null>(null);
   useLayoutEffect(() => {
     // The cue fires on the edge, once per frame of the run, as the tracker's render always fed it.
     cueFromOverlay(eo);
-    if (svg.current && !d.journalBoot) drawMinimap(svg.current, d.exoMinimap, tooClose);
+    if (!svg.current || d.journalBoot || !showTracker) return;
+    const last = drawn.current;
+    if (last && last.el === svg.current && last.map === d.exoMinimap && last.tooClose === tooClose) return;
+    drawMinimap(svg.current, d.exoMinimap, tooClose);
+    drawn.current = { el: svg.current, map: d.exoMinimap, tooClose };
   });
 
   let status: string;
@@ -143,7 +150,9 @@ function Distance({ d, waiting = false }: { d: HudSnapshot; waiting?: boolean })
           fmtCr(null)
         );
       note = e.footfallMult === 5 ? "Includes the first-footfall 5× on this body." : "No first-footfall 5× on this body.";
-      cele = "Complete — hiding in " + (e.celebrationRemainSec || 0) + "s";
+      // The end time, counted here on the section's 1 s tick (a phone's clock may differ a little: kept 0..60).
+      const left = e.celebrationUntilMs != null ? Math.ceil((e.celebrationUntilMs - Date.now()) / 1000) : 0;
+      cele = "Complete — hiding in " + Math.min(60, Math.max(0, left)) + "s";
     } else {
       /*
         The estimate from the first scan (owner, 2026-10-02: "show the value after Log, not after
@@ -246,6 +255,8 @@ function Distance({ d, waiting = false }: { d: HudSnapshot; waiting?: boolean })
 }
 
 export const distance: HudSection = {
+  // What it reads of the snapshot: drawn again only when one of these changed (Panel.tsx; tests/hudSectionKeys.test.tsx).
+  keys: ["exoMinimap", "exoOrganicOverlay", "journalBoot"],
   /* "Only when relevant": on or near a surface, where the tracker is live. */
   relevant: (d) => !d.journalBoot && !!d.exoOrganicOverlay && d.exoOrganicOverlay.visible === true,
   title: "Exo-distance tracker",
@@ -256,7 +267,7 @@ export const distance: HudSection = {
   },
   initial: () => <Distance d={{}} waiting />,
   render: (d) => <Distance d={d} />,
-  // The run clock counts each second; the radar follows each live frame.
-  ticks: true,
+  // The run clock counts each second while a run is on; the radar follows each live frame.
+  ticks: (d) => !!d.exoOrganicOverlay && d.exoOrganicOverlay.visible === true,
   live: true,
 };

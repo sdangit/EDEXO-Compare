@@ -20,7 +20,7 @@ import {
   type DataDownloadsDTO,
   type DataDownloadState,
 } from "../shared/dataDownloads.js";
-import { APP_USER_AGENT } from "./appVersion.js";
+import { APP_USER_AGENT, APP_VERSION } from "./appVersion.js";
 import { resolveUserSettingsJsonPath } from "./paths.js";
 import { errorText } from "./errorText.js";
 import {
@@ -36,6 +36,8 @@ import { downloadJumponium, jumponiumFilePath, jumponiumIndexStatus, probeJumpon
 import { downloadFinder, finderFilePath, finderStatus, probeFinderRelease } from "./finderIndex.js";
 import { boxelFactsFilePath, boxelFactsStatus, downloadBoxelFacts, FACTS_REMOTE } from "./predictedNeutrons.js";
 import { downloadMetalFile, metalFileStatus, metalFullFilePath, probeMetalFileRelease, METAL_FULL_REMOTE } from "./boxelMetalFile.js";
+import { downloadSpeciesTables, probeSpeciesTablesRelease, speciesTablesStatus } from "./speciesTables.js";
+import { reloadSpeciesDerivedCaches } from "./speciesCacheReload.js";
 import { fetchCarrierData, readCarrierStatus } from "./edastroCarriers.js";
 import { fetchPoiData, readPoiStatus } from "./edastroPoi.js";
 import { readNspStatus, startNspDownload } from "./edastroNsp.js";
@@ -205,7 +207,15 @@ export function dataDownloadRows(ctx: DataDownloadContext, now = Date.now()): Da
     here: jp.present ? join(jp.bodies != null && `${fmtCount(jp.bodies)} bodies`, jp.dump && `dump ${dayOf(jp.dump)}`, onPc(jumponiumFilePath(ctx.root))) : null,
     latest: jp.release ? join(`${fmtCount(jp.release.bodies)} bodies`, jp.release.dump && `dump ${dayOf(jp.release.dump)}`) : up(JUMPONIUM_REMOTE),
     bytes: jp.release?.bytes ?? a.get(JUMPONIUM_REMOTE)?.size ?? null,
-    state: !jp.present ? "missing" : jp.release ? (jp.release.bodies !== jp.bodies || (jp.release.dump != null && jp.release.dump !== jp.dump) ? "update" : "current") : "unknown",
+    // The file's own header carries no dump date (only its meta does): the date is compared only when both have one,
+    // else the row never read "current" and "Update all" fetched it every time (review 2026-12-05 night).
+    state: !jp.present
+      ? "missing"
+      : jp.release
+        ? jp.release.bodies !== jp.bodies || (jp.release.dump != null && jp.dump != null && jp.release.dump !== jp.dump)
+          ? "update"
+          : "current"
+        : "unknown",
     downloading: jp.downloading,
     error: jp.error,
   });
@@ -256,6 +266,25 @@ export function dataDownloadRows(ctx: DataDownloadContext, now = Date.now()): Da
     downloading: mt.downloading,
     error: mt.error,
     offered: mt.release != null || mt.present,
+  });
+
+  const sp = speciesTablesStatus();
+  const spBytes = sp.release ? Object.values(sp.release.files).reduce((t, f) => t + (f?.bytes ?? 0), 0) : null;
+  rows.push({
+    key: "speciesTables",
+    label: "Species tables (weekly)",
+    source: "release",
+    what: "The species chances' tables rebuilt from EDEXO-API's newest sightings, checked before each upload",
+    present: sp.used,
+    here: sp.used && sp.manifest ? join(`built ${sp.manifest.built}`, sp.manifest.note) : (sp.why ?? null),
+    latest: sp.release
+      ? join(`built ${sp.release.built}`, sp.release.forApp !== APP_VERSION && `for ${sp.release.forApp}`)
+      : "the app's own (none newer on the release yet)",
+    bytes: spBytes,
+    state: !sp.used ? "missing" : sp.release && sp.release.forApp === APP_VERSION && sp.manifest?.built !== sp.release.built ? "update" : "current",
+    downloading: sp.downloading,
+    error: sp.error,
+    offered: (sp.release != null && sp.release.forApp === APP_VERSION) || sp.used,
   });
 
   const cr = readCarrierStatus(now);
@@ -326,16 +355,31 @@ export function dataDownloadRows(ctx: DataDownloadContext, now = Date.now()): Da
   return rows;
 }
 
+/**
+ * The galaxy index's size probe has no throttle of its own (its route keeps one): the same here, every ten minutes
+ * while unknown and every hour after, so the panel's polling does not ask GitHub three times a second.
+ */
+let indexProbedAt = 0;
+async function probeIndexThrottled(fetchImpl: typeof fetch, now: number): Promise<void> {
+  const st = galaxyIndexStatus();
+  const since = now - indexProbedAt;
+  if (((st.downloadBytes == null || st.updateAvailable == null) && since > 600_000) || since > 3_600_000) {
+    indexProbedAt = now;
+    await probeGalaxyIndexSize(fetchImpl);
+  }
+}
+
 /** Ask every source what it has now (each module throttles its own asking). */
 export async function probeDataDownloads(fetchImpl: typeof fetch = fetch, now = Date.now()): Promise<void> {
   await Promise.all([
     releaseAssets(fetchImpl, now),
-    probeGalaxyIndexSize(fetchImpl),
+    probeIndexThrottled(fetchImpl, now),
     probeStationsRelease(fetchImpl),
     probeNeutronsRelease(fetchImpl),
     probeJumponiumRelease(fetchImpl),
     probeFinderRelease(fetchImpl),
     probeMetalFileRelease(fetchImpl),
+    probeSpeciesTablesRelease(fetchImpl),
   ]);
 }
 
@@ -371,6 +415,11 @@ export async function startDataDownload(key: DataDownloadKey, ctx: DataDownloadC
     case "metal":
       return downloadMetalFile(() => {
         metalFileDone();
+        ctx.broadcast();
+      });
+    case "speciesTables":
+      return downloadSpeciesTables(() => {
+        reloadSpeciesDerivedCaches();
         ctx.broadcast();
       });
     case "carriers":

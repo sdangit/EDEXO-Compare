@@ -8,6 +8,7 @@ import type {
   SystemKind,
   PhotoStampPrefs,
 } from "../shared/types.js";
+import { setLookupMode, type LookupMode } from "./lookupPolicy.js";
 import type { StarPredictionMode } from "../shared/starPredictions.js";
 import type { JournalHistoryPreset } from "../shared/journalHistoryPreset.js";
 import type { ObservationSource } from "../shared/observedFlag.js";
@@ -200,6 +201,26 @@ export class GameStateStore extends GameStateSessionFields {
     this.eddnUploadEnabled = value;
   }
 
+  setEdexoApiUploadEnabled(value: boolean): void {
+    this.edexoApiUploadEnabled = value;
+  }
+
+  /** The store keeps the choice; lookupPolicy.ts is what the look-ups read (they have no store). */
+  setLookupMode(value: LookupMode): void {
+    this.lookupMode = value;
+    this.lookupBackupEnabled = value !== "api-only";
+    setLookupMode(value);
+  }
+
+  /** The old switch (settings files and the route from before the choice of three, review 2026-12-11 §1.5). */
+  setLookupBackupEnabled(value: boolean): void {
+    this.setLookupMode(value ? "api-then-others" : "api-only");
+  }
+
+  setContributePromptAnsweredIn(version: string | null): void {
+    this.contributePromptAnsweredIn = version;
+  }
+
   setEdsmUploadEnabled(value: boolean): void {
     this.edsmUploadEnabled = value;
   }
@@ -220,6 +241,11 @@ export class GameStateStore extends GameStateSessionFields {
   recordEddnUploadResult(ok: boolean): void {
     if (ok) this.eddnUploadSent++;
     else this.eddnUploadFailed++;
+  }
+
+  recordEdexoApiUploadResult(ok: boolean, count: number): void {
+    if (ok) this.edexoApiUploadSent += count;
+    else this.edexoApiUploadFailed += count;
   }
 
   setJournalHistoryPreset(value: JournalHistoryPreset): void {
@@ -319,6 +345,10 @@ export class GameStateStore extends GameStateSessionFields {
 
   setTrackedAchievement(id: string | null): void {
     prefs.setTrackedAchievement(this, id);
+  }
+
+  setSystemCardChips(raw: unknown): void {
+    prefs.setSystemCardChips(this, raw);
   }
 
   setPhotoStamp(p: Partial<PhotoStampPrefs>): void {

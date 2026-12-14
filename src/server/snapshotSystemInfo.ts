@@ -24,7 +24,7 @@ import {
 import { FirstFootfallLookup } from "./firstFootfallLookup.js";
 import type { GameStateStore } from "./gameState.js";
 import { fsdFuelModel, maxJumpLy } from "../shared/fsdFuel.js";
-import { analyzeNavRouteFuel } from "./navRouteFuel.js";
+import { analyzeNavRouteFuel, routeIndexOf } from "./navRouteFuel.js";
 import { isBarycentreSyntheticBodyId } from "./orbitUtils.js";
 import { StarRolesConfig, countPhysicalBodiesInSystemMapTree } from "./systemMap.js";
 import { bodyKey } from "../shared/bodyKey.js";
@@ -33,6 +33,7 @@ import { isGiantStarType, starTypeLabel } from "../shared/starTypeNames.js";
 import { rareFamilyOfStarType } from "../shared/rareStars.js";
 import { BODY_TRAITS, planetClassIndex, STAR_CLASSES, starClassIndex } from "../shared/galaxyTraits.js";
 import { confirmedOn } from "./discoveries.js";
+import { remoteFillingIn } from "./remoteDeepFill.js";
 import type { JournalSystemFacts } from "./boxel.js";
 import type { ArrivalStarScan } from "../shared/stellarClass.js";
 
@@ -153,7 +154,7 @@ export function resolveViewingSystemName(store: GameStateStore, viewingAddr: num
   );
 }
 
-/** The looked-up system on screen, while it is one: fetching, failed, or showing Spansh's bodies. */
+/** The looked-up system on screen, while it is one: fetching, failed, or showing EDEXO-API's or Spansh's bodies. */
 export function buildRemoteView(store: GameStateStore): RemoteViewDTO | null {
   const addr = store.viewingSystemAddress;
   if (addr == null) return null;
@@ -177,6 +178,8 @@ export function buildRemoteView(store: GameStateStore): RemoteViewDTO | null {
     bodyCount: sys.records.length,
     bioBodyCount: sys.bio.length,
     ...(typeof sys.signalBodyCount === "number" ? { signalBodyCount: sys.signalBodyCount } : {}),
+    source: sys.source ?? "spansh",
+    ...(remoteFillingIn(sys) ? { filling: true } : {}),
   };
 }
 
@@ -221,7 +224,8 @@ export function buildDScanBodiesSnapshot(
   const complete = store.fssAllBodiesCompleteSystems.has(focusAddr);
   // Owner, 2026-09-25: say whether the system was honked. FSSAllBodiesFound counts as yes — a one-
   // or two-star system is finished without one, and "no honk" there tells the commander nothing.
-  const honked = disc != null || fromAllFound != null || complete;
+  // A sold system keeps its honk's count (honkBodyCountBySystem): it was honked, even if the live record is gone.
+  const honked = disc != null || fromAllFound != null || complete || store.honkBodyCountBySystem.has(focusAddr);
   if (complete) {
     return { systemName, found: total, total, complete: true, honked };
   }
@@ -249,7 +253,13 @@ export function buildLiveShipFuelRangeDTO(
     inside the lookup; nothing here waits on the network.
   */
   const lookup = firstFootfallLookupFor(store);
-  lookup.request((store.liveNavRoute ?? []).map((w) => w.starSystem));
+  /*
+    The hops AHEAD, as the strip shows them (HUD review 2026-12-10): the lookup keeps the first 40 names it is given,
+    and given the whole route its arrows went grey from about hop 27 of a long one, past the route's first 40.
+  */
+  const route = store.liveNavRoute ?? [];
+  const here = routeIndexOf(route, store.currentSystemAddress, store.currentSystem);
+  lookup.request(route.slice(here + 1).map((w) => w.starSystem));
 
   const fuelModel = fsdFuelModel(store.fsdFuel);
   const navRoute = analyzeNavRouteFuel({
@@ -266,6 +276,7 @@ export function buildLiveShipFuelRangeDTO(
     starRoles,
     firstFootfallVerdict: (name) => lookup.verdict(name),
     firstFootfallNote: (name) => lookup.note(name),
+    firstFootfallBy: (name) => lookup.answeredBy(name),
   });
 
   if (!hasLiveStatusFuel && !navRoute) return null;
@@ -320,7 +331,7 @@ function isPlanetLikeExplorationRecord(rec: ExplorationScanRecord): boolean {
 }
 
 /** Bodies that count toward D-scan “found” as journal `Scan` rows merge (stars + worlds; not belts/rings/bary rows). */
-function explorationRecordCountsTowardDScanFound(rec: ExplorationScanRecord): boolean {
+export function explorationRecordCountsTowardDScanFound(rec: ExplorationScanRecord): boolean {
   if (rec.isBarycentreJournal === true) return false;
   if (isBarycentreSyntheticBodyId(rec.bodyId)) return false;
   if (rec.isSynthetic === true) return false;
@@ -509,10 +520,15 @@ export function notableBodiesForSystem(
  * 2026-10-05: the Boxels table "should get the same data as the main screen"): FSS honk progress and
  * bodies EDSM already knows count as found, not only the ones he scanned. Without the system map,
  * which only the system on screen has; the Boxels screen takes that one's figures from the snapshot.
+ *
+ * His own scans count too, sold or lost (bug report 2026-12-10, "0/39"): a sale clears the honk's progress and moves
+ * the scans to the archive, which the D-Scan line without the map does not read, while the total survives the sale
+ * (honkBodyCountBySystem, 1.4.5). The main screen has the map, which holds the sold scans.
  */
 function dScanTally(store: GameStateStore, systemAddress: number): { scanned: number; total: number | null } {
   const d = buildDScanBodiesSnapshot(store, systemAddress, null, null);
-  return d ? { scanned: d.found, total: d.total } : systemBodyTally(store, systemAddress);
+  const own = systemBodyTally(store, systemAddress);
+  return d ? { scanned: Math.min(d.total, Math.max(d.found, own.scanned)), total: d.total } : own;
 }
 
 /** "K5 V", or the words for a giant, a dwarf remnant or a black hole ("M4 red giant", "neutron star"). */

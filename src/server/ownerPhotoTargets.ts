@@ -11,8 +11,9 @@ import type { GameStateStore } from "./gameState.js";
 import { boxelIndexOf, parseBoxel } from "../shared/boxel.js";
 import { gasSharePercent } from "../shared/atmosphereGasShare.js";
 import type { PlanetScan } from "../shared/types.js";
-import { LOW_HELIUM_PCT, photoWindowOf, type PhotoTargetRow, type PhotoTargetsReport } from "../shared/ownerPhotoTargets.js";
+import { LOW_HELIUM_PCT, photoWindowOf, repeatShotOf, type PhotoTargetRow, type PhotoTargetsReport } from "../shared/ownerPhotoTargets.js";
 import { systemHeliumOf } from "./boxelHelium.js";
+import { brightestStar, type StarForLook } from "../shared/gasGiantLook.js";
 
 const perFile = new Map<string, { size: number; mtimeMs: number; systems: string[] }>();
 /** The main screen asks every 20 s: the whole count is kept 30 s (each file is cached anyway). */
@@ -68,10 +69,30 @@ export async function journalScreenshots(dir: string, now = Date.now()): Promise
 const isGiant = (cls: string) => /giant/i.test(cls);
 
 /** The list for the system he is in now (its boxel's systems he visited; a named system alone). */
-export function photoTargets(store: GameStateStore, shots: ReadonlyMap<string, number>): PhotoTargetsReport {
+/**
+ * The system's brightest star as `${StarType}${Subclass}` (radius² x T⁴), the star the map tint and the class III switch
+ * follow (plan-1.4.6 §24, §76); null when no star is scanned.
+ */
+export function brightestStarClass(recs: Iterable<StarForLook>): string | null {
+  // The look's own pick (shared/gasGiantLook.ts), so the alert and the drawn giant follow the same star.
+  const best = brightestStar(recs);
+  return best?.starType?.trim() ? `${best.starType.trim()}${best.subclass ?? ""}` : null;
+}
+
+export function photoTargets(store: GameStateStore, shots: ReadonlyMap<string, number>, nudgeTest = false): PhotoTargetsReport {
   const hereAddr = store.currentSystemAddress;
   const hereName = (hereAddr != null ? store.visitedSystems.get(hereAddr) : null) ?? store.currentSystem ?? null;
-  const empty: PhotoTargetsReport = { ok: true, boxel: null, system: hereName, boxelHelium: null, lowHelium: false, gasGiants: 0, rows: [] };
+  const empty: PhotoTargetsReport = {
+    ok: true,
+    boxel: null,
+    system: hereName,
+    boxelHelium: null,
+    lowHelium: false,
+    gasGiants: 0,
+    nudgeTest,
+    classII: 0,
+    rows: [],
+  };
   if (!hereName) return empty;
   const b = parseBoxel(hereName);
   const prefix = b && b.index != null ? b.prefix : null;
@@ -82,18 +103,24 @@ export function photoTargets(store: GameStateStore, shots: ReadonlyMap<string, n
   const rows: PhotoTargetRow[] = [];
   const helium: number[] = [];
   let gasGiants = 0;
+  let classII = 0;
   for (const [addr, name] of mates) {
     const live = store.liveScansInSystem(addr);
     const ids = new Set(live.map((r) => r.bodyId));
-    const recs = [...live, ...store.soldScansInSystem(addr).filter((r) => !ids.has(r.bodyId))].filter(
+    const all = [...live, ...store.soldScansInSystem(addr).filter((r) => !ids.has(r.bodyId))];
+    const star = brightestStarClass(all);
+    const recs = all.filter(
       (r) => !r.isSynthetic && !r.isBarycentreJournal && !r.edsmHydrated && !!r.planetClass && isGiant(r.planetClass),
     );
     const he = systemHeliumOf(recs);
     if (he != null) helium.push(he);
     for (const r of recs) {
       gasGiants++;
+      if (/^sudarsky class ii gas giant$/i.test(r.planetClass!.trim())) classII++;
+      // Ringed discs are not measured (no 64 samples, no grid): not on the list (owner 2026-12-08, plan-1.4.6 §75).
+      if ((r.rings?.length ?? 0) > 0) continue;
       const t = r.surfaceTemperature != null ? Math.round(r.surfaceTemperature) : null;
-      const w = photoWindowOf(r.planetClass, t);
+      const w = repeatShotOf(r.bodyName) ?? photoWindowOf(r.planetClass, r.surfaceTemperature, nudgeTest, star);
       if (!w) continue;
       const hp = gasSharePercent(r as unknown as PlanetScan, "Helium");
       rows.push({
@@ -119,6 +146,8 @@ export function photoTargets(store: GameStateStore, shots: ReadonlyMap<string, n
     boxelHelium,
     lowHelium: boxelHelium != null && boxelHelium < LOW_HELIUM_PCT,
     gasGiants,
+    nudgeTest,
+    classII,
     rows,
   };
 }

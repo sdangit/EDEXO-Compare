@@ -1350,7 +1350,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 }
 .eddn-kept__row {
   display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1.3fr) minmax(0, 2fr) minmax(0, 1.2fr) 5rem;
+  grid-template-columns: 6.5rem minmax(0, 1.3fr) minmax(0, 2fr) minmax(0, 1.2fr) 5rem 1.6rem;
   gap: 0.6rem;
   align-items: baseline;
   padding: 0.22rem 0.2rem;
@@ -1380,6 +1380,32 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 .eddn-kept__row:not(.eddn-kept__row--head):hover,
 .eddn-kept__row--open {
   background: var(--surface-2, rgba(255, 255, 255, 0.04));
+}
+/* The row's own remove button: quiet until the row or the button is under the pointer. */
+.eddn-kept__remove-cell {
+  align-self: center;
+}
+.eddn-kept__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.eddn-kept__row:hover .eddn-kept__remove,
+.eddn-kept__remove:focus-visible {
+  opacity: 1;
+}
+.eddn-kept__remove:hover,
+.eddn-kept__remove:focus-visible {
+  color: var(--danger, #ff6b5a);
+  border-color: currentColor;
 }
 .eddn-kept__detail {
   padding: 0.4rem 0.6rem 0.7rem;
@@ -1498,7 +1524,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 }
 @media (max-width: 720px) {
   .eddn-kept__row {
-    grid-template-columns: minmax(0, 1fr) 4.5rem;
+    grid-template-columns: minmax(0, 1fr) 4.5rem 1.6rem;
   }
   .eddn-kept__row > span:nth-child(1),
   .eddn-kept__row > span:nth-child(4),
@@ -1536,14 +1562,488 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   }
 }
 
-/* ---- session log modal (NEXT-TASKS 11) --------------------------------------------------------- */
+/* ---- session log modal (NEXT-TASKS 11; the full journal list, owner 2026-12-12) ---------------- */
+/* As a pop-up it takes most of the window; in a tab it fills the tab (tabs.css), and the list takes what is left. */
 .modal-panel--session {
-  width: min(96vw, 56rem);
+  width: min(96vw, 80rem);
+  height: min(92vh, 80rem);
+  max-height: min(92vh, 80rem);
+}
+.modal-body--session {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 0.6rem;
+  overflow: hidden;
+}
+.jlog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+}
+.jlog-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.jlog-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1 1 22rem;
+  justify-content: flex-end;
+}
+.jlog-search.my-exo-search-input {
+  flex: 0 1 24rem;
+  min-width: 12rem;
+  font-size: var(--fs-sm);
+}
+.jlog-dates {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.jlog-dates__k {
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.jlog-status {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 1.3rem;
+}
+.jlog-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid var(--accent-a30);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ok-bright);
+}
+.jlog-live__dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--ok-bright);
+  box-shadow: 0 0 6px var(--ok-bright);
+  animation: jlog-pulse 2s ease-in-out infinite;
+}
+@keyframes jlog-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+/* The list: a framed table of rows with a column head, day headings and a hairline between rows. */
+.jlog-table {
+  --jlog-cols: 6.4rem 1.6rem 14rem minmax(0, 1fr);
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--accent-a15);
+  background: var(--surface-1);
+}
+.jlog-head {
+  display: grid;
+  grid-template-columns: var(--jlog-cols);
+  gap: 0.8rem;
+  padding: 0.35rem 0.7rem;
+  border-bottom: 1px solid var(--accent-a22);
+  background: var(--accent-a06);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.jlog-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent-dim) transparent;
+}
+.jlog-empty {
+  padding: 1rem 0.7rem;
+}
+.jlog-day__h {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0.3rem 0.7rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--accent-a15);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+/* A whole session can be thousands of rows: the ones out of sight are not laid out. */
+.jlog-rowwrap {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 33px;
+}
+.jlog-row {
+  appearance: none;
+  display: grid;
+  grid-template-columns: var(--jlog-cols);
+  gap: 0.8rem;
+  align-items: center;
+  width: 100%;
+  margin: 0;
+  padding: 0.24rem 0.7rem;
+  border: 0;
+  border-bottom: 1px solid var(--accent-a06);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.jlog-row:hover {
+  background: var(--accent-a08);
+}
+.jlog-row:focus-visible {
+  outline: 1px solid var(--accent-bright);
+  outline-offset: -1px;
+}
+.jlog-row--open {
+  background: var(--accent-a10);
+}
+/* A line that came in live lights up once. */
+.jlog-row--new {
+  animation: jlog-new 2.4s ease-out;
+}
+@keyframes jlog-new {
+  from {
+    background: var(--accent-a25);
+  }
+}
+.jlog-t {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+/* The icon slot: a glyph per kind now, an image per event in 1.4.7. */
+.jlog-ico {
+  --c: var(--muted);
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 4px;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent);
+}
+.jlog-ico--travel {
+  --c: var(--accent-bright);
+}
+.jlog-ico--scan {
+  --c: var(--info);
+}
+.jlog-ico--bio {
+  --c: var(--ok);
+}
+.jlog-ico--dock {
+  --c: var(--info-soft);
+}
+.jlog-ico--combat {
+  --c: var(--danger);
+}
+.jlog-ico--comms {
+  --c: var(--accent);
+}
+.jlog-ico--mission {
+  --c: var(--warn);
+}
+.jlog-ico--trade {
+  --c: var(--warn-soft);
+}
+.jlog-ico--money {
+  --c: var(--warn);
+}
+.jlog-ico--ship {
+  --c: var(--info);
+}
+.jlog-ico--materials {
+  --c: var(--ok-soft);
+}
+.jlog-ico--onfoot {
+  --c: var(--ok-bright);
+}
+.jlog-ico--carrier {
+  --c: var(--accent);
+}
+.jlog-ico--game,
+.jlog-ico--media,
+.jlog-ico--other {
+  --c: var(--text-dim);
+}
+.jlog-ev {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jlog-n {
+  font-weight: 400;
+  color: var(--muted);
+}
+/* One line: the text cut to fit, and "(+N others)" kept whole at its end. */
+.jlog-text {
+  display: flex;
+  min-width: 0;
+  gap: 0.45rem;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.jlog-text__main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jlog-text__more {
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+}
+/* An open row: every field of its line, under the event column. */
+.jlog-detail {
+  padding: 0.5rem 0.7rem 0.7rem calc(6.4rem + 1.6rem + 2.3rem);
+  border-bottom: 1px solid var(--accent-a15);
+  background: var(--accent-a06);
+  font-size: var(--fs-sm);
+}
+.jlog-detail__lead {
+  margin: 0 0 0.4rem;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.jlog-detail__list {
+  margin-bottom: 0.7rem;
+}
+.jlog-detail__list ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  columns: 3 16rem;
+  column-gap: 1.6rem;
+  color: var(--text-dim);
+}
+.jlog-detail__list li {
+  break-inside: avoid;
+  overflow-wrap: anywhere;
+}
+.jlog-detail__note {
+  margin: 0 0 0.3rem;
+}
+.jlog-detail__fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.35rem 1.2rem;
+  margin: 0;
+}
+.jlog-detail__f {
+  min-width: 0;
+}
+.jlog-detail__f dt {
+  font-size: var(--fs-2xs);
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.jlog-detail__f dd {
+  margin: 0;
+  max-height: 6.5rem;
+  overflow: auto;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.jlog-more {
+  display: block;
+  margin: 0.8rem auto;
+}
+@media (max-width: 760px) {
+  .jlog-table {
+    --jlog-cols: 4.9rem 1.6rem minmax(0, 1fr);
+  }
+  .jlog-head span:last-child {
+    display: none;
+  }
+  .jlog-text {
+    grid-column: 3;
+  }
+  .jlog-detail {
+    padding-left: 0.7rem;
+  }
+}
+/* ---- the app's own date field and calendar (ui/DatePicker.tsx) ---------------------------------- */
+.dpick-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 9.5rem;
+  padding: 0.3rem 0.55rem;
+  border: 1px solid var(--accent-a38);
+  border-radius: 0;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+.dpick-field:hover,
+.dpick-field[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+.dpick-field:focus-visible {
+  outline: 1px solid var(--accent-bright);
+  outline-offset: 1px;
+}
+.dpick-field__v {
+  flex: 1 1 auto;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.dpick-field__ico {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+.dpick {
+  z-index: var(--z-popover, 60);
+  width: 17.5rem;
+  padding: 0.6rem 0.65rem 0.5rem;
+  border: 1px solid var(--accent-dim);
+  background: var(--panel);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 0 18px var(--accent-a06);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+}
+.dpick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.45rem;
+}
+.dpick-title {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-bright);
+}
+.dpick-nav {
+  width: 1.8rem;
+  height: 1.6rem;
+  border: 1px solid var(--accent-a30);
+  background: transparent;
+  color: var(--accent);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.dpick-nav:hover {
+  border-color: var(--accent);
+  background: var(--accent-a10);
+}
+.dpick-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.dpick-wd {
+  padding: 0.15rem 0 0.3rem;
+  text-align: center;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.dpick-day {
+  height: 1.95rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.dpick-day:hover:not(:disabled) {
+  border-color: var(--accent-a38);
+  background: var(--accent-a10);
+}
+.dpick-day:focus-visible {
+  outline: 1px solid var(--accent-bright);
+  outline-offset: -1px;
+}
+.dpick-day--out {
+  color: var(--text-faint);
+}
+.dpick-day--today {
+  border-color: var(--accent-a45);
+  color: var(--accent-bright);
+}
+.dpick-day--on,
+.dpick-day--on:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+  font-weight: 700;
+}
+.dpick-day:disabled {
+  color: var(--text-faint);
+  opacity: 0.35;
+  cursor: default;
+}
+.dpick-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.45rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--accent-a15);
+}
+.dpick-link {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.dpick-link:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .facts--session {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
-@media (max-width: 720px) {
+@media (max-width: 1000px) {
+  .facts--session {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
   .facts--session {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

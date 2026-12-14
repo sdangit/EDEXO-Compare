@@ -4,6 +4,8 @@ import { notableOptions } from "./notableOptions.js";
 import { customRuleHits } from "../shared/customBodyRules.js";
 import type {
   ExplorationScanRecord,
+  MapRingDTO,
+  ScanRing,
   SpeciesDatabase,
   SystemMapBodyDetailDTO,
   SystemMapNodeDTO,
@@ -63,6 +65,13 @@ import {
   explorationRecordsForSystem,
   type StarRolesConfig,
 } from "./systemMapParts.js";
+
+/** A Scan ring for the map: eRingClass_Icy / _Rocky / _MetalRich / _Metalic (sic) → its class name. */
+function mapRing(x: ScanRing): MapRingDTO {
+  const c = x.ringClass.replace(/^eRingClass_/i, "").toLowerCase();
+  const cls = c === "icy" ? "icy" : c === "rocky" ? "rocky" : c === "metalrich" ? "metalrich" : c === "metalic" || c === "metallic" ? "metallic" : "other";
+  return { cls, massMt: x.massMt, innerRadM: x.innerRadM, outerRadM: x.outerRadM };
+}
 // The parts' public names stay importable from here, as before the split.
 export {
   loadStarRolesConfig,
@@ -298,6 +307,7 @@ export function buildSystemMapSnapshot(
         : null,
       starRole: role,
       planetClass: r.planetClass,
+      ...(!isStar && r.rings?.length ? { ringList: r.rings.map(mapRing) } : {}),
       terraformState: r.terraformState,
       landable: r.landable,
       massEM: r.massEM,
@@ -305,6 +315,8 @@ export function buildSystemMapSnapshot(
       stellarMass: r.stellarMass,
       semiMajorAxis: r.semiMajorAxis,
       surfaceTemperature: r.surfaceTemperature,
+      // Whole kelvin only from EDSM: Spansh's and EDEXO-API's rows carry the full value (review 2026-12-11 C2).
+      ...(r.edsmHydrated && !r.tempPrecise ? { edsmTemp: true } : {}),
       surfaceGravity: r.surfaceGravity,
       surfacePressure: r.surfacePressure,
       atmosphereType: r.atmosphereType,
@@ -508,6 +520,7 @@ export function buildSystemMapSnapshot(
 
   const roughTotals = approximateSystemRoughFssDssTotals(store, focusSystemAddress, recs);
   const journalSaleFocused = estimateExplorationJournalDataCreditsForSystem(store, focusSystemAddress);
+  const exoTotal = systemExoTotal(detailsByBodyId);
 
   return {
     systemAddress: focusSystemAddress,
@@ -523,5 +536,28 @@ export function buildSystemMapSnapshot(
     approxSystemFssValue: roughTotals.roughSystemFss,
     approxSystemDssValue: roughTotals.roughSystemDss,
     journalExplorationSaleCreditsFocused: journalSaleFocused,
+    ...(exoTotal ? { exoTotal } : {}),
   };
+}
+
+/**
+ * Every body's payout range added up (GitHub issue 3): the floor and the ceiling of the system's biology, from the
+ * ranges the body cards already show. Null when no body has one.
+ */
+export function systemExoTotal(
+  details: Record<string, Pick<SystemMapBodyDetailDTO, "exoPayoutRange">>,
+): NonNullable<SystemMapSnapshot["exoTotal"]> | null {
+  let minCr = 0;
+  let maxCr = 0;
+  let bodies = 0;
+  let signals = 0;
+  for (const d of Object.values(details)) {
+    const r = d.exoPayoutRange;
+    if (!r) continue;
+    minCr += r.minCr;
+    maxCr += r.maxCr;
+    bodies += 1;
+    signals += r.slotCount;
+  }
+  return bodies ? { minCr, maxCr, bodies, signals } : null;
 }

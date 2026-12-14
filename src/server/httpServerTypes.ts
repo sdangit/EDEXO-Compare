@@ -113,7 +113,7 @@ export interface HttpServerOptions {
   getBacklogMap?: () => BacklogMapDTO | Promise<BacklogMapDTO>;
   /** Everything scanned, for the "My discoveries" panel. Built on request; see discoveries.ts. */
   /** `only`: one list, the others empty (1.4.4: the tab My discoveries shows). */
-  getDiscoveries?: (only?: "systems" | "bodies" | "stars") => DiscoveriesDTO;
+  getDiscoveries?: (only?: "systems" | "bodies" | "stars") => DiscoveriesDTO | Promise<DiscoveriesDTO>;
   /**
    * GET /api/galaxy/worth — systems the codex says hold a species worth at least `minCr`.
    *
@@ -292,6 +292,8 @@ export interface HttpServerOptions {
   setFleetCarrierIsOwn?: (value: boolean) => void;
   /** POST /api/settings/photo-stamp — JSON { commander?, system?, timestamp?: boolean } */
   setPhotoStamp?: (p: Partial<PhotoStampPrefs>) => void;
+  /** POST /api/settings/system-card-chips — JSON { order, off } (shared/systemCardChips.ts), plan-1.4.6 §91. */
+  setSystemCardChips?: (raw: unknown) => void;
   /** POST /api/settings/foot-travel-odometer — JSON { value: boolean } */
   setFootTravelOdometer?: (value: boolean) => void;
   /** POST /api/settings/exo-map-tiers — JSON { plusMinCr: number, plusPlusMinCr: number } */
@@ -339,12 +341,20 @@ export interface HttpServerOptions {
   setCanonnUploadEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
   /** POST /api/settings/eddn-upload — JSON { enabled }. The switch is the whole consent. */
   setEddnUploadEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
+  /** POST /api/settings/edexo-api-upload — JSON { enabled }. The switch is the whole consent. */
+  setEdexoApiUploadEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
+  /** POST /api/settings/lookup-backup — JSON { enabled }: Spansh and EDSM as EDEXO-API's backup (lookupPolicy.ts). */
+  setLookupBackupEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
+  /** POST /api/settings/lookup-mode — JSON { mode }: Options' choice of three (review 2026-12-11 §1.5). */
+  setLookupMode?: (mode: string) => { ok: boolean; error?: string };
+  /** POST /api/settings/contribute-prompt — JSON { eddn, edexoApi }: the one-time question's answer. */
+  answerContributePrompt?: (a: { eddn: boolean; edexoApi: boolean }) => { ok: boolean; error?: string };
   /** GET /api/system/edsm-search?q= — galaxy name prefix via EDSM (returns id64 as systemAddress, x y z when known). */
   searchEdsmSystems?: (query: string) => Promise<SearchEdsmSystemsResult>;
   /** GET /api/system/spansh-search?q= — the same shape from Spansh (id64 = SystemAddress). */
   searchSpanshSystems?: (
     query: string,
-  ) => Promise<{ ok: true; systems: SpanshSystemHit[] } | { ok: false; error: string }>;
+  ) => Promise<{ ok: true; systems: SpanshSystemHit[]; source?: "edexo-api" } | { ok: false; error: string }>;
   /**
    * The statistics scan: three years of journals reduced to totals.
    *

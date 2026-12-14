@@ -1,0 +1,221 @@
+/**
+ * The next jump's four facts for the HUD (plan-1.4.6 §89; shared/nextJumpDice.ts): age, bodies, metallicity and birth
+ * mass, as the Boxels table's dice columns have them (client/boxel/boxelColumns.tsx), real values first (owner
+ * 2026-12-10: "Real first. Dice backup"):
+ * - age: his scan of the arrival star, else the system's age path from its dice (window / young / old);
+ * - bodies: the FSS's count (his honk, kept after a sale), else what systems with its dice hold (shared/planetOdds.ts);
+ * - metallicity: the boxel's, as the System card's chip reads it (server/systemMetal.ts: his scans, else the files);
+ * - birth mass: the arrival star's, from the dice only (a scan gives the star's mass now, not at birth).
+ * Between his own and the dice: other commanders' data (§91: "Real first. Dice backup (with EDEXO-API support for
+ * this)"): EDEXO-API's system facts (main star age, honk body count; the route asks them, server/edexoApiReads.ts,
+ * nothing while it is "coming soon"), else Spansh's copy of a system he looked up (kept 30 days) (`othersFacts`).
+ * Asked by the HUD once per next system, only while the option is on: nothing here runs per snapshot.
+ */
+import type { GameStateStore } from "./gameState.js";
+import { parseBoxel } from "../shared/boxel.js";
+import { boxelFrame } from "../shared/stellarPlacement.js";
+import { boxelFrameFor } from "./boxelPositions.js";
+import { systemDiceOf, AGE_PATH_TEXT } from "../shared/systemDice.js";
+import { planetOddsOf, planetOddsWords } from "../shared/planetOdds.js";
+import { METAL_LEVEL_SHORT, type MetalLevel } from "../shared/metallicity.js";
+import { systemMetalAnswer } from "./systemMetal.js";
+import { arrivalStarScan, systemBodyTally } from "./snapshotSystemInfo.js";
+import { explorationRecordIsStellar } from "./explorationStellar.js";
+import type { NextJumpDiceCell, NextJumpDiceDTO } from "../shared/nextJumpDice.js";
+import { knownPlanetaryNebula } from "./planetaryNebulae.js";
+import { pnChanceFromAge } from "../shared/planetaryNebula.js";
+import { AGE_PERCENTILES_MY, BIRTH_MASS_PERCENTILES_MSUN, percentileOf, rankBand, type RankBand } from "../shared/galacticRanks.js";
+import type { EdexoApiSystemFacts } from "./edexoApiReads.js";
+
+/** The system's exact address from its procedural name and its boxel's frame (as the Boxels table builds it). */
+function diceAddress(name: string, address: number): { code: string; address: bigint } | null {
+  const b = parseBoxel(name);
+  if (!b || b.index == null) return null;
+  const own = Number.isSafeInteger(address) && address > 0 ? boxelFrame(address) : null;
+  const frame = own?.code === b.massCode ? own : boxelFrameFor(b.prefix);
+  if (!frame) return null;
+  return { code: frame.code, address: frame.base | (BigInt(b.index) << frame.shift) };
+}
+
+const fmtMass = (m: number) => (m >= 10 ? m.toFixed(1) : m.toFixed(2));
+
+/**
+ * His scan of the arrival star: its type and age, whatever its temperature (a black hole reads 0 K, which
+ * arrivalStarScan turns away).
+ */
+function arrivalKindAge(store: GameStateStore, address: number): { starType: string; age?: number } | null {
+  const stars = [...store.liveScansInSystem(address), ...store.soldScansInSystem(address)].filter(
+    (r) => !r.isSynthetic && explorationRecordIsStellar(r) && !!r.starType?.trim(),
+  );
+  const main = stars.find((r) => r.bodyId === 0) ?? stars.find((r) => !((r.distanceFromArrivalLs ?? 0) > 0));
+  return main ? { starType: main.starType!.trim(), ...(main.ageMy != null && main.ageMy >= 0 ? { age: main.ageMy } : {}) } : null;
+}
+
+/**
+ * A planetary nebula (owner 2026-12-11, docs/research-pn-11122026.md): on EDAstro's list, else the chance its arrival
+ * star's kind and age give (his scan first, then other commanders'), else none.
+ */
+function nebulaCell(
+  root: string,
+  name: string,
+  code: string | null,
+  scan: { starType: string; age?: number } | null,
+  others: { age: number | null; mainStar: string | null; where: string } | null,
+): NextJumpDiceCell | null {
+  const known = knownPlanetaryNebula(root, name);
+  if (known) {
+    return {
+      text: known.label ?? "Known",
+      title: `A planetary nebula${known.label ? ` (${known.label})` : ""}, on EDAstro's list of planetary nebulae`,
+      from: "list",
+      band: "highest",
+    };
+  }
+  const read = scan?.age != null ? { type: scan.starType, age: scan.age, from: "scan" as const, where: "your scan of its arrival star" } : null;
+  const theirs = !read && others?.age != null ? { type: others.mainStar, age: others.age, from: "others" as const, where: others.where } : null;
+  const src = read ?? theirs;
+  if (!src) return null;
+  const chance = pnChanceFromAge(code, src.type, src.age);
+  if (chance == null) return null;
+  const kind = /^(N|neutron)/i.test(src.type ?? "") ? "neutron star" : "black hole";
+  return {
+    text: `≈ ${chance < 10 ? chance.toFixed(1) : Math.round(chance)} %`,
+    title:
+      `A planetary nebula possible: a ${kind} ${Math.round(src.age)} My old (from ${src.where}). Of such systems somebody ` +
+      `visited, ${chance} % have one (planetary nebulae form only around young dead stars: none past 400 My)`,
+    from: src.from,
+    ...(chance >= 30 ? { band: "high" as const } : {}),
+  };
+}
+
+/** The metallicity levels on the galactic bands (the System card's metal chip: poor / low grey-blue, high bright, rich gold). */
+const METAL_BAND: Record<MetalLevel, RankBand> = { poor: "lowest", low: "low", average: "mid", high: "high", rich: "highest" };
+
+/**
+ * Where an age / a birth mass sits in the galaxy (owner 2026-12-11: coloured "based on how low and high they are in the
+ * galactic range"): its band for the chip's colour, and a line for its hover text.
+ */
+function ageRank(my: number): { band: ReturnType<typeof rankBand>; title: string } {
+  const p = percentileOf(my, AGE_PERCENTILES_MY);
+  return { band: rankBand(p), title: `
+${rankWords(p, "older", "younger")} than ${rankShare(p)} of arrival stars in the galaxy` };
+}
+function massRank(m: number): { band: ReturnType<typeof rankBand>; title: string } {
+  const p = percentileOf(m, BIRTH_MASS_PERCENTILES_MSUN);
+  return { band: rankBand(p), title: `
+${rankWords(p, "heavier", "lighter")} at birth than ${rankShare(p)} of arrival stars in the galaxy` };
+}
+/** The larger side: "older than 82 %" rather than "younger than 18 %". */
+const rankWords = (p: number, up: string, down: string) => (p >= 50 ? up.charAt(0).toUpperCase() + up.slice(1) : down.charAt(0).toUpperCase() + down.slice(1));
+const rankShare = (p: number) => `${Math.round(p >= 50 ? p : 100 - p)} %`;
+
+/**
+ * What other commanders' scans say of a system: the arrival star's age and the honk's body count. EDEXO-API's answer
+ * (plan-1.4.6 §90: its system endpoint carries the main star's age and the body count) for what it has, the rest from
+ * Spansh's copy of a system he looked up (store.remoteSystems, kept 30 days).
+ */
+function othersFacts(
+  store: GameStateStore | null,
+  address: number | null,
+  api?: EdexoApiSystemFacts | null,
+): { age: number | null; bodies: number | null; where: string; whereBodies: string; mainStar: string | null } | null {
+  const sys = store && address != null ? store.remoteSystems.get(address) : undefined;
+  const spansh = sys ? spanshFacts(sys) : null;
+  const apiWhere = "EDEXO-API (other commanders' scans)";
+  const age = api?.age ?? spansh?.age ?? null;
+  const bodies = api?.bodies ?? spansh?.bodies ?? null;
+  if (age == null && bodies == null) return null;
+  return {
+    age,
+    bodies,
+    // The main star's type from the same source as the age (the planetary nebula chance reads the two together).
+    mainStar: api?.age != null ? (api.mainStar ?? null) : (spansh?.mainStar ?? null),
+    where: api?.age != null ? apiWhere : (spansh?.where ?? apiWhere),
+    whereBodies: api?.bodies != null ? apiWhere : (spansh?.where ?? apiWhere),
+  };
+}
+
+function spanshFacts(
+  sys: NonNullable<ReturnType<GameStateStore["remoteSystems"]["get"]>>,
+): { age: number | null; bodies: number | null; where: string; mainStar: string | null } | null {
+  const stars = sys.records.filter((r) => !r.isSynthetic && explorationRecordIsStellar(r) && !!r.starType?.trim());
+  const main = stars.find((r) => r.bodyId === 0) ?? stars.find((r) => !((r.distanceFromArrivalLs ?? 0) > 0));
+  const age = main?.ageMy != null && main.ageMy >= 0 ? main.ageMy : null;
+  const bodies = typeof sys.bodyCount === "number" && sys.bodyCount > 0 ? sys.bodyCount : null;
+  return age == null && bodies == null
+    ? null
+    : { age, bodies, where: `Spansh (other commanders' scans, fetched ${sys.fetchedAt.slice(0, 10)})`, mainStar: main?.starType?.trim() || null };
+}
+
+export function nextJumpDice(
+  store: GameStateStore | null,
+  root: string,
+  name: string,
+  address: number,
+  here: { name: string; pos: readonly [number, number, number] } | null,
+  /** EDEXO-API's facts of the system (the route asks them); undefined / null: none. */
+  edexoApi?: EdexoApiSystemFacts | null,
+): NextJumpDiceDTO {
+  const at = diceAddress(name, address);
+  const dice = at ? systemDiceOf(at.code, at.address) : null;
+  const odds = at ? planetOddsOf(at.code, at.address) : null;
+  const addr = Number.isSafeInteger(address) && address > 0 ? address : null;
+
+  let age: NextJumpDiceCell | null = null;
+  const scan = store && addr != null ? arrivalStarScan(store, addr) : null;
+  const others = othersFacts(store, addr, edexoApi);
+  if (scan?.age != null && scan.age >= 0) {
+    age = { text: `${Math.round(scan.age).toLocaleString("en-US")} My`, title: `The system's age, from your scan of its arrival star${ageRank(scan.age).title}`, from: "scan", band: ageRank(scan.age).band };
+  } else if (others?.age != null) {
+    age = { text: `${Math.round(others.age).toLocaleString("en-US")} My`, title: `The arrival star's age, from ${others.where}${ageRank(others.age).title}`, from: "others", band: ageRank(others.age).band };
+  } else if (dice) {
+    const t = AGE_PATH_TEXT[dice.path];
+    age = { text: t.short, title: `${t.title} (the system's dice; no scan of it yet)`, from: "dice" };
+  }
+
+  let bodies: NextJumpDiceCell | null = null;
+  const total = store && addr != null ? systemBodyTally(store, addr).total : null;
+  if (total != null && total > 0) {
+    bodies = { text: `${total}`, title: "Bodies in the system, from your discovery scan (FSS)", from: "honk" };
+  } else if (others?.bodies != null) {
+    bodies = { text: `${others.bodies}`, title: `Bodies in the system as a honk counted them, from ${others.whereBodies}`, from: "others" };
+  } else if (odds) {
+    const w = planetOddsWords(odds);
+    bodies = { text: w.bodies, title: `${w.title}\n(the system's dice; not honked yet)`, from: "dice" };
+  }
+
+  let metal: NextJumpDiceCell | null = null;
+  const m = systemMetalAnswer(store, root, name, address, here);
+  if (m.metal) {
+    const v = m.metal.metal;
+    const what = m.metal.kind === "helium" ? `gas giant helium ${v.factor.toFixed(2)} %` : `temperature factor ${v.factor.toFixed(4)}`;
+    const mine = v.from === "scan" || v.from === "gasGiants";
+    metal = {
+      text: METAL_LEVEL_SHORT[v.level],
+      title: `The boxel's metallicity: ${what}, read from ${mine ? "your scans" : "the shipped data"} (${v.witnesses} ${m.metal.kind === "helium" ? "systems" : "stars"})`,
+      from: "boxel",
+      // The HUD grid colours it as the System card's chip does (owner 2026-12-11: the colours on the grid too).
+      band: METAL_BAND[v.level],
+    };
+  } else if (m.noData) {
+    metal = {
+      text: "No data",
+      title:
+        m.noData.kind === "helium"
+          ? "Nothing has read this boxel's metallicity yet: scan a gas giant in it"
+          : "Nothing has read this boxel's metallicity yet: scan arrival stars in it",
+      from: "boxel",
+    };
+  }
+
+  const birthMass: NextJumpDiceCell | null = dice
+    ? {
+        text: `${fmtMass(dice.birthMass)} M☉`,
+        title: `The arrival star's birth mass, from the system's dice (solar masses)${massRank(dice.birthMass).title}`,
+        from: "dice",
+        band: massRank(dice.birthMass).band,
+      }
+    : null;
+
+  return { system: name, dice: !!at, age, bodies, metal, birthMass, nebula: nebulaCell(root, name, at?.code ?? parseBoxel(name)?.massCode ?? null, store && addr != null ? arrivalKindAge(store, addr) : null, others) };
+}

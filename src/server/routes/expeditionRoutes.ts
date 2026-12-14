@@ -39,11 +39,15 @@ import {
   queueHuntLookup,
   queueHuntLookups,
   rememberHunt,
+  rememberKnownHunt,
   setHuntChangeListener,
+  type GalaxyHunt,
 } from "../galaxyHuntLookups.js";
+import { rerankKnownSystems } from "../../shared/knownBodiesRank.js";
 import { starTargetWords } from "../../shared/starGroups.js";
 import { expeditionCandidates, expeditionField, expeditionPlan, parseCodes, type ExpeditionDeps } from "../expeditionService.js";
 import { BODY_KINDS, circleSuggestions, loadFeatureTable, parseTarget, starGroups, starTypes } from "../expeditionTargets.js";
+import { knownBodies, knownBodiesStatus } from "../galaxySearchKnownBodies.js";
 import type { HttpServerOptions, RouteContext } from "../httpServerTypes.js";
 import { errorText } from "../errorText.js";
 
@@ -76,6 +80,28 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
     return {
       from: store?.commanderPos ?? opts.getCommanderPosition?.() ?? null,
       jumpRangeLy: store ? fullJumpRange(store.jumpRange) : null,
+    };
+  };
+  /**
+   * The HUD's Hunt line for a "Known bodies" answer: its best body from where the ship is now, by the genus asked,
+   * leaving out the systems flown to since the answer came (the one the ship is in stays, so the body to land on shows).
+   */
+  const knownHuntLine = (hunt: GalaxyHunt, s: { from: Xyz | null; jumpRangeLy: number | null }) => {
+    const k = hunt.known!;
+    const store = opts.getJournalStore?.() ?? null;
+    const here = store?.currentSystemAddress != null ? String(store.currentSystemAddress) : null;
+    const top = rerankKnownSystems(k.dto.systems, {
+      from: s.from,
+      jumpRangeLy: s.jumpRangeLy ?? k.dto.jumpRangeLy,
+      genus: k.genus,
+      skip: (x) => x.id64 !== here && !k.visitedBefore.has(x.id64) && !!store?.visitedSystems.has(Number(x.id64)),
+    })[0];
+    const b = top?.bodies[0];
+    return {
+      target: "known",
+      label: k.genus ? `${k.genus}, first footfall` : "first footfall",
+      boxel: null,
+      body: top && b ? { name: b.name, system: top.name, distanceLy: top.distanceLy, valueCr: b.valueCr, footfall: b.footfall } : null,
     };
   };
   const pointOf = (q: express.Request["query"], fallback: Xyz | null): Xyz | null => {
@@ -159,6 +185,7 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
     const hunt = lastGalaxyHunt();
     const s = ship();
     if (!hunt || !s.from) return void res.json({ hunt: null });
+    if (hunt.known) return void res.json({ hunt: knownHuntLine(hunt, s) });
     try {
       const target = parseTarget(hunt.target);
       const field = await expeditionField(
@@ -274,6 +301,41 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
     const out = expeditionCandidates(key, { from, jumpRangeLy: s.jumpRangeLy, knownNames, starsOf, target }, await deps(false));
     if (!out) return void res.status(400).json({ error: "Not a boxel key: <code>:<cx,cy,cz>:<position>." });
     res.json({ ...out, ...(out.boxel.name ? { lookup: lookupStateOf(systemPrefixOf(out.boxel.name)) } : {}) });
+  }));
+
+  /*
+    "Known bodies, first footfall open" (plan-galaxy-search-11122026): EDEXO-API's galaxy search for bodies nobody has
+    walked on near the ship (or `x, y, z`), the app's predictor over them, ranked per jump. `radius` (ly, up to 5,000),
+    `unknown=exclude` to leave out the bodies no Scan carried the flag for (default: shown, marked "unknown").
+    `status`: whether the mode is offered (not with Look-ups "Spansh and EDSM only", nor while EDEXO-API is offline).
+  */
+  app.get("/api/expedition/known-bodies/status", (_req, res) => {
+    res.json(knownBodiesStatus());
+  });
+  app.get("/api/expedition/known-bodies", safe(async (req, res) => {
+    const s = ship();
+    const from = pointOf(req.query, s.from);
+    if (!from) return void res.status(400).json({ error: "No position: give x, y, z, or fly a jump so the journals have one." });
+    const radius = Number(req.query.radius);
+    const genus = typeof req.query.genus === "string" && req.query.genus.trim() ? req.query.genus.trim() : null;
+    const r = await knownBodies(
+      {
+        from,
+        radiusLy: Number.isFinite(radius) && radius > 0 ? radius : 1000,
+        jumpRangeLy: s.jumpRangeLy,
+        unknown: req.query.unknown === "exclude" ? "exclude" : "include",
+      },
+      opts.getJournalStore?.() ?? null,
+    );
+    if (!r.ok) return void res.status(r.status).json({ error: r.error });
+    // The HUD's Hunt line follows this answer (hud=0: stopped for the HUD, as the boxel hunt).
+    if (req.query.hud !== "0") {
+      const visited = opts.getJournalStore?.()?.visitedSystems;
+      const before = new Set(r.dto.systems.filter((x) => visited?.has(Number(x.id64))).map((x) => x.id64));
+      rememberKnownHunt(r.dto, genus, before);
+    }
+    // The genus filters on the page (every body comes back, so a change of genus needs no new search).
+    res.json(r.dto);
   }));
 
   // The drawer's "Stop the HUD hunt", "Clear plan" or leaving the whole-galaxy mode: the HUD's Hunt line goes.

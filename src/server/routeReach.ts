@@ -67,6 +67,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/owner/materials": "pc",
   "POST /api/owner/export": "pc",
   "GET /api/owner/photo-targets": "pc",
+  "POST /api/owner/nudge-test": "pc",
   // routes/boxelRoutes.ts
   "GET /api/boxel": "lan",
   "GET /api/boxel/metal": "lan", // the System card's metallicity chip: read-only, like the boxel itself
@@ -104,6 +105,8 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/expedition/boxel": "lan",
   "POST /api/expedition/lookup": "lan",
   "POST /api/expedition/hunt/stop": "lan",
+  "GET /api/expedition/known-bodies/status": "lan",
+  "GET /api/expedition/known-bodies": "lan",
   // routes/neutronRoutes.ts
   "GET /api/neutron/status": "lan",
   "POST /api/neutron/download": "pc",
@@ -119,6 +122,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/scan-route/ship": "lan",
   "POST /api/scan-route/netlog": "pc",  // the game's AppConfigLocal.xml (review 2026-11-10 C3)
   "GET /api/route/system-values": "lan",
+  "POST /api/route/system-values": "lan",
   "GET /api/scan-route": "lan",
   // routes/spanshRouteRoutes.ts
   "GET /api/spansh-route": "lan",
@@ -176,6 +180,21 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/foot-scanned": "lan",
   "GET /api/journal-systems": "lan",
   // routes/serverStatusRoutes.ts
+  "GET /api/apis": "lan",
+  // routes/journalLogRoutes.ts
+  "GET /api/journal-log": "lan",
+  "GET /api/journal-log/newer": "lan",
+  "GET /api/journal-log/line": "lan",
+  "GET /api/journal-log/stats": "lan",
+  "GET /api/engineering": "lan",
+  "GET /api/engineering/data": "lan",
+  "GET /api/engineering/nearest": "lan",
+  "GET /api/engineering/material-bodies": "lan",
+  "GET /api/engineering/material-sites": "lan",
+  "GET /api/engineering/ship-export": "lan",
+  "GET /api/engineering/ship-link": "lan",
+  "GET /api/engineering/list": "lan",
+  "PUT /api/engineering/list": "pc",
   "GET /api/elite-server-status/orerve": "lan",
   "GET /api/elite-server-status/edsm": "lan",
   // routes/encyclopediaRoutes.ts
@@ -215,6 +234,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "POST /api/settings/feeder": "lan",
   "POST /api/settings/fleet-carrier-own": "lan",
   "POST /api/settings/photo-stamp": "lan",
+  "POST /api/settings/system-card-chips": "lan",
   "POST /api/settings/foot-travel-odometer": "lan",
   "POST /api/settings/exo-map-tiers": "lan",
   // routes/journalSettingsRoutes.ts
@@ -236,8 +256,10 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "DELETE /api/eddn/collect/rules/:id": "pc",
   "GET /api/eddn/collect/bodies": "pc",
   "GET /api/eddn/collect/bodies/:key": "pc",
+  "DELETE /api/eddn/collect/bodies": "pc",
   "DELETE /api/eddn/collect/bodies/:key": "pc",
   "GET /api/eddn/collect/codex": "pc",
+  "DELETE /api/eddn/collect/codex": "pc",
   "GET /api/eddn/collect/scoreboard": "pc",
   "POST /api/settings/notify": "lan",
   "POST /api/settings/star-predictions": "lan",
@@ -263,6 +285,10 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "POST /api/settings/edsm-catch-up-cancel": "pc",
   "POST /api/settings/canonn-upload": "pc",
   "POST /api/settings/eddn-upload": "pc",
+  "POST /api/settings/edexo-api-upload": "pc",
+  "POST /api/settings/lookup-backup": "pc",
+  "POST /api/settings/lookup-mode": "pc",
+  "POST /api/settings/contribute-prompt": "pc",
   "POST /api/system/hydrate-from-edsm": "lan",
   // routes/uiRoutes.ts
   "POST /api/ui/view-system": "lan",
@@ -277,6 +303,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   // routes/hudRoutes.ts
   "POST /api/hud-pitch": "pc",
   "POST /api/hud-target-distance": "pc",
+  "GET /api/hud/next-dice": "lan", // the Next jump HUD's dice grid; the phone's HUD asks too
   "GET /api/hud/overlay": "lan",
   // The HUD's windows on the PC's screen: the phone is a window or a HUD, it does not drive the PC (owner 2026-11-13;
   // was "lan" under the 2026-11-07 rule). The PC's own windows use IPC, not these.
@@ -295,6 +322,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/backup/folder-check": "pc",
   "GET /api/backup/list": "pc",
   "POST /api/backup/restore": "pc",
+  "POST /api/backup/restore-missing": "pc",
   // routes/bookmarksRoutes.ts
   "GET /api/bookmarks": "lan",
   "POST /api/bookmarks": "lan",

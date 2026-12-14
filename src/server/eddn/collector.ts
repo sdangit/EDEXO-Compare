@@ -27,7 +27,7 @@ import {
   type EddnCollectStatusDTO,
   type EddnFieldValues,
 } from "../../shared/eddnCollect.js";
-import { classifyGreenGiant } from "../../shared/greenGasGiant.js";
+import { classifyGreenGiant, greenCodexFits, greenCodexId } from "../../shared/greenGasGiant.js";
 import { writeFileAtomic } from "../atomicWrite.js";
 import { EddnScorer } from "./collectScoreboard.js";
 import type { EddnEnvelope } from "./eddnMessage.js";
@@ -120,11 +120,20 @@ export interface EddnCollector {
    * The kept bodies, filtered and sorted: by a rule field, "keptAt", "lastAt", "body" (its name), "what" (the one-line
    * summary) or "rules"; `dir` 1 up, -1 down (default: newest, biggest, nearest first, names A to Z).
    */
-  bodies(q: { text?: string; rule?: string; sort?: string; dir?: 1 | -1; page?: number; size?: number }): { total: number; rows: EddnBodyRowDTO[] };
+  /** `total`: rows the filter keeps; `all`: the whole list (what "Empty list" removes). */
+  bodies(q: { text?: string; rule?: string; sort?: string; dir?: 1 | -1; page?: number; size?: number }): { total: number; all: number; rows: EddnBodyRowDTO[] };
   body(key: string): (EddnBodyRowDTO & { codex: BodyCodexHit[]; scan: WatchBody["scan"]; genusTokens: string[]; speciesTokens: string[] }) | null;
   deleteBody(key: string): boolean;
+  /** Empties the kept list (owner 2026-12-08: a way to clear it); returns how many were dropped. */
+  clearBodies(): number;
   /** The codex ledger, sorted by "firstAt" (default, newest first), "lastAt", "name", "region", "place", "count" or "newInRegion". */
-  codex(q: { newOnly?: boolean; text?: string; sort?: string; dir?: 1 | -1; page?: number; size?: number }): { total: number; rows: EddnCodexRowDTO[] };
+  /** `total`: rows the filter keeps; `all`: the whole ledger (what "Empty list" removes). */
+  codex(q: { newOnly?: boolean; text?: string; sort?: string; dir?: 1 | -1; page?: number; size?: number }): { total: number; all: number; rows: EddnCodexRowDTO[] };
+  /**
+   * Empties the codex ledger (owner 2026-12-08: "needs an Empty list"); returns how many rows went. What was first
+   * heard where (codexFirsts) stays: without it every entry heard again would count as new in its region.
+   */
+  clearCodex(): number;
   scoreboard(days: number): ReturnType<EddnScorer["table"]>;
   /** Writes the file now if anything changed (shutdown). */
   flush(): void;
@@ -162,6 +171,17 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
   const systems = new Map<string, { stars: Map<number, string> }>();
   const codexRows = new Map<string, CodexRow>();
   const codexFirsts = new Set<string>();
+  /*
+    Bodies he removed from Kept (one, or the whole list): not kept again when another commander's scan of them comes
+    in, and no new notice (review 2026-12-10). Insertion order, the oldest dropped past REMOVED_MAX.
+  */
+  const removed = new Set<string>();
+  const REMOVED_MAX = 20_000;
+  const forget = (key: string) => {
+    removed.delete(key);
+    removed.add(key);
+    if (removed.size > REMOVED_MAX) removed.delete(removed.values().next().value!);
+  };
   const scorer = new EddnScorer(deps.bubble, now);
   const recent: EddnCollectRecentDTO[] = [];
   const byEvent: Record<string, number> = {};
@@ -190,7 +210,8 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
       for (const r of Array.isArray(j.codexRows) ? (j.codexRows as CodexRow[]) : [])
         if (r?.token) codexRows.set(`${r.token}|${r.systemId64}|${r.body ?? ""}`, r);
       for (const f of Array.isArray(j.codexFirsts) ? (j.codexFirsts as unknown[]) : []) if (typeof f === "string") codexFirsts.add(f);
-      scorer.restore(j.score as { daily?: unknown; uploaders?: unknown });
+      for (const r of Array.isArray(j.removed) ? (j.removed as unknown[]) : []) if (typeof r === "string") forget(r);
+      scorer.restore(j.score as { daily?: unknown; ids?: unknown; uploaders?: unknown });
       clearNonPlantNew();
     } catch {
       /* a broken file: start again, it is written over at the next save */
@@ -229,6 +250,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
       kept: [...kept.values()],
       codexRows: [...codexRows.values()],
       codexFirsts: [...codexFirsts],
+      removed: [...removed],
       score: scorer.rollups(),
     };
     try {
@@ -369,6 +391,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
       changed();
       return;
     }
+    if (removed.has(b.key)) return;
     pending.set(b.key, { body: b, codex });
     if (pending.size > 60_000) pending.delete(pending.keys().next().value!);
     const here = deps.here();
@@ -424,11 +447,90 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
     s.stars.set(b.bodyId, t);
   }
 
+  /*
+    A green gas giant's codex entry names the body the SHIP is at (its BodyID: the arrival star in 1,382 of the EDDN
+    year's 1,770 green giant entries, the giant itself in 8), so on its own it never reached the giant and a rule
+    "Green gas giant is true" missed every nudged GGG. The giant is the one of the entry's class scanned in that
+    system within GREEN_JOIN_MS of the entry: one second apart or less in 1,600 of 1,602 entries (docs/plan-1.4.5.md
+    §4n). Either may arrive first; an entry waits GREEN_WAIT_MS for its scan. Two such giants as close: left unjoined.
+    The choice is made GREEN_SETTLE_MS after the entry arrives (settleGreen), not at the first fitting scan.
+    Replayed over the year (docs/perf/1.4.5/green_join_replay.ts): all 59 green systems joined, against 0 by BodyID;
+    one sibling of the right class also got an entry, on a visit where only it was scanned in that second.
+  */
+  const GREEN_JOIN_MS = 1000;
+  const GREEN_WAIT_MS = 10 * 60_000;
+  const greenWaiting = new Map<string, { hit: BodyCodexHit; codexId: string; atMs: number; heard: number; dirty: boolean }[]>();
+  const scanGap = (b: WatchBody, atMs: number): number | null => {
+    let best: number | null = null;
+    for (const s of b.scanAts ?? []) {
+      const d = Math.abs(Date.parse(s) - atMs);
+      if (Number.isFinite(d) && (best == null || d < best)) best = d;
+    }
+    return best != null && best <= GREEN_JOIN_MS ? best : null;
+  };
+  const greenGiantFor = (systemId64: string, codexId: string, atMs: number): { body: WatchBody; codex: BodyCodexHit[] } | null => {
+    let best: { body: WatchBody; codex: BodyCodexHit[] } | null = null;
+    let bestGap = Infinity;
+    let tie = false;
+    for (const src of [kept, pending] as const) {
+      for (const x of src.values()) {
+        if (x.body.systemId64 !== systemId64 || !greenCodexFits(codexId, x.body.scan?.planetClass)) continue;
+        const gap = scanGap(x.body, atMs);
+        if (gap == null) continue;
+        if (gap < bestGap) {
+          best = { body: x.body, codex: x.codex };
+          bestGap = gap;
+          tie = false;
+        } else if (gap === bestGap && best && best.body.key !== x.body.key) tie = true;
+      }
+    }
+    return tie ? null : best;
+  };
+  /*
+    The decision waits GREEN_SETTLE_MS after the entry is heard (server clock), so the giant scanned in the very same
+    second wins over a sibling a second off that happened to arrive first, and two giants as close are seen as a tie
+    whatever order they came in (review 2026-12-05 night). It is taken again when a body of that system comes in, on
+    any message after the wait, and on the minute tick; an entry with no giant after GREEN_WAIT_MS is dropped.
+  */
+  const GREEN_SETTLE_MS = 10_000;
+  const settleGreen = (): void => {
+    const t = now();
+    for (const [sys, list] of [...greenWaiting]) {
+      const left = list.filter((w) => {
+        if (t - w.heard > GREEN_WAIT_MS) return false;
+        if (t - w.heard < GREEN_SETTLE_MS || !w.dirty) return true;
+        w.dirty = false;
+        const g = greenGiantFor(sys, w.codexId, w.atMs);
+        if (!g) return true;
+        if (!g.codex.some((c) => c.token === w.hit.token)) consider(g.body, mergeCodex(g.codex, [w.hit]), "codex");
+        return false;
+      });
+      if (left.length) greenWaiting.set(sys, left);
+      else greenWaiting.delete(sys);
+    }
+  };
+  /** A green giant entry: waits for its giant (see settleGreen). */
+  const joinGreen = (e: CodexEvent, hit: BodyCodexHit): void => {
+    const codexId = greenCodexId(e.token);
+    const atMs = Date.parse(e.at);
+    if (!codexId || !Number.isFinite(atMs)) return;
+    const list = greenWaiting.get(e.systemId64) ?? [];
+    if (list.some((w) => w.hit.token === hit.token && w.atMs === atMs)) return;
+    list.push({ hit, codexId, atMs, heard: now(), dirty: true });
+    greenWaiting.set(e.systemId64, list.slice(-8));
+    while (greenWaiting.size > 500) greenWaiting.delete(greenWaiting.keys().next().value!);
+  };
+
   const onBody = (b: WatchBody): void => {
     noteStar(b);
     // A star is a body too: kept when a rule asks for its type.
     const codex = kept.get(b.key)?.codex ?? pending.get(b.key)?.codex ?? [];
     consider(structuredCloneBody(b), codex, "news");
+    const waiting = greenWaiting.get(b.systemId64);
+    if (waiting) {
+      for (const w of waiting) w.dirty = true;
+      settleGreen();
+    }
   };
 
   const onCodex = (e: CodexEvent): void => {
@@ -472,9 +574,10 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
       while (codexRows.size > CODEX_ROWS_MAX) codexRows.delete(codexRows.keys().next().value!);
     }
     changed();
+    const hit: BodyCodexHit = { token: e.token, name, biology, region, newInRegion, at: e.at };
+    if (greenCodexId(e.token)) joinGreen(e, hit);
     if (e.bodyId == null) return;
     const key = `${e.systemId64}:${e.bodyId}`;
-    const hit: BodyCodexHit = { token: e.token, name, biology, region, newInRegion, at: e.at };
     const have = kept.get(key);
     if (have) {
       consider(have.body, [hit], "codex");
@@ -505,6 +608,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
   };
 
   const onEnvelope = (env: EddnEnvelope): void => {
+    if (greenWaiting.size) settleGreen();
     const schema = String(env.$schemaRef ?? "").replace(/^https?:\/\/eddn\.edcd\.io\/schemas\//, "");
     const m = env.message as Record<string, unknown> | undefined;
     tally(byEvent, `${schema} ${String(m?.event ?? "-")}`);
@@ -616,7 +720,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
       const page = Math.max(0, q.page ?? 0);
       const total = rows.length;
       rows = rows.slice(page * size, page * size + size);
-      return { total, rows };
+      return { total, all: kept.size, rows };
     },
     body(key) {
       const k = kept.get(key);
@@ -625,8 +729,32 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
     },
     deleteBody(key) {
       const ok = kept.delete(key);
-      if (ok) changed();
+      if (ok) {
+        forget(key);
+        // Saved at once, as rule edits are (review 2026-12-11 B7: a crash inside the minute brought it back).
+        dirty = true;
+        save();
+      }
       return ok;
+    },
+    clearBodies() {
+      const n = kept.size;
+      for (const key of kept.keys()) forget(key);
+      kept.clear();
+      if (n) {
+        dirty = true;
+        save();
+      }
+      return n;
+    },
+    clearCodex() {
+      const n = codexRows.size;
+      codexRows.clear();
+      if (n) {
+        dirty = true;
+        save();
+      }
+      return n;
     },
     codex(q) {
       const text = (q.text ?? "").trim().toLowerCase();
@@ -654,6 +782,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
       const page = Math.max(0, q.page ?? 0);
       return {
         total: rows.length,
+        all: codexRows.size,
         rows: rows.slice(page * size, page * size + size).map((r) => ({
           token: r.token,
           name: r.name,
@@ -673,6 +802,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
       save();
     },
     tick() {
+      settleGreen();
       scorer.sweep();
       for (const [key, p] of pending) if (now() - p.body.heardAt > 6 * 60 * 60_000) pending.delete(key);
       if (dirty && now() - lastSave > SAVE_EVERY_MS) save();
@@ -682,5 +812,12 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
 
 /** The watch's window mutates its bodies in place: a kept body takes its own copy. */
 function structuredCloneBody(b: WatchBody): WatchBody {
-  return { ...b, pos: b.pos ? { ...b.pos } : null, scan: b.scan ? { ...b.scan } : null, genuses: b.genuses.slice(), species: b.species.slice() };
+  return {
+    ...b,
+    pos: b.pos ? { ...b.pos } : null,
+    scan: b.scan ? { ...b.scan } : null,
+    genuses: b.genuses.slice(),
+    species: b.species.slice(),
+    ...(b.scanAts ? { scanAts: b.scanAts.slice() } : {}),
+  };
 }

@@ -154,11 +154,48 @@ describe("the collector", () => {
     const ledger = c.codex({});
     expect(ledger.total).toBe(2);
     expect(ledger.rows.filter((r) => r.newInRegion)).toHaveLength(1);
+    // A filter that hides everything still says how big the whole ledger is ("Empty list" removes all of it).
+    expect(c.codex({ text: "no such plant" })).toMatchObject({ total: 0, all: 2 });
+    expect(c.bodies({ text: "no such body" })).toMatchObject({ total: 0, all: 1 });
     expect(ledger.rows[0]!.region).toBe("Inner Orion Spur");
     const kept = c.bodies({}).rows;
     expect(kept.map((r) => r.key)).toEqual(["9999:3"]);
     expect(kept[0]!.rules).toContain("Codex entries new in their region");
     expect(kept[0]!.values.species).toEqual(["Stratum Tectonicas"]);
+  });
+
+  it("empties the kept list and the codex ledger on request, and an entry heard again is not new again (owner 2026-12-08)", () => {
+    const c = createEddnCollector(deps());
+    c.onCodex(codex({}));
+    c.onCodex(codex({ systemId64: "8888", body: "Other 3", system: "Other" }));
+    expect(c.status().kept).toBe(1);
+    expect(c.clearBodies()).toBe(1);
+    expect(c.bodies({}).total).toBe(0);
+    expect(c.clearCodex()).toBe(2);
+    expect(c.codex({}).total).toBe(0);
+    // The same plant heard again in the same region: back on the list, but what was first heard there is remembered.
+    c.onCodex(codex({ systemId64: "7777", body: "Third 3", system: "Third" }));
+    expect(c.codex({}).total).toBe(1);
+    expect(c.codex({ newOnly: true }).total).toBe(0);
+    expect(c.status().kept).toBe(0);
+    expect(c.clearBodies()).toBe(0);
+  });
+
+  it("a body he removed is not kept again when another scan of it comes in (review 2026-12-10)", () => {
+    const c = createEddnCollector(deps());
+    c.putRule({ name: "Icy", conditions: [{ field: "planetClass", op: "eq", value: "Icy body" }] });
+    c.onBody(body({ bodyId: 7, scan: { planetClass: "Icy body", landable: true } }));
+    c.onBody(body({ bodyId: 8, scan: { planetClass: "Icy body", landable: true } }));
+    expect(c.status().kept).toBe(2);
+    const [one] = c.bodies({}).rows.map((r) => r.key);
+    expect(c.deleteBody(one!)).toBe(true);
+    expect(c.clearBodies()).toBe(1);
+    c.onBody(body({ bodyId: 7, scan: { planetClass: "Icy body", landable: true } }));
+    c.onBody(body({ bodyId: 8, scan: { planetClass: "Icy body", landable: true } }));
+    expect(c.status().kept).toBe(0);
+    // A body never removed still comes in.
+    c.onBody(body({ bodyId: 9, scan: { planetClass: "Icy body", landable: true } }));
+    expect(c.status().kept).toBe(1);
   });
 
   it("does not call a plant new when the codex data already has it there", () => {
@@ -282,6 +319,118 @@ describe("the scoreboard", () => {
     const rows = s.table(1);
     expect(rows).toHaveLength(1);
     const want = SCORE_POINTS.honkNew + SCORE_POINTS.scanNew + SCORE_POINTS.scan + SCORE_POINTS.dssNew + SCORE_POINTS.organicLogFootfall;
-    expect(rows[0]).toMatchObject({ app: "EDMC", uploaders: 2, points: want, bubble: 1 });
+    // Two ids (u1, u2): two commanders for up to 3 minutes each = 0.1 commander-hours.
+    expect(rows[0]).toMatchObject({ app: "EDMC", commanderHours: 0.1, points: want, bubble: 1 });
+    expect(rows[0]!.perHour).toBe(Math.round(want / 0.1));
+  });
+
+  it("pairs across EDDN's 3-minute ids: a first map, the footfall bonus and the third organic scan (owner 2026-12-12)", () => {
+    const s = new EddnScorer(new Set(), () => T0);
+    // The body scanned under one id, mapped and sampled under later ones (EDDN renews the id every 3 minutes).
+    s.ingest(env("journal/1", { event: "Scan", ScanType: "Detailed", SystemAddress: 9999, BodyID: 3, WasDiscovered: true, WasMapped: false, WasFootfalled: false }, "a"));
+    s.ingest(env("journal/1", { event: "SAASignalsFound", SystemAddress: 9999, BodyID: 3 }, "b"));
+    s.ingest(env("scanorganic/1", { ScanType: "Log", SystemAddress: 9999, Body: 3, Species: "$Codex_Ent_Stratum_07_Name;" }, "c"));
+    s.ingest(env("scanorganic/1", { ScanType: "Sample", SystemAddress: 9999, Body: 3, Species: "$Codex_Ent_Stratum_07_Name;" }, "d"));
+    s.ingest(env("scanorganic/1", { ScanType: "Sample", SystemAddress: 9999, Body: 3, Species: "$Codex_Ent_Stratum_07_Name;" }, "e"));
+    const want = SCORE_POINTS.scan + SCORE_POINTS.dssNew + SCORE_POINTS.organicLogFootfall + SCORE_POINTS.organicAnalyseFootfall;
+    const row = s.table(1)[0]!;
+    expect(row.points).toBe(want);
+    expect(row.footfallShare).toBe(1);
+    // A honk whose arrival-star scan came under another id is still paired.
+    s.ingest(env("fssdiscoveryscan/1", { SystemAddress: 5555 }, "f"));
+    s.ingest(env("journal/1", { event: "Scan", ScanType: "AutoScan", SystemAddress: 5555, BodyID: 0, StarType: "G", DistanceFromArrivalLS: 0, WasDiscovered: false }, "g"));
+    expect(s.table(1)[0]!.points).toBe(want + SCORE_POINTS.honkNew);
+  });
+
+  it("counts each id once, and reads an old file's one row per uploader as ids per app and day", () => {
+    const s = new EddnScorer(new Set(), () => T0);
+    for (let i = 0; i < 3; i++) s.ingest(env("journal/1", { event: "Scan", ScanType: "Detailed", SystemAddress: 9999, BodyID: i, WasDiscovered: true }, "same"));
+    s.ingest(env("journal/1", { event: "Scan", ScanType: "Detailed", SystemAddress: 9999, BodyID: 9, WasDiscovered: true }, "other"));
+    expect(s.rollups().ids).toEqual([{ day: "2026-12-04", app: "EDMC", ids: 2 }]);
+    expect(s.rollups()).not.toHaveProperty("uploaders");
+    const old = new EddnScorer(new Set(), () => T0);
+    old.restore({
+      daily: [{ day: "2026-12-04", app: "EDMC", category: "scan", events: 40, points: 40 }],
+      uploaders: Array.from({ length: 20 }, (_, i) => ({ day: "2026-12-04", app: "EDMC", uploader: `u${i}`, events: 2, points: 2 })),
+    });
+    // 20 ids = 1 commander-hour.
+    expect(old.table(1)[0]).toMatchObject({ commanderHours: 1, points: 40, perHour: 40 });
+    expect(old.rollups().ids).toEqual([{ day: "2026-12-04", app: "EDMC", ids: 20 }]);
+  });
+});
+
+describe("a green gas giant's codex entry reaches the giant (its BodyID is the ship's body)", () => {
+  const green = (at: string) =>
+    codex({ bodyId: 0, body: "Far Away", token: "$Codex_Ent_Green_Sudarsky_Class_II_Name;", name: "green sudarsky class ii", category: "$Codex_Category_StellarBodies;", at });
+  const giant = (bodyId: number, at: string, planetClass = "Sudarsky class II gas giant") =>
+    body({ bodyId, scan: { planetClass, surfaceTemperature: 200, massEM: 300, radius: 7e7 }, discovered: false, firstAt: at, lastAt: at, scanAts: [at] });
+  /** A collector on a clock the test moves; `settle()` lets the decision's wait pass and runs the minute tick. */
+  const make = () => {
+    let now = T0;
+    const c = createEddnCollector(deps({ now: () => now }));
+    return {
+      c,
+      settle: (ms = 11_000) => {
+        now += ms;
+        c.tick();
+      },
+    };
+  };
+
+  it("codex first, then the giant scanned in the same second: kept as green once the wait has passed", () => {
+    const { c, settle } = make();
+    c.onCodex(green("2026-12-04T10:00:00Z"));
+    c.onBody(giant(7, "2026-12-04T10:00:00Z"));
+    expect(c.body("9999:7")).toBeNull();
+    settle();
+    expect(c.body("9999:7")?.values.greenGasGiant).toBe(true);
+    expect(c.body("9999:7")?.rules).toContain("Green gas giants");
+  });
+
+  it("the giant first, then its codex entry", () => {
+    const { c, settle } = make();
+    c.onBody(giant(7, "2026-12-04T10:00:01Z"));
+    c.onCodex(green("2026-12-04T10:00:00Z"));
+    settle();
+    expect(c.body("9999:7")?.values.greenGasGiant).toBe(true);
+  });
+
+  it("the giant of the very second wins over a sibling a second off that arrived first", () => {
+    const { c, settle } = make();
+    c.onBody(giant(6, "2026-12-04T09:59:59Z"));
+    c.onCodex(green("2026-12-04T10:00:00Z"));
+    c.onBody(giant(7, "2026-12-04T10:00:00Z"));
+    settle();
+    expect(c.body("9999:7")?.values.greenGasGiant).toBe(true);
+    expect(c.body("9999:6")).toBeNull();
+  });
+
+  it("not another class, not a giant scanned minutes apart, not a tie between two in either order", () => {
+    const { c, settle } = make();
+    c.onBody(giant(5, "2026-12-04T10:00:00Z", "Sudarsky class III gas giant"));
+    c.onBody(giant(6, "2026-12-04T09:55:00Z"));
+    c.onCodex(green("2026-12-04T10:00:00Z"));
+    settle();
+    expect(c.body("9999:5")).toBeNull();
+    expect(c.body("9999:6")).toBeNull();
+    for (const codexFirst of [true, false]) {
+      const t = make();
+      if (codexFirst) t.c.onCodex(green("2026-12-04T10:00:00Z"));
+      t.c.onBody(giant(8, "2026-12-04T10:00:00Z"));
+      t.c.onBody(giant(9, "2026-12-04T10:00:00Z"));
+      if (!codexFirst) t.c.onCodex(green("2026-12-04T10:00:00Z"));
+      t.settle();
+      expect(t.c.body("9999:8")).toBeNull();
+      expect(t.c.body("9999:9")).toBeNull();
+    }
+  });
+
+  it("an entry waits at most ten minutes for its giant", () => {
+    const { c, settle } = make();
+    c.onCodex(green("2026-12-04T10:00:00Z"));
+    settle(11 * 60_000);
+    c.onBody(giant(7, "2026-12-04T10:00:00Z"));
+    settle();
+    expect(c.body("9999:7")).toBeNull();
   });
 });

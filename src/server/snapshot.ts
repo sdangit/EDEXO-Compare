@@ -37,6 +37,11 @@ import {
 } from "./snapshotSystemInfo.js";
 import { bodyKey } from "../shared/bodyKey.js";
 import { hudReadDistance } from "./shipInSystem.js";
+import { edexoApiAvailable, edexoApiLive, ownerLocalEdexoApiUp } from "./edexoApiUploader.js";
+import { contributePromptDue } from "./uploadSettingsOptions.js";
+import { currentFronts } from "./edexoApiFronts.js";
+import { edexoApiFirst } from "./lookupPolicy.js";
+import { hyperspaceJumpView } from "./hyperspaceJump.js";
 import { ownCarrierJump } from "../shared/ownAssets.js";
 // The unsold exobiology's value moved to organicValue.ts (item 30); the live strip is still importable from here.
 export { organicLiveSummary } from "./organicValue.js";
@@ -80,6 +85,7 @@ function withFirstFootfall(
   return {
     ...jt,
     likelyFirstFootfall: lookup.verdict(jt.starSystem),
+    firstFootfallBy: lookup.answeredBy(jt.starSystem),
     // The Next jump card's "Discovered by you" (owner, 2026-10-06): your journals say you were first.
     discoveredByYou: jt.systemAddress ? store.commanderDiscoveredSystem(jt.systemAddress) === true : false,
   };
@@ -326,6 +332,27 @@ export function buildSnapshot(
       sent: store.eddnUploadSent,
       failed: store.eddnUploadFailed,
     },
+    // Greyed out while the service can't be used (edexoApiAvailable): "coming soon" before it was live, "not answering"
+    // since (live); shown off, the stored switch kept.
+    edexoApiUpload: {
+      enabled: store.edexoApiUploadEnabled && edexoApiAvailable(),
+      comingSoon: !edexoApiAvailable(),
+      live: edexoApiLive(),
+      switchOn: store.edexoApiUploadEnabled,
+      sent: store.edexoApiUploadSent,
+      failed: store.edexoApiUploadFailed,
+      pending: store.edexoApiPending(),
+    },
+    // Where look-ups go now (owner 2026-12-10: "Lookups should show EDEXO-API"; lookupPolicy.ts).
+    lookups: {
+      primary: edexoApiFirst() ? "edexo-api" : "spansh",
+      backup: store.lookupBackupEnabled,
+      local: ownerLocalEdexoApiUp(),
+      mode: store.lookupMode,
+      ...(edexoApiAvailable() ? { fronts: { ...currentFronts() } } : {}),
+    },
+    // Once per update, only while both sendings are off (owner 2026-12-10).
+    contributePromptDue: contributePromptDue(store),
     edsmAutoFetch: {
       enabled: store.edsmAutoFetchEnabled,
       ...edsmCredentialsStatus(),
@@ -367,6 +394,7 @@ export function buildSnapshot(
     statusDestination: bootLoading ? null : store.statusDestination,
     hudReadDistance: !bootLoading && hudReadDistance(store),
     jumpTarget: bootLoading ? null : withFirstFootfall(store.nextJumpTarget(), store),
+    hyperspaceJump: bootLoading ? null : hyperspaceJumpView(store),
     boxelCopied: store.boxelCopied,
     boxelsRevision: store.boxelsRevision,
     focusedSystemUndiscovered:
@@ -376,6 +404,7 @@ export function buildSnapshot(
     liveShipFuelRange: bootLoading ? null : buildLiveShipFuelRangeDTO(store, cachedStarRoles!),
     footTravelOdometerEnabled: store.footTravelOdometerEnabled,
     photoStamp: store.photoStamp,
+    systemCardChips: store.systemCardChips,
     footTravelOdometerTracking: bootLoading ? false : store.footTravelOdometerTracking,
     footTravelDistanceMeters: bootLoading ? 0 : store.footTravelDistanceMeters,
     exoOrganicOverlay: bootLoading ? null : buildExoOrganicOverlayDto(store, getCachedPrices()),

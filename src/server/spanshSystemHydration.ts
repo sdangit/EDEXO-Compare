@@ -10,11 +10,14 @@
  *   type `Barycentre` are Spansh's own: they become the records a journal `ScanBaryCentre` makes,
  *   the barycentre's orbit, which is how far a planet pair is from its star.
  */
+import { edexoApiFirst, otherLookupsAllowed } from "./lookupPolicy.js";
 import type { ExplorationScanRecord } from "../shared/types.js";
 import {
   mapBarycentreBodyToExplorationRecord,
   mapEdsmBodyToExplorationRecord,
 } from "./edsmSystemHydration.js";
+
+import { edexoApiNameHits } from "./edexoApiReads.js";
 
 const SPANSH_NAMES_URL = "https://spansh.co.uk/api/systems/field_values/system_names";
 const SPANSH_DUMP_URL = "https://spansh.co.uk/api/dump";
@@ -27,11 +30,18 @@ function pickNum(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
 
-export type SpanshSearchResult = { ok: true; systems: SpanshSystemHit[] } | { ok: false; error: string };
+/** `source`: who answered (owner 2026-12-10: "Lookups should show EDEXO-API"); absent = Spansh. */
+export type SpanshSearchResult = { ok: true; systems: SpanshSystemHit[]; source?: "edexo-api" } | { ok: false; error: string };
 
 export async function searchSpanshSystemsByName(query: string, maxResults = 25): Promise<SpanshSearchResult> {
   const q = query.trim();
   if (q.length < 2) return { ok: false, error: "Enter at least 2 characters." };
+  // EDEXO-API first (plan-1.4.6 §90a; nothing while it is "coming soon"); its answer is final, an empty one too
+  // (owner 2026-12-10: "no record" counts). Spansh only when it could not be asked and Options allows (lookupPolicy.ts),
+  // and every time while EDEXO-API is not online.
+  const own = edexoApiFirst("names") ? await edexoApiNameHits(q, maxResults).catch(() => undefined) : undefined;
+  if (own) return { ok: true, systems: own, source: "edexo-api" };
+  if (!otherLookupsAllowed("names")) return { ok: false, error: "EDEXO-API could not be asked; Spansh is off as its backup (Options)." };
   let res: Response;
   try {
     res = await fetch(`${SPANSH_NAMES_URL}?q=${encodeURIComponent(q)}`, {
@@ -119,11 +129,16 @@ export async function fetchSpanshBodiesAsExplorationRecords(
   return spanshDumpToExplorationRecords(data, systemAddress, systemNameHint);
 }
 
-/** Exported for tests: `{ system: { name, id64, bodies: [...] } }` (or the system object itself). */
+/**
+ * Exported for tests: `{ system: { name, id64, bodies: [...] } }` (or the system object itself). `exactWhole`: a
+ * whole-number temperature is the game's own value (EDEXO-API, from journals); Spansh's whole numbers are EDSM's
+ * rounding for bodies only EDSM knew (about 25 % of its gas giants), so there they are not precise.
+ */
 export function spanshDumpToExplorationRecords(
   data: unknown,
   systemAddress: number,
   systemNameHint: string,
+  opts: { exactWhole?: boolean } = {},
 ): FetchSpanshBodiesResult {
   const root = data && typeof data === "object" ? (data as Record<string, unknown>) : null;
   const sys =
@@ -143,6 +158,10 @@ export function spanshDumpToExplorationRecords(
       type === "barycentre"
         ? mapBarycentreBodyToExplorationRecord(body, systemAddress, starSystem)
         : mapEdsmBodyToExplorationRecord(body, systemAddress, starSystem);
+    // Spansh and EDEXO-API (read through this dump shape) carry the full temperature (review 2026-12-11 C2), except
+    // Spansh's whole numbers: EDSM's rounding, which put a ladder rung on a crack for ~1 % of them and painted the
+    // look green (research 2026-12-13 gas-giants.md §1.5). The GGG verdict already ignores whole numbers.
+    if (rec && rec.surfaceTemperature != null) rec.tempPrecise = opts.exactWhole === true || !Number.isInteger(rec.surfaceTemperature);
     if (rec) out.push(rec);
   }
   if (out.length === 0) return { ok: false, error: "Spansh bodies could not be read for this system." };

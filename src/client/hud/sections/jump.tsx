@@ -8,6 +8,7 @@ import { liveProgressShort } from "@shared/routeProgress";
 import { fsdPercent } from "@shared/fsdWear";
 import { isGiantStarType, starTypeLabel, starTypeShort } from "@shared/starTypeNames";
 import { scoopableStarType } from "@shared/stellarScoop";
+import type { NextJumpDiceCell, NextJumpDiceDTO } from "@shared/nextJumpDice";
 
 /* ============================================================== Next jump ==================== */
 /*
@@ -37,17 +38,25 @@ type JumpTarget = NonNullable<HudSnapshot["jumpTarget"]> & {
   source?: string;
   discoveredByYou?: boolean;
   likelyFirstFootfall?: boolean | null;
+  firstFootfallBy?: "edexo-api" | "edsm" | "journal" | null;
 };
+
+/** Who answered a first-footfall verdict, as the HUD writes it (owner 2026-12-12). */
+export function footfallByName(by: "edexo-api" | "edsm" | "journal" | null | undefined): string | null {
+  return by === "edexo-api" ? "EDEXO-API" : by === "edsm" ? "EDSM" : by === "journal" ? "your journals" : null;
+}
 
 /*
   Who has been to the system ahead (owner, 2026-10-06; it read "nobody has been here"): Undiscovered in
   light green, Discovered in dark orange-red, Discovered by you in blue, each with a shadow so it reads
-  on a green-tinted custom HUD. Undiscovered / Discovered come from EDSM (server/firstFootfallLookup.ts:
+  on a green-tinted custom HUD. Undiscovered / Discovered come from EDEXO-API while it is online, else EDSM (server/firstFootfallLookup.ts:
   no answer yet shows nothing); "by you" from the commander's journals. Only before arriving.
 */
 function Discovered({ jt }: { jt: JumpTarget | null }) {
   let label: string | null = null;
   let kind = "";
+  // Who answered (owner 2026-12-12): EDEXO-API or EDSM after Undiscovered / Discovered; "by you" needs no source.
+  const by = footfallByName(jt?.firstFootfallBy);
   if (jt && jt.starSystem && !jt.arrived) {
     if (jt.discoveredByYou) {
       label = "Discovered by you";
@@ -60,9 +69,16 @@ function Discovered({ jt }: { jt: JumpTarget | null }) {
       kind = "known";
     }
   }
+  const from = label && kind !== "you" && by ? by : null;
   return (
-    <div className={"jump__disc" + (kind ? " jump__disc--" + kind : "")} data-f="disc" hidden={!label}>
+    <div
+      className={"jump__disc" + (kind ? " jump__disc--" + kind : "")}
+      data-f="disc"
+      hidden={!label}
+      title={from ? `${label}: answered by ${from}` : undefined}
+    >
       {label || ""}
+      {from ? <span className="jump__disc-by"> · {from}</span> : null}
     </div>
   );
 }
@@ -82,20 +98,28 @@ function askNextBoxel(key: string): void {
   if (!key || (key === nextBoxel.key && !retry)) return;
   nextBoxel.key = key;
   nextBoxel.failedAt = 0;
+  const changed = () => {
+    boxelRev++;
+    for (const l of boxelListeners) l();
+  };
+  // As the dice (review 2026-12-11 H3): a failure counts only for the system still asked, and wakes the line later.
+  const failed = () => {
+    if (nextBoxel.key !== key) return;
+    nextBoxel.failedAt = Date.now();
+    setTimeout(changed, 30_500);
+  };
   fetch(api("/api/expedition/field?radius=500&limit=1&light=1"), { cache: "no-store" })
     .then((r) => {
-      if (!r.ok) nextBoxel.failedAt = Date.now();
+      if (!r.ok) failed();
       return r.ok ? (r.json() as Promise<{ boxels?: { name?: string; code?: string; distanceLy: number; evPerJump: number }[] }>) : null;
     })
     .then((j) => {
+      if (nextBoxel.key !== key) return;
       const b = j && j.boxels && j.boxels[0];
       nextBoxel.boxel = b ? { name: b.name || b.code + " boxel", distanceLy: b.distanceLy, evPerJump: b.evPerJump } : null;
-      boxelRev++;
-      for (const l of boxelListeners) l();
+      changed();
     })
-    .catch(() => {
-      nextBoxel.failedAt = Date.now();
-    });
+    .catch(failed);
 }
 const millions = (v: number) =>
   v >= 1e9 ? (v / 1e9).toFixed(1) + " B" : v >= 1e6 ? (v / 1e6).toFixed(1) + " M" : Math.round(v / 1e3) + " k";
@@ -134,7 +158,14 @@ function NextBoxel({ d }: { d: HudSnapshot }) {
   Shown only once a hunt was run; asked once per system and every 30 seconds, so a new or stopped hunt shows without
   a jump (owner 2026-12-04: the line stayed after the plan was cleared).
 */
-type Hunt = { label: string; boxel: { name: string; distanceLy: number; matches: number; spansh?: { known: number; found?: number } } | null };
+type Hunt = {
+  label: string;
+  boxel: { name: string; distanceLy: number; matches: number; spansh?: { known: number; found?: number } } | null;
+  /** The drawer's "Known bodies" answer (2026-12-13): its best body from where the ship is now. */
+  body?: { name: string; system: string; distanceLy: number; valueCr: number; footfall: "open" | "unknown" } | null;
+};
+/** "94.9 M" / "850 k" credits. */
+const crWords = (cr: number) => (cr >= 1e6 ? `${(cr / 1e6).toFixed(1)} M` : `${Math.round(cr / 1e3)} k`);
 const HUNT_EVERY_MS = 30_000;
 const hunt: { key: string | null; at: number; value: Hunt | null } = { key: null, at: 0, value: null };
 const huntListeners = new Set<() => void>();
@@ -179,9 +210,18 @@ function NextHunt({ d }: { d: HudSnapshot }) {
   }, [key, rev]);
   const h = hunt.value;
   const b = h?.boxel ?? null;
+  const k = h?.body ?? null;
   return (
-    <div className="jump__boxel" data-f="hunt" hidden={!b}>
-      {h && b ? (
+    <div className="jump__boxel" data-f="hunt" hidden={!b && !k}>
+      {h && k ? (
+        <>
+          <span className="jump__boxel-k">Hunt</span> {k.name}{" "}
+          <span className="jump__boxel-v">
+            {k.distanceLy < 0.5 ? "here" : `${Math.round(k.distanceLy).toLocaleString("en-US")} ly`} ·{" "}
+            {k.footfall === "open" ? `${crWords(k.valueCr)} CR ${h.label}` : `≈${crWords(k.valueCr)} CR · walked on: unknown`}
+          </span>
+        </>
+      ) : h && b ? (
         <>
           <span className="jump__boxel-k">Hunt</span> {b.name}{" "}
           <span className="jump__boxel-v">
@@ -513,19 +553,25 @@ export function renderRouteStrip(d: HudSnapshot, el: HTMLElement): void {
     const h = hops[i]!;
     const k = starKind(h.starClass);
     /*
-      The arrow's colour says what EDSM knows about the system it points at (owner, 2026-09-24):
+      The arrow's colour says what EDEXO-API (while it is online) or EDSM knows about the system it points at (owner, 2026-09-24):
       orange = someone has been there, electric blue = no record at all, grey = no answer.
       The arrow only — the hop keeps the star-class colour, which is the fuel question.
     */
     const ff = h.likelyFirstFootfall;
     const sepClass = ff === true ? " hop__sep--first" : ff === false ? "" : " hop__sep--unknown";
-    const sepTitle = ff == null && h.firstFootfallNote ? ' title="' + esc(h.firstFootfallNote) + '"' : "";
+    const byName = footfallByName(h.firstFootfallBy);
+    const sepTitle =
+      ff == null && h.firstFootfallNote
+        ? ' title="' + esc(h.firstFootfallNote) + '"'
+        : ff != null && byName
+          ? ' title="' + esc((ff ? "Nobody has been there" : "Someone has been there") + " (" + byName + ")") + '"'
+          : "";
     html +=
       (i ? '<span class="hop__sep' + sepClass + '"' + sepTitle + ' aria-hidden="true">››</span>' : "") +
       '<span class="hop hop--' +
       k.kind +
       '" title="' +
-      esc(h.starSystem + " — " + k.label + (ff === true ? " — nobody has been here" : "")) +
+      esc(h.starSystem + " — " + k.label + (ff === true ? " — nobody has been here" : "") + (ff != null && byName ? " (" + byName + ")" : "")) +
       '">' +
       esc(starTypeShort(h.starClass) || "?") +
       (h.refuel && h.refuel !== "none" ? fuelPumpHtml(h.refuel) : "") +
@@ -602,12 +648,139 @@ function UnsavedRoute({ d }: { d: HudSnapshot }) {
   );
 }
 
+/*
+  Built and cut only when the hops, the look or the width changed (HUD review 2026-12-10, plan-1.4.6 §88a item 3): it was
+  rebuilt on every render of the section, and each hop cut read the layout again (~25 forced layouts per snapshot on a
+  long route). The width is watched on its own now: a resized window no longer redraws the sections (theme.ts quiet).
+*/
 function RouteStrip({ d }: { d: HudSnapshot }) {
   const el = useRef<HTMLDivElement>(null);
+  const drawnKey = useRef("");
+  const last = useRef(d);
+  last.current = d;
   useLayoutEffect(() => {
-    if (el.current) renderRouteStrip(d, el.current);
+    if (!el.current) return;
+    const root = document.documentElement;
+    const key = JSON.stringify(d.liveShipFuelRange?.navRoute ?? null) + "|" + root.className + "|" + root.style.fontSize;
+    if (key === drawnKey.current) return;
+    drawnKey.current = key;
+    renderRouteStrip(d, el.current);
   });
+  useEffect(() => {
+    const node = el.current;
+    if (!node || typeof ResizeObserver !== "function") return;
+    let width = -1;
+    const ro = new ResizeObserver(() => {
+      const w = node.clientWidth;
+      const was = width;
+      width = w;
+      // Shown or hidden is the build's own doing (it cut at the width it had); only a real width change cuts again.
+      if (was <= 0 || w <= 0 || w === was) return;
+      renderRouteStrip(last.current, node);
+    });
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, []);
   return <div className="jump__route" data-f="route" hidden ref={el} />;
+}
+
+/*
+  The next jump's dice (owner 2026-12-10, plan-1.4.6 §89): age, bodies, metallicity and birth mass of the system the
+  Next jump section names, in a 2×2 grid under the route line. Off unless chosen in the launcher (edexoHudNextDice).
+  Asked once per system (server/nextJumpDice.ts: real values first, the dice where none), never per snapshot; a failed
+  ask is asked again after half a minute.
+*/
+const nextDice: { key: string | null; name: string | null; value: NextJumpDiceDTO | null; failedAt: number } = {
+  key: null,
+  name: null,
+  value: null,
+  failedAt: 0,
+};
+const diceListeners = new Set<() => void>();
+let diceRev = 0;
+const diceChanged = () => {
+  diceRev++;
+  for (const l of diceListeners) l();
+};
+function askNextDice(key: string, name: string, address: number | null): void {
+  const retry = nextDice.failedAt && Date.now() - nextDice.failedAt > 30000;
+  if (!key || (key === nextDice.key && !retry)) return;
+  nextDice.key = key;
+  nextDice.failedAt = 0;
+  // The same system asked again (arrival, its star's scan, the honk): the grid keeps what it shows until the new
+  // answer (review 2026-12-11: it hid and showed three times in a few seconds, moving the section each time).
+  if (nextDice.name !== name) nextDice.value = null;
+  nextDice.name = name;
+  /*
+    A failure counts only while it is still the system asked for (review 2026-12-11 H3: system A's late failure marked
+    B), and brings a re-render half a minute later: the section renders only when its fields change, so parked with
+    nothing moving the retry never came.
+  */
+  const failed = () => {
+    if (nextDice.key !== key) return;
+    nextDice.failedAt = Date.now();
+    setTimeout(diceChanged, 30_500);
+  };
+  const q = "name=" + encodeURIComponent(name) + (address != null ? "&address=" + address : "");
+  fetch(api("/api/hud/next-dice?" + q), { cache: "no-store" })
+    .then((r) => {
+      if (!r.ok) failed();
+      return r.ok ? (r.json() as Promise<NextJumpDiceDTO>) : null;
+    })
+    .then((j) => {
+      // A newer system was asked for meanwhile: this answer is not for it.
+      if (nextDice.key !== key) return;
+      if (j || nextDice.name !== name) nextDice.value = j;
+      diceChanged();
+    })
+    .catch(failed);
+}
+
+function DiceCell({ k, c, wide }: { k: string; c: NextJumpDiceCell | null; wide?: boolean }) {
+  return (
+    <div
+      className={"jump__dice-c" + (c && c.from === "dice" ? " jump__dice-c--dice" : "") + (c?.band ? " jump__dice-c--band-" + c.band : "") + (wide ? " jump__dice-c--wide" : "")}
+      title={c ? c.title : undefined}
+    >
+      <span className="jump__dice-k">{k}</span> <span className="jump__dice-v">{c ? c.text : "—"}</span>
+    </div>
+  );
+}
+
+function NextDice({ d }: { d: HudSnapshot }) {
+  useSyncExternalStore(
+    (l) => {
+      diceListeners.add(l);
+      return () => diceListeners.delete(l);
+    },
+    () => diceRev,
+  );
+  const on = pref("edexoHudNextDice", "0") === "1";
+  const jt = d.jumpTarget;
+  const name = jt && jt.starSystem ? jt.starSystem : "";
+  const address = jt && Number.isSafeInteger(jt.systemAddress) ? jt.systemAddress : null;
+  // Asked again on arrival and when the honk counts the bodies (review 2026-12-10): real values replace the dice.
+  const ds = d.dScanBodies;
+  const honk = jt && jt.arrived && ds && ds.systemName === name ? ds.total : "";
+  const key = name ? name + "|" + (address ?? "") + "|" + (jt && jt.arrived ? 1 : 0) + "|" + honk : "";
+  useLayoutEffect(() => {
+    if (on) askNextDice(key, name, address);
+  });
+  const v = on && nextDice.key === key ? nextDice.value : null;
+  const any = !!v && !!(v.age || v.bodies || v.metal || v.birthMass || v.nebula);
+  return (
+    <div className="jump__dice" data-f="dice" hidden={!any}>
+      {any ? (
+        <>
+          <DiceCell k="Age" c={v!.age} />
+          <DiceCell k="Bodies" c={v!.bodies} />
+          <DiceCell k="Metal" c={v!.metal} />
+          <DiceCell k="Birth mass" c={v!.birthMass} />
+          {v!.nebula ? <DiceCell k="Planetary nebula" c={v!.nebula} wide /> : null}
+        </>
+      ) : null}
+    </div>
+  );
 }
 
 function Jump({ d }: { d: HudSnapshot }) {
@@ -656,6 +829,7 @@ function Jump({ d }: { d: HudSnapshot }) {
         </div>
       </div>
       <RouteStrip d={d} />
+      <NextDice d={d} />
       <UnsavedRoute d={d} />
       <NeutronLive d={d} />
       <RefuelBar d={d} />
@@ -668,6 +842,8 @@ function Jump({ d }: { d: HudSnapshot }) {
 }
 
 export const jump: HudSection = {
+  // What it reads of the snapshot: drawn again only when one of these changed (Panel.tsx; tests/hudSectionKeys.test.tsx).
+  keys: ["boxelCopied", "currentSystemAddress", "dScanBodies", "fsdHealth", "huntRev", "jumpTarget", "jumponium", "liveShipFuelRange", "navRouteUnsaved", "neutronLive", "remainingJumpsInRoute"],
   title: "Next jump",
   render: (d) => <Jump d={d} />,
 };

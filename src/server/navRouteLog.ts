@@ -13,6 +13,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { EDSM_USER_AGENT } from "./edsmSystemHydration.js";
+import { edexoApiKnownNames } from "./edexoApiReads.js";
+import { edexoApiFirst, otherLookupsAllowed } from "./lookupPolicy.js";
 import type { NavRouteWaypointDTO } from "./navRouteFuel.js";
 import { resolveCommanderDataDir } from "./paths.js";
 import { writeFileAtomic } from "./atomicWrite.js";
@@ -28,9 +30,11 @@ export interface NavRouteSystem {
   lastSeen: string;
   /** How many plotted routes passed through it (every plot, the routes no longer kept too). */
   routes: number;
-  /** EDSM's answer: true it knows the system, false it does not, absent not asked. */
+  /** The answer: true the system is known, false it is not, absent not asked (named `edsm` from when EDSM alone was asked). */
   edsm?: boolean;
   edsmAt?: string;
+  /** Who answered: EDEXO-API (owner 2026-12-10, lookupPolicy.ts); absent = EDSM. */
+  knownBy?: "edexo-api";
 }
 
 export interface NavRouteRecord {
@@ -42,7 +46,8 @@ export interface NavRouteRecord {
 }
 
 interface FileShape {
-  formatVersion: 1;
+  /** 2 (2026-12-10): EDEXO-API's answers count a system known only when somebody has been there (edexoApiReads.ts). */
+  formatVersion: 1 | 2;
   routes: NavRouteRecord[];
   systems: NavRouteSystem[];
 }
@@ -87,6 +92,16 @@ function ensureLoaded(): void {
     const j = JSON.parse(readFileSync(f, "utf8")) as FileShape;
     routes = Array.isArray(j.routes) ? j.routes : [];
     for (const s of j.systems ?? []) if (typeof s?.address === "number") systems.set(s.address, s);
+    // A version 1 file's EDEXO-API answers counted a system known from anybody's plotted route ("Discovered" for a
+    // system the owner reached first, 2026-12-10): asked again. EDSM's answers stay.
+    if (j.formatVersion !== 2) {
+      for (const s of systems.values()) {
+        if (s.knownBy !== "edexo-api") continue;
+        delete s.edsm;
+        delete s.edsmAt;
+        delete s.knownBy;
+      }
+    }
     lastKey = routes.length ? routes[routes.length - 1]!.systems.join(":") : "";
   } catch {
     /* unreadable: start a new list */
@@ -114,7 +129,7 @@ function saveNow(): void {
   revision++;
   try {
     const f = filePath();
-    const body: FileShape = { formatVersion: 1, routes, systems: [...systems.values()] };
+    const body: FileShape = { formatVersion: 2, routes, systems: [...systems.values()] };
     writeFileAtomic(f, JSON.stringify(body), "utf8");
   } catch {
     /* a later save tries again */
@@ -198,9 +213,19 @@ export function plottedSystem(address: number): NavRouteSystem | null {
  * Every kept system, compact for the map's layer and the search: [address, name, star class, x, y, z, EDSM (0 not
  * asked, 1 knows it, 2 does not), routes].
  */
-export function plottedSystemsCompact(): [number, string, string, number, number, number, 0 | 1 | 2, number][] {
+/** The answer as one number: 0 not asked, 1 / 2 known / not by EDSM, 3 / 4 known / not by EDEXO-API (owner 2026-12-10). */
+export function plottedSystemsCompact(): [number, string, string, number, number, number, 0 | 1 | 2 | 3 | 4, number][] {
   ensureLoaded();
-  return [...systems.values()].map((s) => [s.address, s.name, s.starClass, s.pos[0], s.pos[1], s.pos[2], s.edsm === undefined ? 0 : s.edsm ? 1 : 2, s.routes]);
+  return [...systems.values()].map((s) => [
+    s.address,
+    s.name,
+    s.starClass,
+    s.pos[0],
+    s.pos[1],
+    s.pos[2],
+    s.edsm === undefined ? 0 : ((s.edsm ? 1 : 2) + (s.knownBy === "edexo-api" ? 2 : 0)) as 1 | 2 | 3 | 4,
+    s.routes,
+  ]);
 }
 
 let plottedCache: { revision: number; list: readonly NavRouteSystem[] } | null = null;
@@ -250,16 +275,44 @@ export function clearNavRouteLog(): void {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Ask EDSM about these systems, in the background. Systems already answered are skipped. One check at
- * a time: a second call while one runs is ignored.
+ * Ask whether these systems are known, in the background: EDEXO-API while it is online (owner 2026-12-10: "the
+ * Planned route using EDEXO-API, instead of the EDSM lookup"), EDSM behind it as Options allows (lookupPolicy.ts),
+ * EDSM alone otherwise. Systems already answered are skipped. One check at a time: a second call while one runs is
+ * ignored. `edexoApiKnown` stands in for EDEXO-API in tests.
  */
-export async function checkNavRouteSystemsOnEdsm(addresses: number[], fetchImpl: typeof fetch = fetch, gapMs = REQUEST_GAP_MS): Promise<void> {
+export async function checkNavRouteSystemsOnEdsm(
+  addresses: number[],
+  fetchImpl: typeof fetch = fetch,
+  gapMs = REQUEST_GAP_MS,
+  edexoApiKnown: (names: string[]) => Promise<Map<string, boolean> | undefined> = edexoApiKnownNames,
+): Promise<void> {
   ensureLoaded();
   if (checking) return;
   const todo = [...new Set(addresses)]
     .map((a) => systems.get(a))
     .filter((s): s is NavRouteSystem => !!s && s.edsm === undefined);
   checking = { done: 0, total: todo.length, note: null };
+  if (edexoApiFirst("known") && todo.length) {
+    const known = await edexoApiKnown(todo.map((s) => s.name)).catch(() => undefined);
+    if (known) {
+      const at = new Date().toISOString();
+      for (const s of todo) {
+        s.edsm = known.get(s.name.trim()) === true;
+        s.edsmAt = at;
+        s.knownBy = "edexo-api";
+      }
+      checking = null;
+      saveSoon();
+      return;
+    }
+    if (!otherLookupsAllowed("known")) {
+      checking = { done: 0, total: todo.length, note: "EDEXO-API could not be asked; Spansh and EDSM are off as its backup (Options)" };
+      setTimeout(() => {
+        checking = null;
+      }, 15_000).unref?.();
+      return;
+    }
+  }
   try {
     for (let i = 0; i < todo.length; i += NAMES_PER_REQUEST) {
       const batch = todo.slice(i, i + NAMES_PER_REQUEST);
@@ -287,6 +340,7 @@ export async function checkNavRouteSystemsOnEdsm(addresses: number[], fetchImpl:
       for (const s of batch) {
         s.edsm = known.has(s.name.trim().toLowerCase());
         s.edsmAt = at;
+        delete s.knownBy;
       }
       checking = { ...checking, done: Math.min(todo.length, i + batch.length) };
       saveSoon();

@@ -46,7 +46,7 @@ export interface ExpeditionBoxelDTO {
    * A whole-galaxy hunt's boxel looked up on Spansh (plan-1.4.0 §6.2): the systems it knows there and how many of
    * them already hold the target (absent when a look-up cannot tell). `matches` is after both.
    */
-  spansh?: { known: number; found?: number; fetchedAt: string };
+  spansh?: { known: number; found?: number; fetchedAt: string; source?: "edexo-api" | "edsm" };
   /**
    * Where a Stars hunt's `matches` came from: "predictor" = the star predictor's own count of the boxel's unlogged
    * numbers (h boxels it covers, plan-1.4.5.md §4a3); absent = the region tables (the average of boxels like it).
@@ -157,5 +157,74 @@ export interface ExpeditionCandidatesDTO {
   /** Systems in the boxel the journals, the galaxy index or a Spansh / EDSM look-up already know. */
   knownSystems: number;
   /** Where the boxel's Spansh look-up stands (named boxels only); its known systems are left out of `candidates`. */
-  lookup?: { state: "done" | "queued" | "running" | "none"; fetchedAt?: string };
+  lookup?: { state: "done" | "queued" | "running" | "none"; fetchedAt?: string; source?: "edexo-api" | "edsm" };
+}
+
+/**
+ * "Known bodies, first footfall open" (plan-galaxy-search-11122026, 2026-12-13): bodies somebody scanned that nobody
+ * has walked on, from EDEXO-API's galaxy search, valued by the app's own species predictor
+ * (`/api/expedition/known-bodies`, built by `server/galaxySearchKnownBodies.ts`).
+ */
+export interface KnownBodyDTO {
+  bodyId: number;
+  /** The body's whole name ("Sol 4 a"). */
+  name: string;
+  /** "open": the newest Scan with the flag said nobody had walked on it; "unknown": no Scan ever carried the flag. */
+  footfall: "open" | "unknown";
+  /** When the flag was last reported (ISO): "walked on: no, as of ...". Null for "unknown". */
+  footfallAt: string | null;
+  bioSignals: number | null;
+  type: string | null;
+  distLs: number | null;
+  /** Expected organic credits at list price (×1): Σ chance × price over the predicted species. */
+  baseCr: number;
+  /** What it is ranked by: ×5 when open; for "unknown" ×(1 + 4 × the measured share still open), see `unknownShare`. */
+  valueCr: number;
+  /** The likeliest species (up to three). */
+  species: { name: string; chancePct: number | null; cr: number | null }[];
+  /** The genera of every species the predictor shows on it (not only the three above): the drawer's Genus filter. */
+  genera?: string[];
+  /** Other commanders logged species here (EDEXO-API's codex entries / organic scans): somebody may have walked on it since. */
+  loggedByOthers?: true;
+}
+
+export interface KnownSystemDTO {
+  id64: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  distanceLy: number;
+  /** Jumps to reach it at the ship's jump range (one at least). */
+  jumps: number;
+  /** Σ its bodies' valueCr, and that per jump. */
+  valueCr: number;
+  valuePerJump: number;
+  bodies: KnownBodyDTO[];
+}
+
+export interface KnownBodiesDTO {
+  /** Who answered: always EDEXO-API (Spansh has no footfall flags). */
+  source: "edexo-api";
+  /** Which of its stores, and how fresh its galaxy file is (its `asOf`). */
+  store: string | null;
+  asOf: string | null;
+  from: { x: number; y: number; z: number };
+  radiusLy: number;
+  jumpRangeLy: number;
+  unknown: "include" | "exclude";
+  /** The share of "unknown" bodies taken as still open in their ranking (measured, see the server module). */
+  unknownShare: number;
+  /** Bodies the service sent, and whether it had more than were asked for (the nearest are kept). */
+  bodiesAsked: number;
+  more: boolean;
+  /** Systems of the answer it knew no bodies of when asked again (left out). */
+  missing: number;
+  systems: KnownSystemDTO[];
+}
+
+/** `/api/expedition/known-bodies/status`: whether the mode is offered, and why not. */
+export interface KnownBodiesStatusDTO {
+  offered: boolean;
+  why: string | null;
 }

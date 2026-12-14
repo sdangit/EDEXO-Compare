@@ -8,13 +8,27 @@
 import type { BoxelLookupRecord, BoxelLookupService, LookupSystemFacts } from "./boxelLookup.js";
 import { LOOKUP_GAP_MS, starLabel } from "./boxelLookup.js";
 import type { ExpeditionTarget } from "./expeditionTargets.js";
+import type { KnownBodiesDTO } from "../shared/dto/expedition.js";
 import { inStarGroup, starGroupOfTarget } from "../shared/starGroups.js";
 
 /**
  * The last whole-galaxy hunt the galaxy map's drawer ran for bodies or stars (its target and the codes asked for),
  * for the HUD's line (owner 2026-11-24: "HUD your way"). This session only.
  */
-let lastHunt: { target: string; codes: string | null; visitShare: number } | null = null;
+let lastHunt: GalaxyHunt | null = null;
+
+/**
+ * The HUD's hunt: a whole-galaxy boxel hunt (its target), or the drawer's last "Known bodies" answer (target "known",
+ * 2026-12-13: "the HUD's hunt line from the top row"), ranked again from the ship on each ask, so the HUD costs
+ * EDEXO-API nothing. `visitedBefore`: the answer's systems the commander had already flown to when it came, so only the
+ * ones flown since drop off the line.
+ */
+export interface GalaxyHunt {
+  target: string;
+  codes: string | null;
+  visitShare: number;
+  known?: { dto: KnownBodiesDTO; genus: string | null; visitedBefore: ReadonlySet<string> };
+}
 
 /** Moves when a hunt starts, changes or stops: in the snapshot, so the HUD asks again at once (owner 2026-12-04). */
 let huntRevisionN = 0;
@@ -36,8 +50,17 @@ export function rememberHunt(target: string, codes: string | null, visitShare = 
   onHuntChange?.();
 }
 
-export function lastGalaxyHunt(): { target: string; codes: string | null; visitShare: number } | null {
+export function lastGalaxyHunt(): GalaxyHunt | null {
   return lastHunt;
+}
+
+/** The drawer's "Known bodies" answer becomes the HUD's hunt (a new answer or genus moves the revision). */
+export function rememberKnownHunt(dto: KnownBodiesDTO, genus: string | null, visitedBefore: ReadonlySet<string>): void {
+  const k = lastHunt?.known;
+  if (lastHunt?.target === "known" && k?.dto === dto && k.genus === genus) return;
+  lastHunt = { target: "known", codes: null, visitShare: 0, known: { dto, genus, visitedBefore } };
+  huntRevisionN++;
+  onHuntChange?.();
 }
 
 /** The hunt is over (owner 2026-12-04: the HUD's Hunt line stayed after the plan was cleared): the HUD drops its line. */
@@ -83,9 +106,9 @@ export function lookupRecordFor(prefix: string): BoxelLookupRecord | null {
 }
 
 /** Where one boxel's look-up stands: kept (with its date), waiting in the queue, being read, or none. */
-export function lookupStateOf(prefix: string): { state: "done" | "queued" | "running" | "none"; fetchedAt?: string } {
+export function lookupStateOf(prefix: string): { state: "done" | "queued" | "running" | "none"; fetchedAt?: string; source?: "edexo-api" | "edsm" } {
   const r = service?.get(prefix) ?? null;
-  if (r?.complete || r?.source === "edsm") return { state: "done", fetchedAt: r.fetchedAt };
+  if (r?.complete || r?.source === "edsm") return { state: "done", fetchedAt: r.fetchedAt, ...(r.source ? { source: r.source } : {}) };
   if (service?.status()?.running && current === prefix) return { state: "running" };
   if (queue.includes(prefix) || current === prefix) return { state: "queued" };
   return { state: "none" };

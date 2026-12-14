@@ -4,6 +4,8 @@
   in the same order; the class keeps one-line methods that call these). The handlers themselves live in
   gameStateEvents*.ts, gameStateSales.ts and gameStateShip.ts.
 */
+import { ENGINEERING_EVENTS, engineeringLine } from "../shared/engineeringState.js";
+import { JUMPONIUM_EVENTS, jumponiumLine } from "../shared/jumponium.js";
 import type { JournalLine } from "../shared/types.js";
 import { shipDamageVehicle } from "../shared/shipDamage.js";
 import * as journalEvents from "./gameStateEvents.js";
@@ -16,6 +18,9 @@ export function apply(s: GameStateStore, line: JournalLine): void {
   const ts = (line.timestamp as string) ?? new Date().toISOString();
   s.lastEventIso = ts;
   if (event) journalEvents.noteAboard(s, event, line);
+  // The jump under way ends with the arrival, or with anything that puts the ship somewhere else (the HUD's jump view).
+  if (s.hyperspaceJump && (event === "FSDJump" || event === "Location" || event === "LoadGame" || event === "Died" || event === "Resurrect" || event === "Shutdown"))
+    s.hyperspaceJump = null;
 
   try {
     // The ship's SRVs, fighters and the Nomad (1.3.1): launched, docked, lost, rebuilt, taken over. First, because
@@ -23,6 +28,14 @@ export function apply(s: GameStateStore, line: JournalLine): void {
     shipDamageVehicle(s.shipDamage, line as Record<string, unknown>);
     // The tank's last known level, before LoadGame and others return early below.
     if (event) ship.noteJournalFuel(s, event, line as Record<string, unknown>, ts);
+    // The Engineering tab (shared/engineeringState.ts): every owned ship and its modules, engineers, suits, the
+    // locker. Here, before LoadGame and Loadout return early below.
+    if (event && ENGINEERING_EVENTS.has(event) && engineeringLine(s.engineering, line as Record<string, unknown>)) s.engineeringRev++;
+    // The hold (Cargo.json) and an empty ShipLocker line (ShipLocker.json) are read by GET /api/engineering, and so are the
+    // material counts (the Laboratory's, below): a pick-up, trade, synthesis or reward moves them (Fable review K2).
+    else if (event === "Cargo" || event === "ShipLocker" || (event && JUMPONIUM_EVENTS.has(event))) s.engineeringRev++;
+    // The Laboratory's fitted AFMUs come from Loadout too, which never reached it below (found 2026-12-13).
+    if (event === "Loadout") jumponiumLine(s.jumponium, line as Record<string, unknown>);
     if (event === "Commander") return journalEvents.onCommander(s, line);
 
     if (event === "LoadGame") return journalEvents.onLoadGame(s, line);
@@ -61,8 +74,21 @@ export function apply(s: GameStateStore, line: JournalLine): void {
         const starSystem = typeof line.StarSystem === "string" ? line.StarSystem : "";
         const systemAddress = typeof line.SystemAddress === "number" ? line.SystemAddress : 0;
         const starClass = typeof line.StarClass === "string" ? line.StarClass : "";
-        if (starSystem)
+        if (starSystem) {
           s.lastJumpTarget = { starSystem, systemAddress, starClass, at: ts, arrived: false };
+          // The target's place now: a one-jump route's NavRoute.json is emptied ~6 s into the jump (NavRouteClear).
+          const hop = (s.liveNavRoute ?? []).find((w) => (systemAddress ? w.systemAddress === systemAddress : w.starSystem === starSystem));
+          s.hyperspaceJump = {
+            starSystem,
+            systemAddress,
+            starClass,
+            at: ts,
+            ...(line.Taxi === true ? { taxi: true } : {}),
+            ...(hop ? { targetPos: [hop.starPos[0], hop.starPos[1], hop.starPos[2]] as [number, number, number] } : {}),
+            ...(s.liveStatusFuelMainT != null ? { fuelT0: s.liveStatusFuelMainT } : {}),
+            ...(s.liveStatusCargoT != null ? { cargoT0: s.liveStatusCargoT } : {}),
+          };
+        }
       }
     }
 

@@ -29,6 +29,7 @@ import { bodyKey } from "../shared/bodyKey.js";
 import { likelyCodex } from "../shared/codexCount.js";
 import { systemHonkCredits, type HonkBody } from "./explorationValue.js";
 import { explorationDataValueBreakdown } from "./explorationDataEstimate.js";
+import { brightestStar } from "../shared/gasGiantLook.js";
 
 const isBelt = (r: ExplorationScanRecord) =>
   /asteroidcluster/i.test((r.bodyType ?? "").replace(/\s+/g, "")) || /belt cluster/i.test(r.bodyName ?? "");
@@ -71,7 +72,7 @@ export interface ScanRouteInput {
   addr: number;
   name: string;
   records: readonly ExplorationScanRecord[];
-  source: "journal" | "spansh";
+  source: "journal" | "spansh" | "edexo-api";
   bio: Bio;
   /** Body keys mapped already (journal), and whether the commander's scans were the first. */
   mapped?: (key: string) => boolean;
@@ -97,6 +98,15 @@ export function shipBodyIn(store: GameStateStore, addr: number): number | null {
   if (addr !== store.currentSystemAddress || !key?.startsWith(prefix)) return null;
   const id = Number(key.slice(prefix.length));
   return Number.isInteger(id) ? id : null;
+}
+
+/**
+ * The system's brightest star (radius² × T⁴, shared/gasGiantLook.ts brightestStar): the System map tints gas giants by
+ * the same star, and so does the route's predicted look (review 2026-12-10: the two picked differently).
+ */
+function mainStarOfRecords(records: ScanRouteInput["records"]): { starType: string; subclass: number | null } | null {
+  const best = brightestStar(records.filter((r) => !r.isSynthetic && !!r.starType && explorationRecordIsStellar(r)));
+  return best?.starType ? { starType: best.starType, subclass: best.subclass ?? null } : null;
 }
 
 /** The view from records: positions, values, targets and the route. Pure, for tests. */
@@ -168,6 +178,9 @@ export function buildScanRoute(input: ScanRouteInput): ScanRouteDTO {
       moon: Array.isArray(r.parents) && r.parents.some((p) => !!p && typeof p === "object" && "Planet" in (p as object)),
       orbitLs: r.semiMajorAxis ? r.semiMajorAxis / METRES_PER_LS : null,
       radiusKm: r.radius ? r.radius / 1000 : null,
+      tempK: star ? null : (r.surfaceTemperature ?? null),
+      ...(!star && r.edsmHydrated && !r.tempPrecise ? { edsmTemp: true } : {}),
+      massEM: star ? null : (r.massEM ?? null),
       fssCr,
       dssCr,
       mapped,
@@ -208,6 +221,8 @@ export function buildScanRoute(input: ScanRouteInput): ScanRouteDTO {
     },
     startId,
     startShip,
+    mainStar: mainStarOfRecords(records),
+    systemAddress: input.addr,
     bodies,
     route: { order: route.order.map((s) => s.item), totalLs: route.totalLs },
     bodyCount: { known: bodies.length, total, missing: total != null ? Math.max(0, total - bodies.length) : 0 },
@@ -359,7 +374,7 @@ export function spanshScanRoute(
     addr: sys.systemAddress,
     name: sys.starSystem,
     records: sys.records,
-    source: "spansh",
+    source: sys.source === "edexo-api" ? "edexo-api" : "spansh",
     bio: spanshBio(store, sys),
     totalBodies: sys.bodyCount ?? null,
     ...opts,

@@ -2,7 +2,8 @@
  * Plan 2026-11-10 Phase 7.1: one Status.json tick, out of startEdexo. A torn read is not "off the surface", a missing
  * file clears the live fields, and an unchanged file pushes nothing.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as features from "../src/server/platformFeatures.js";
 import { GameStateStore } from "../src/server/gameState.js";
 import { createStatusTick, type StatusTickDeps } from "../src/server/statusTick.js";
 
@@ -78,20 +79,104 @@ describe("createStatusTick", () => {
     tick();
     expect(push).toHaveBeenCalledTimes(2);
   });
+});
 
-  it.each(["win32", "linux", "darwin"])("keeps live fuel on %s and sends radar only on HUD platforms", (platform) => {
-    const original = Object.getOwnPropertyDescriptor(process, "platform")!;
-    Object.defineProperty(process, "platform", { ...original, value: platform });
+describe.each(["win32", "linux", "darwin"] as const)("status updates on %s", (platform) => {
+  beforeEach(() => {
+    const capabilities = features.platformFeatures(platform);
+    vi.spyOn(features, "platformFeatures").mockReturnValue(capabilities);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("keeps live fuel and sends radar only on HUD platforms", () => {
+    const { tick, store, broadcastExoLive, push } = setup(() => status(20));
+    store.overlayTouchdownBodyKey = "1:2";
+    tick();
+    tick();
+    expect(store.liveStatusFuelMainT).toBe(20);
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(broadcastExoLive).toHaveBeenCalledTimes(platform === "darwin" ? 0 : 2);
+  });
+
+  it("on a sample run, the same radar frame and the same metres push nothing; a new frame pushes once", () => {
+    let frame = { exoOrganicOverlay: { visible: true, sampleCount: 1 }, exoMinimap: { marks: [{ m: 1 }] } };
+    const { tick, store, push, broadcastExoLive } = setup(() => status(20), { buildExoLive: () => frame as never });
+    store.exoOrganicTracker = { bodyKey: "1:2", minSampleDistanceM: 100 } as never;
+    tick();
+    expect(push).toHaveBeenCalledTimes(1); // the fuel's first reading and the run's first frame
+    tick();
+    tick();
+    expect(push).toHaveBeenCalledTimes(1);
+    // The radar still goes out on every tick: the broadcaster drops the identical ones.
+    expect(broadcastExoLive).toHaveBeenCalledTimes(platform === "darwin" ? 0 : 3);
+    frame = { ...frame, exoMinimap: { marks: [{ m: 2 }] } };
+    tick();
+    expect(push).toHaveBeenCalledTimes(2);
+    tick();
+    expect(push).toHaveBeenCalledTimes(2);
+  });
+
+  it("sends the radar frame with no run and no touchdown too: the planet flown over has a radar", () => {
+    const { tick, broadcastExoLive, push } = setup(() => status(20));
+    tick();
+    tick();
+    expect(broadcastExoLive).toHaveBeenCalledTimes(platform === "darwin" ? 0 : 2);
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  it("the game closed on a run: the radar's lost fix goes out once, then nothing", () => {
+    const { tick, store, push, broadcastExoLive } = setup(enoent);
+    store.exoOrganicTracker = { bodyKey: "1:2", minSampleDistanceM: 100 } as never;
+    store.exoOrganicLastFix = { lat: 1, lon: 2 } as never;
+    tick();
+    tick();
+    expect(broadcastExoLive).toHaveBeenCalledTimes(platform === "darwin" ? 0 : 1);
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the HUD's jump view ends without an event (review 2026-12-10)", () => {
+  const withFlags = (flags: number) => () => JSON.stringify({ timestamp: "2026-12-10T10:00:00Z", event: "Status", Flags: flags });
+
+  it("a cancelled charge: no FsdCharging and no FsdJump for a few seconds clears it and pushes", () => {
+    vi.useFakeTimers();
     try {
-      const { tick, store, broadcastExoLive, push } = setup(() => status(20));
-      store.overlayTouchdownBodyKey = "1:2";
+      vi.setSystemTime(Date.parse("2026-12-10T10:00:00Z"));
+      let flags = 1 << 17; // charging
+      const { tick, store, push } = setup(() => withFlags(flags)());
+      store.hyperspaceJump = { starSystem: "B", systemAddress: 2, starClass: "M", at: "2026-12-10T10:00:00Z" };
       tick();
+      expect(store.hyperspaceJump).not.toBeNull();
+      flags = 0; // the charge stopped
+      vi.setSystemTime(Date.parse("2026-12-10T10:00:05Z"));
       tick();
-      expect(store.liveStatusFuelMainT).toBe(20);
-      expect(push).toHaveBeenCalledTimes(1);
-      expect(broadcastExoLive).toHaveBeenCalledTimes(platform === "darwin" ? 0 : 2);
+      expect(store.hyperspaceJump).not.toBeNull(); // not yet: a gap between charge and tunnel is not an end
+      push.mockClear();
+      vi.setSystemTime(Date.parse("2026-12-10T10:00:09Z"));
+      tick();
+      expect(store.hyperspaceJump).toBeNull();
+      expect(push).toHaveBeenCalled();
     } finally {
-      Object.defineProperty(process, "platform", original);
+      vi.useRealTimers();
+    }
+  });
+
+  it("in the tunnel (FsdJump) it stays; a game that stopped mid-jump is cleared after three minutes", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.parse("2026-12-10T10:00:00Z"));
+      const { tick, store } = setup(withFlags(1 << 30));
+      store.hyperspaceJump = { starSystem: "B", systemAddress: 2, starClass: "M", at: "2026-12-10T10:00:00Z" };
+      vi.setSystemTime(Date.parse("2026-12-10T10:00:30Z"));
+      tick();
+      expect(store.hyperspaceJump).not.toBeNull();
+      vi.setSystemTime(Date.parse("2026-12-10T10:03:30Z"));
+      tick();
+      expect(store.hyperspaceJump).toBeNull();
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

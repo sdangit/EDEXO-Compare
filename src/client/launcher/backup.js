@@ -213,27 +213,23 @@ function backupCheckFolder(folder, forTile) {
       var there = r.dataVolume ? " (" + r.dataVolume + ")" : "";
       var usb = r.usb ? " It is on a USB drive." : "";
       box.hidden = false;
+      box.title = "";
       if (r.level === "same-volume") {
         box.className = "backup-risk backup-risk--red";
         box.innerHTML = "";
         var b = document.createElement("strong");
         b.textContent = "Same partition as " + what + there + ". ";
         box.appendChild(b);
-        box.appendChild(document.createTextNode(
-          "Backups here still bring back deleted or damaged files, but if the drive fails, is wiped or Windows is " +
-          "reinstalled, they are lost together with the originals. Another drive, a USB drive or a synced folder is safer. " +
-          "If this is the only drive you have, backing up here is still better than no backup."
-        ));
+        box.appendChild(document.createTextNode("A failed drive or a reinstall loses both. Another drive or a USB drive is safer."));
+        box.title = "Backups here still bring back deleted or damaged files. If this is the only drive you have, backing up here is still better than no backup.";
       } else if (r.level === "same-disk") {
         box.className = "backup-risk backup-risk--yellow";
         box.innerHTML = "";
         var y = document.createElement("strong");
         y.textContent = "Same physical drive. ";
         box.appendChild(y);
-        box.appendChild(document.createTextNode(
-          "This folder" + here + " is on another partition of the drive that holds " + what + there + ". It survives a wiped " +
-          "partition, but if the drive itself fails, the data and its backups are lost for good. Another drive or a USB drive is safer."
-        ));
+        box.appendChild(document.createTextNode("If the drive fails, both are lost. Another drive or a USB drive is safer."));
+        box.title = "This folder" + here + " is on another partition of the drive that holds " + what + there + ". It survives a wiped partition, not a failed drive.";
       } else if (r.level === "separate") {
         box.className = "backup-risk backup-risk--ok";
         box.textContent = r.network
@@ -319,6 +315,55 @@ function backupRestoreJournals(file) {
   });
 }
 
+/**
+ * "Restore logs from backup" (owner 2026-12-08, plan-1.4.6 §59): count every file missing since the newest backup —
+ * the journal folder's (journals and the game's other files) and EDEXO's own when the backup has them (owner
+ * 2026-12-10: "should copy all missing files. Not just journals") — ask once with those numbers, then copy them back.
+ * The journal folder's go in at once; EDEXO's wait for a restart ("Restart now" shows). Nothing already there is
+ * replaced.
+ */
+function backupRestoreMissing() {
+  backupShowErr("");
+  backupNote("Checking the newest backup…");
+  /** @param {number} n @param {string} one @param {string} many */
+  var count = function (n, one, many) { return n + " " + (n === 1 ? one : many); };
+  backupJson("/api/backup/restore-missing", { dryRun: true })
+    .then(function (d) {
+      if (!d.written) {
+        backupNote("Nothing to restore: every file in the newest backup (" + backupWhen(d.created) + ") is still there.");
+        return null;
+      }
+      var logs = d.logs ? d.logs.written : d.written;
+      var app = d.appData ? d.appData.written : 0;
+      var lines = [];
+      if (logs) lines.push(count(logs, "file is", "files are") + " missing from your logs folder (" + d.target + ").");
+      if (app) lines.push(count(app, "EDEXO file is", "EDEXO files are") + " missing; " + (app === 1 ? "it comes" : "they come") + " back when EDEXO restarts.");
+      if (!window.confirm(
+        lines.join("\n") + "\n\nCopy " + (d.written === 1 ? "it" : "them") + " back from the backup of " + backupWhen(d.created) + "? Nothing already there is replaced."
+      )) {
+        backupNote("");
+        return null;
+      }
+      return backupJson("/api/backup/restore-missing", { dryRun: false });
+    })
+    .then(function (r) {
+      if (!r) return;
+      var logs = r.logs ? r.logs.written : r.written;
+      var app = r.appData ? r.appData.written : 0;
+      var parts = [];
+      if (logs || !app) parts.push(count(logs, "file", "files") + " copied back to " + r.target);
+      if (app) parts.push(count(app, "EDEXO file", "EDEXO files") + " ready: restart the app to finish");
+      // An entry the backup could not give back (damaged in the zip) is skipped, not the end of the restore.
+      if (r.damaged) parts.push(count(r.damaged, "file", "files") + " in the backup could not be read (damaged) and " + (r.damaged === 1 ? "was" : "were") + " skipped");
+      backupNote(parts.join("; ") + ".");
+      backupRefresh(false);
+    })
+    .catch(function (e) {
+      backupNote("");
+      backupShowErr("Could not restore the logs: " + (e && e.message ? e.message : e));
+    });
+}
+
 /** What ran when the page loaded, in the order it ran (main.js calls each module's in the file's old order). */
 export function start() {
 
@@ -364,6 +409,7 @@ export function start() {
         .then(backupLoadList)
         .catch(function (e) { backupShowErr("Backup failed: " + (e && e.message ? e.message : e)); backupRefresh(false); });
     });
+    /** @type {HTMLElement} */ (document.getElementById("backupRestoreMissing")).addEventListener("click", backupRestoreMissing);
     /** @type {HTMLElement} */ (document.getElementById("backupOpenFolder")).addEventListener("click", function () {
       backupJson("/api/backup/open-folder", {}).catch(function (e) { backupShowErr(String(e && e.message ? e.message : e)); });
     });

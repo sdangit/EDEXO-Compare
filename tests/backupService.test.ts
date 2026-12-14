@@ -2,11 +2,11 @@
  * When backups run (src/server/backupService.ts): a minute after Shutdown, every N hours, after a
  * crash once the journal is quiet and the game is gone, and never two at once.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { listBackups } from "../src/server/backup.js";
+import { applyPendingRestore, listBackups, RESTORE_PENDING_DIR } from "../src/server/backup.js";
 import { AFTER_SHUTDOWN_MS, createBackupService, QUIET_MS, type BackupService } from "../src/server/backupService.js";
 
 const cleanup: (() => void)[] = [];
@@ -49,6 +49,86 @@ function setup(opts: { gameRunning?: boolean | null; everyHours?: number } = {})
 async function settle(svc: BackupService) {
   for (let i = 0; i < 200 && (await svc.status()).running; i++) await new Promise((r) => setTimeout(r, 10));
 }
+
+describe("restore logs from backup (plan-1.4.6 §59)", () => {
+  it("counts first, then writes only the journals missing from the folder the app reads, never replacing one", async () => {
+    const { svc, journals } = setup();
+    writeFileSync(path.join(journals, "Journal.2026-09-30T100000.01.log"), "kept\n");
+    await svc.runNow("test");
+    await settle(svc);
+    rmSync(path.join(journals, "Journal.2026-09-29T100000.01.log")); // lost since
+    writeFileSync(path.join(journals, "Journal.2026-09-30T100000.01.log"), "newer\n"); // changed since: stays
+    const dry = await svc.restoreMissingLogs(true);
+    expect(dry).toMatchObject({ written: 1, target: journals });
+    expect(dry.backup).toMatch(/^EDExoCompare-backup-FALrenica-/);
+    expect(existsSync(path.join(journals, "Journal.2026-09-29T100000.01.log"))).toBe(false);
+    const r = await svc.restoreMissingLogs(false);
+    expect(r.written).toBe(1);
+    expect(readFileSync(path.join(journals, "Journal.2026-09-29T100000.01.log"), "utf8")).toBe("{}\n");
+    expect(readFileSync(path.join(journals, "Journal.2026-09-30T100000.01.log"), "utf8")).toBe("newer\n");
+    expect((await svc.restoreMissingLogs(true)).written).toBe(0);
+  });
+
+  it("brings back every missing file: the journal folder's all, EDEXO's own staged for the next start (owner 2026-12-10)", async () => {
+    const { svc, journals, root } = setup();
+    const app = path.join(root, "app");
+    writeFileSync(path.join(journals, "NavRoute.json"), '{"Route":[]}');
+    await svc.runNow("test");
+    await settle(svc);
+    rmSync(path.join(journals, "NavRoute.json"));
+    rmSync(path.join(journals, "Journal.2026-09-29T100000.01.log"));
+    rmSync(path.join(app, "edexo-foot-scanned.json"));
+    const dry = await svc.restoreMissingLogs(true);
+    expect(dry).toMatchObject({ written: 3, logs: { written: 2 }, appData: { written: 1 } });
+    expect(existsSync(path.join(app, RESTORE_PENDING_DIR))).toBe(false);
+    const r = await svc.restoreMissingLogs(false);
+    expect(r).toMatchObject({ written: 3, logs: { written: 2 }, appData: { written: 1 } });
+    expect(existsSync(path.join(journals, "Journal.2026-09-29T100000.01.log"))).toBe(true);
+    expect(readFileSync(path.join(journals, "NavRoute.json"), "utf8")).toBe('{"Route":[]}');
+    // EDEXO's file waits for the restart (the launcher's "Restart now" row), then comes back; nothing else moves.
+    expect(existsSync(path.join(app, "edexo-foot-scanned.json"))).toBe(false);
+    expect((await svc.status()).restorePending).toBe(true);
+    applyPendingRestore(app);
+    expect(readFileSync(path.join(app, "edexo-foot-scanned.json"), "utf8")).toBe("{}");
+    expect((await svc.restoreMissingLogs(true)).written).toBe(0);
+  });
+
+  it("a missing file the app writes again before the restart keeps the app's copy (review 2026-12-11 B1)", async () => {
+    const { svc, root } = setup();
+    const app = path.join(root, "app");
+    await svc.runNow("test");
+    await settle(svc);
+    rmSync(path.join(app, "edexo-foot-scanned.json"));
+    expect((await svc.restoreMissingLogs(false)).appData.written).toBe(1);
+    // The app writes its own copy between the click and the restart.
+    writeFileSync(path.join(app, "edexo-foot-scanned.json"), '{"newer":true}');
+    const log = applyPendingRestore(app);
+    expect(readFileSync(path.join(app, "edexo-foot-scanned.json"), "utf8")).toBe('{"newer":true}');
+    expect(log[0]).toMatch(/1 written by the app since the restore was asked kept as they are/);
+    expect(existsSync(path.join(app, RESTORE_PENDING_DIR))).toBe(false);
+  });
+
+  it("a failed full restore's leftovers (no marker) are cleared, not applied by the missing-files button (B2)", async () => {
+    const { svc, root } = setup();
+    const app = path.join(root, "app");
+    await svc.runNow("test");
+    await settle(svc);
+    // What a full restore that failed half way leaves: a staged copy of a live file, no marker.
+    mkdirSync(path.join(app, RESTORE_PENDING_DIR), { recursive: true });
+    writeFileSync(path.join(app, RESTORE_PENDING_DIR, "edexo-user-prefs.json"), '{"old":true}');
+    writeFileSync(path.join(app, "edexo-user-prefs.json"), '{"live":true}');
+    rmSync(path.join(app, "edexo-foot-scanned.json"));
+    await svc.restoreMissingLogs(false);
+    applyPendingRestore(app);
+    expect(readFileSync(path.join(app, "edexo-user-prefs.json"), "utf8")).toBe('{"live":true}');
+    expect(readFileSync(path.join(app, "edexo-foot-scanned.json"), "utf8")).toBe("{}");
+  });
+
+  it("says so when there is no backup yet", async () => {
+    const { svc } = setup();
+    await expect(svc.restoreMissingLogs(true)).rejects.toThrow(/No complete backup/);
+  });
+});
 
 describe("backup service", () => {
   it.each([false, true])("backs up after Shutdown even when the process probe reports running=%s", async (gameRunning) => {
