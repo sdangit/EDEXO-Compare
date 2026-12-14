@@ -1,3 +1,174 @@
+# EDEXO for macOS
+
+This fork lets you use EDEXO in a browser or an Electron window while Elite Dangerous
+runs in CrossOver. Start the game first so EDEXO can read its journals. The Mac builds
+omit HUD overlays and game-process checks.
+
+[Mac releases](https://github.com/sdangit/EDEXO-Compare/releases) ·
+[Run from source](#run-from-source) · [Build locally](#build-local-releases) ·
+[Journals and settings](#journals-and-settings) · [Upstream README](#edexo)
+
+The original README below covers Windows and Linux downloads. Our `macos` branch
+contains the port, and `main` mirrors the original repository.
+Contributors and agents should follow the [branch and integration workflow](AGENTS.md).
+
+## macOS / CrossOver (local port)
+
+### Run from source
+
+Use Node 26 LTS, at least 26.13 (`.nvmrc` pins the major), and install the locked
+dependencies with `npm ci`. Start Elite Dangerous in CrossOver before starting
+this app; the port reads the journals the game writes inside its bottle.
+
+```sh
+npm ci
+npm run build
+npm run start:client           # browser UI at http://127.0.0.1:7111
+```
+
+For development, `npm run dev` runs Vite at port 5173 and the API at port 7111.
+`npm run electron:dev:mac` builds and opens the native launcher, which can open
+the main app in a browser or an Electron window.
+
+### Build local releases
+
+Run packaging on a Mac. The default target is the build machine's architecture;
+both scripts accept `--arch arm64` or `--arch x64`.
+
+```sh
+npm run dist:mac               # self-contained browser release for this Mac's architecture
+npm run dist:mac -- --arch x64 # optional Intel release, built on macOS
+npm run dist:mac:electron      # .app and release ZIP in dist/electron-out-mac
+```
+
+The browser release is under `dist/mac/` as a folder and `.tar.gz`. It embeds Node 26;
+users do not need Node installed. Double-click `edexo-client.command` in the extracted
+folder, and keep its Terminal window open; Ctrl+C stops the server. Settings and
+backups are available at `http://127.0.0.1:7111/launcher.html`.
+
+The Electron release is `dist/electron-out-mac/mac-arm64/EDExoCompare.app` on
+Apple Silicon (`mac/EDExoCompare.app` for Intel). Open the `.app` to use the native
+launcher. The same build also creates `dist/electron-out-mac/EDExoCompare-<version>-macos-<arch>.zip`
+containing the `.app`, ready for manual download; a DMG is not required. Both releases
+include the web app, species data, and SQLite WASM assets.
+The browser release uses maintained `@yao-pkg/pkg` packaging; Electron uses its
+own runtime and `electron-builder`.
+
+### Updates and publishing a personal release
+
+The Mac launcher checks **sdangit/EDEXO-Compare**, never upstream, for application updates.
+It accepts published, non-prerelease tags named `v<version>-macos` only when they contain
+an uploaded asset for the running architecture (`arm64` or `x64`) and build:
+
+- Electron: `EDExoCompare-<version>-macos-<arch>.zip`
+- Browser: `EDExoCompare-<version>-macos-<arch>.tar.gz`
+
+Drafts, upstream tags, and releases missing the matching asset do not trigger a notification.
+Until a compatible release exists, the launcher says so instead of claiming the app is up to date.
+**Download Mac** opens that fork release page. Quit the app, extract the ZIP, and replace
+`EDExoCompare.app` in Applications; browser users replace the extracted release folder.
+The Mac port does not download or install updates itself. Settings remain in the user data folder.
+
+Keep `package.json` and `src/server/appVersion.ts` at the upstream version, with at most one
+Mac release per upstream version. Skipping upstream releases is supported. Replacing an asset
+under the same version does not generate a new update notification. **What's new** reuses
+upstream notes through the installed base version and labels them as upstream changes;
+there is no separate Mac changelog to maintain.
+
+After integrating the work into `macos`, use the release command from a clean checkout:
+
+```sh
+nvm use 26
+npm run release:mac
+```
+
+GitHub CLI (`gh`) must be installed and authenticated (`gh auth login` once); Google Chrome
+must be installed for the browser smoke test. The command reads the version automatically,
+installs the committed dependencies with `npm ci`, runs unit tests, typecheck and lint, then
+builds and smoke-tests both archives for the Mac running the command. It generates release
+notes linking to upstream changes and attaches SHA-256 checksums.
+
+After all checks pass, it pushes the tested commit to `origin/macos`, creates a **draft**
+release in this fork pinned to that exact commit, uploads the ZIP, browser archive and
+checksums, and verifies the uploaded sizes and SHA-256 digests. It prints and opens the
+GitHub draft page. Review the notes and assets, then click **Publish release** on GitHub.
+The command never publishes a release itself.
+
+A failed build or test stops before any push or upload. Rerunning the command can resume
+an interrupted draft for the same commit; it replaces only that architecture's draft assets.
+An already published version, a draft for another commit, or a conflicting tag stops the
+command without modifying the existing release. Release assets remain under `dist/`.
+
+### Journals and settings
+
+The default journal folder is:
+
+```text
+~/Library/Application Support/CrossOver/Bottles/Elite Dangerous/drive_c/users/crossover/Saved Games/Frontier Developments/Elite Dangerous
+```
+
+For a different bottle, use **Journal folder** in the launcher or set
+`ED_JOURNAL_DIR="/absolute/path/to/journals"`. Settings live in
+`~/Library/Application Support/ED Exo Compare`.
+
+Journal selection takes precedence in this order: `ED_JOURNAL_DIR`, the saved
+launcher selection, then the CrossOver default. The selected folder must contain
+the game's `Journal.*.log` files. Journal updates are watched while the app runs;
+`Status.json` continues to supply live main-app telemetry.
+
+### Supported behavior and limitations
+
+The macOS experience excludes HUD overlays, their controls, and game-process/focus
+checks. Journals and `Status.json` still update the main app. Automatic departure
+backups rely on journal `Shutdown` events; crash/process-exit detection is excluded.
+The launcher can still make manual and scheduled backups.
+
+These personal-use builds are not notarized. Browser executables and the Electron app use
+ad-hoc signing without a Developer ID certificate. Existing Windows/Linux
+overlay functionality is retained for those platforms.
+
+Apple Silicon browser and packaged Electron releases have passed automated smoke
+tests and initial manual testing. Intel packaging is supported but has not been
+validated on an Intel Mac. These builds retain the upstream version number;
+they are local port artifacts, not an upstream release.
+
+### Verify changes
+
+```sh
+npm test
+npm run test:mac               # focused macOS integration and regression checks
+npm run typecheck              # client, shared types, server, tests, Electron and launcher
+npm run lint
+npm run dist:mac
+npm run test:e2e:mac            # requires installed Google Chrome; uses synthetic journals
+npm run dist:mac:electron
+npm run test:electron:mac       # extracts and launches the release ZIP for this Mac's architecture
+```
+
+Run these checks after resolving every upstream sync. `test:mac` also runs within
+`npm test`; it provides a shorter check while working on the port.
+
+| Touchpoint | Regression coverage |
+| --- | --- |
+| Shared HTTP/WebSocket server | macOS HUD route and channel rejection, platform capabilities, app UI commands, connection cleanup, Windows/Linux HUD availability |
+| Bootstrap and CrossOver journals | No desktop process polling, bottle selection and persistence, live journal watcher restart, journal Shutdown backup scheduling, shutdown with an app socket open |
+| Electron shell | Packaged/source startup, window reuse, single-instance handling, navigation and IPC boundaries, waiting for backups before shutdown |
+| Release resources | Main app, launcher, species and SQLite WASM retained; HUDs, stale files and commander data omitted |
+
+The browser test extracts the archive into a temporary path with spaces and
+checks live journal updates, Status.json updates through the app WebSocket, and
+HUD omission. The Electron smoke test checks the real preload bridge, isolated
+windows, opening/reopening the main app, and clean shutdown with a temporary
+profile and synthetic journals, launching the app extracted from the release ZIP.
+It first verifies the release's hardening fuses and boots the unmodified app, then
+enables debugger attachment only in the temporary extraction for Playwright's UI checks.
+These automated checks do not replace live
+CrossOver testing or validation on an Intel Mac.
+
+---
+
+<!-- Keep everything below this line identical to README.md on main. -->
+
 # EDEXO
 
 Companion app for Elite Dangerous that predicts the exobiology on a planet from an FSS scan alone.
@@ -19,14 +190,6 @@ hauling (where to buy, trip by trip), with a HUD section and a read-only phone v
 EDEXO-Compare until 1.3.0; "Compare" is now its exobiology half.
 
 Made by Bahuckel (CMDR FALrenica). Not affiliated with Frontier Developments.
-
-This branch adds a **macOS / CrossOver port**, with browser and Electron releases
-and no HUD overlays. See [macOS setup and builds](#macos--crossover-local-port).
-The original project's download links below are upstream Windows/Linux releases;
-Mac builds, when published, are on [our fork's releases page](https://github.com/sdangit/EDEXO-Compare/releases).
-Our integration branch is `macos`; `main`
-tracks the original repository. Contributors and agents should follow
-[the branch and integration workflow](AGENTS.md).
 
 ## Download
 
@@ -553,161 +716,6 @@ Every request is listed in the [privacy policy](public/legal/privacy.html), whic
 
 ## Running it
 
-### macOS / CrossOver (local port)
-
-#### Run from source
-
-Use Node 26 LTS, at least 26.13 (`.nvmrc` pins the major), and install the locked
-dependencies with `npm ci`. Start Elite Dangerous in CrossOver before starting
-this app; the port reads the journals the game writes inside its bottle.
-
-```sh
-npm ci
-npm run build
-npm run start:client           # browser UI at http://127.0.0.1:7111
-```
-
-For development, `npm run dev` runs Vite at port 5173 and the API at port 7111.
-`npm run electron:dev:mac` builds and opens the native launcher, which can open
-the main app in a browser or an Electron window.
-
-#### Build local releases
-
-Run packaging on a Mac. The default target is the build machine's architecture;
-both scripts accept `--arch arm64` or `--arch x64`.
-
-```sh
-npm run dist:mac               # self-contained browser release for this Mac's architecture
-npm run dist:mac -- --arch x64 # optional Intel release, built on macOS
-npm run dist:mac:electron      # .app and release ZIP in dist/electron-out-mac
-```
-
-The browser release is under `dist/mac/` as a folder and `.tar.gz`. It embeds Node 26;
-users do not need Node installed. Double-click `edexo-client.command` in the extracted
-folder, and keep its Terminal window open; Ctrl+C stops the server. Settings and
-backups are available at `http://127.0.0.1:7111/launcher.html`.
-
-The Electron release is `dist/electron-out-mac/mac-arm64/EDExoCompare.app` on
-Apple Silicon (`mac/EDExoCompare.app` for Intel). Open the `.app` to use the native
-launcher. The same build also creates `dist/electron-out-mac/EDExoCompare-<version>-macos-<arch>.zip`
-containing the `.app`, ready for manual download; a DMG is not required. Both releases
-include the web app, species data, and SQLite WASM assets.
-The browser release uses maintained `@yao-pkg/pkg` packaging; Electron uses its
-own runtime and `electron-builder`.
-
-#### Updates and publishing a personal release
-
-The Mac launcher checks **sdangit/EDEXO-Compare**, never upstream, for application updates.
-It accepts published, non-prerelease tags named `v<version>-macos` only when they contain
-an uploaded asset for the running architecture (`arm64` or `x64`) and build:
-
-- Electron: `EDExoCompare-<version>-macos-<arch>.zip`
-- Browser: `EDExoCompare-<version>-macos-<arch>.tar.gz`
-
-Drafts, upstream tags, and releases missing the matching asset do not trigger a notification.
-Until a compatible release exists, the launcher says so instead of claiming the app is up to date.
-**Download Mac** opens that fork release page. Quit the app, extract the ZIP, and replace
-`EDExoCompare.app` in Applications; browser users replace the extracted release folder.
-The Mac port does not download or install updates itself. Settings remain in the user data folder.
-
-Keep `package.json` and `src/server/appVersion.ts` at the upstream version, with at most one
-Mac release per upstream version. Skipping upstream releases is supported. Replacing an asset
-under the same version does not generate a new update notification. **What's new** reuses
-upstream notes through the installed base version and labels them as upstream changes;
-there is no separate Mac changelog to maintain.
-
-After integrating the work into `macos`, use the release command from a clean checkout:
-
-```sh
-nvm use 26
-npm run release:mac
-```
-
-GitHub CLI (`gh`) must be installed and authenticated (`gh auth login` once); Google Chrome
-must be installed for the browser smoke test. The command reads the version automatically,
-installs the committed dependencies with `npm ci`, runs unit tests, typecheck and lint, then
-builds and smoke-tests both archives for the Mac running the command. It generates release
-notes linking to upstream changes and attaches SHA-256 checksums.
-
-After all checks pass, it pushes the tested commit to `origin/macos`, creates a **draft**
-release in this fork pinned to that exact commit, uploads the ZIP, browser archive and
-checksums, and verifies the uploaded sizes and SHA-256 digests. It prints and opens the
-GitHub draft page. Review the notes and assets, then click **Publish release** on GitHub.
-The command never publishes a release itself.
-
-A failed build or test stops before any push or upload. Rerunning the command can resume
-an interrupted draft for the same commit; it replaces only that architecture's draft assets.
-An already published version, a draft for another commit, or a conflicting tag stops the
-command without modifying the existing release. Release assets remain under `dist/`.
-
-#### Journals and settings
-
-The default journal folder is:
-
-```text
-~/Library/Application Support/CrossOver/Bottles/Elite Dangerous/drive_c/users/crossover/Saved Games/Frontier Developments/Elite Dangerous
-```
-
-For a different bottle, use **Journal folder** in the launcher or set
-`ED_JOURNAL_DIR="/absolute/path/to/journals"`. Settings live in
-`~/Library/Application Support/ED Exo Compare`.
-
-Journal selection takes precedence in this order: `ED_JOURNAL_DIR`, the saved
-launcher selection, then the CrossOver default. The selected folder must contain
-the game's `Journal.*.log` files. Journal updates are watched while the app runs;
-`Status.json` continues to supply live main-app telemetry.
-
-#### Supported behavior and limitations
-
-The macOS experience excludes HUD overlays, their controls, and game-process/focus
-checks. Journals and `Status.json` still update the main app. Automatic departure
-backups rely on journal `Shutdown` events; crash/process-exit detection is excluded.
-The launcher can still make manual and scheduled backups.
-
-These personal-use builds are not notarized. Browser executables and the Electron app use
-ad-hoc signing without a Developer ID certificate. Existing Windows/Linux
-overlay functionality is retained for those platforms.
-
-Apple Silicon browser and packaged Electron releases have passed automated smoke
-tests and initial manual testing. Intel packaging is supported but has not been
-validated on an Intel Mac. These builds retain the upstream version number;
-they are local port artifacts, not an upstream release.
-
-#### Verify changes
-
-```sh
-npm test
-npm run test:mac               # focused macOS integration and regression checks
-npm run typecheck              # client, server, and tests
-npm run lint
-npm run dist:mac
-npm run test:e2e:mac            # requires installed Google Chrome; uses synthetic journals
-npm run dist:mac:electron
-npm run test:electron:mac       # extracts and launches the release ZIP for this Mac's architecture
-```
-
-Run these checks after resolving every upstream sync. `test:mac` also runs within
-`npm test`; it provides a shorter check while working on the port.
-
-| Touchpoint | Regression coverage |
-| --- | --- |
-| Shared HTTP/WebSocket server | macOS HUD route and channel rejection, platform capabilities, app UI commands, connection cleanup, Windows/Linux HUD availability |
-| Bootstrap and CrossOver journals | No desktop process polling, bottle selection and persistence, live journal watcher restart, journal Shutdown backup scheduling, shutdown with an app socket open |
-| Electron shell | Packaged/source startup, window reuse, single-instance handling, navigation and IPC boundaries, waiting for backups before shutdown |
-| Release resources | Main app, launcher, species and SQLite WASM retained; HUDs, stale files and commander data omitted |
-
-The browser test extracts the archive into a temporary path with spaces and
-checks live journal updates, Status.json updates through the app WebSocket, and
-HUD omission. The Electron smoke test checks the real preload bridge, isolated
-windows, opening/reopening the main app, and clean shutdown with a temporary
-profile and synthetic journals, launching the app extracted from the release ZIP.
-It first verifies the release's hardening fuses and boots the unmodified app, then
-enables debugger attachment only in the temporary extraction for Playwright's UI checks.
-These automated checks do not replace live
-CrossOver testing or validation on an Intel Mac.
-
-### Windows / upstream development
-
 The packaged app is a small launcher window; the app itself opens in your browser.
 
 ```
@@ -754,7 +762,7 @@ with `--port` is never moved from, and 7111 held by another copy of the app is r
 ```
 npm test               # vitest over the pure logic (matching, payouts, layout, cache encoding)
 npm run lint
-npm run typecheck      # client + shared, server, and tests
+npm run typecheck      # client + shared
 npm run typecheck:server
 npm run typecheck:tests
 npm run format
