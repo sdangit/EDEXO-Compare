@@ -1,4 +1,4 @@
-import { edexoApiFirst, otherLookupsAllowed } from "../lookupPolicy.js";
+import { edexoApiFirst, edsmAllowed, otherLookupsAllowed } from "../lookupPolicy.js";
 import { TtlCache } from "../../shared/colonize/ttlCache";
 import path from "node:path";
 import { galaxyDistanceLy3d } from "../../shared/colonize/galaxyDistanceCompute";
@@ -255,10 +255,6 @@ function spanshNameFromTypeahead(body: unknown, norm: string): string | null {
   return null;
 }
 
-/**
- * Spansh `reference_system` is case-sensitive (`b5-4` ≠ `B5-4`). Journal/EDSM often use wrong casing.
- * Spansh typeahead is authoritative for the spelling their API accepts.
- */
 /** Cached / literal ref only — no network (instant checkout from buy index). */
 export function resolveSpanshReferenceSystemLocal(systemName: string): string {
   const q = systemName.trim();
@@ -268,6 +264,10 @@ export function resolveSpanshReferenceSystemLocal(systemName: string): string {
   return knownSpelling.get(norm) ?? spanshNameCache.getStale(norm) ?? q;
 }
 
+/**
+ * Spansh `reference_system` is case-sensitive (`b5-4` ≠ `B5-4`). Journal/EDSM often use wrong casing.
+ * Spansh typeahead is authoritative for the spelling their API accepts.
+ */
 export async function resolveSpanshReferenceSystem(systemName: string): Promise<string> {
   const q = systemName.trim();
   if (!q) return "";
@@ -297,7 +297,7 @@ export async function resolveSpanshReferenceSystem(systemName: string): Promise<
     }
   }
 
-  if (!resolved && !apiAnswered && otherLookupsAllowed("systems")) {
+  if (!resolved && !apiAnswered && edsmAllowed()) {
     try {
       const payload = await fetchEdsmJson(`${EDSM_SYSTEMS}?systemName=${encodeURIComponent(q)}`);
       if (Array.isArray(payload)) {
@@ -419,8 +419,8 @@ async function lookUpCoordsEdexoApi(entries: Array<[string, string]>, found: Map
 async function lookUpCoords(entries: Array<[string, string]>): Promise<Map<string, Coords>> {
   const found = new Map<string, Coords>();
   const answered = await lookUpCoordsEdexoApi(entries, found).catch(() => false);
-  if ((answered && edexoApiFirst("systems")) || !otherLookupsAllowed("systems")) return found;
-  const forEdsm = entries.filter(([norm]) => !found.has(norm));
+  if (answered && edexoApiFirst("systems")) return found;
+  const forEdsm = edsmAllowed() ? entries.filter(([norm]) => !found.has(norm)) : [];
   for (let i = 0; i < forEdsm.length; i += EDSM_COORDS_BATCH) {
     const chunk = forEdsm.slice(i, i + EDSM_COORDS_BATCH);
     try {
@@ -433,6 +433,7 @@ async function lookUpCoords(entries: Array<[string, string]>): Promise<Map<strin
       /* EDSM unavailable: Spansh below covers the whole chunk */
     }
   }
+  if (!otherLookupsAllowed("systems")) return found;
   const rest = entries.filter(([norm]) => !found.has(norm));
   await mapPool(rest, SPANSH_COORDS_CONCURRENCY, async ([norm, label]) => {
     const c = await fetchSpanshSystemCoords(label);
@@ -520,20 +521,6 @@ export async function resolveCoordMapForSystems(names: string[]): Promise<Map<st
 
   await Promise.all(shared);
   return out;
-}
-
-/** Minimum 3D ly from any construction ref to the target system. */
-export async function resolveMinDistanceLy(fromSystems: string[], toSystem: string): Promise<number | null> {
-  const refs = fromSystems.map((s) => s.trim()).filter(Boolean);
-  if (!refs.length) return null;
-  const coords = await resolveCoordMapForSystems([...refs, toSystem]);
-  let best: number | null = null;
-  for (const from of refs) {
-    const d = galaxyDistanceLy3d(from, toSystem, coords);
-    if (d == null) continue;
-    if (best == null || d < best) best = d;
-  }
-  return best;
 }
 
 const DISTANCE_RESOLVE_TARGET_CAP = 400;

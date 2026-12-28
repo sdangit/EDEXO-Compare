@@ -4,6 +4,8 @@ import type { HudSnapshot } from "../types";
 import { api, esc } from "../core";
 import { pref } from "../theme";
 import { FuelPump, Head, type HudSection } from "../parts";
+import type { BoxelHeliumDTO } from "@shared/dto/expedition";
+import { heliumShort } from "@shared/heliumWords";
 import { liveProgressShort } from "@shared/routeProgress";
 import { fsdPercent } from "@shared/fsdWear";
 import { isGiantStarType, starTypeLabel, starTypeShort } from "@shared/starTypeNames";
@@ -84,6 +86,18 @@ function Discovered({ jt }: { jt: JumpTarget | null }) {
 }
 
 /*
+  The plotted route is flown to its end. Not between two stops of a neutron route or a boxel run: each of those is
+  plotted on its own, and the line below the card names the next.
+*/
+function atDestination(d: HudSnapshot): boolean {
+  const jt = d.jumpTarget;
+  if (!jt?.arrived || !jt.destination) return false;
+  if (d.neutronLive && !d.neutronLive.done) return false;
+  const c = d.boxelCopied;
+  return !(c?.run && c.name && c.name !== jt.starSystem);
+}
+
+/*
   "Next boxel" (plan 2.7, 2026-10-11): the expedition planner's best boxel within 500 ly by first-footfall
   credits per jump, one line under the jump. Off unless chosen in the launcher (edexoHudNextBoxel), like the
   credit line. Asked once per system the ship is in, with light=1: it never makes the server load the galaxy
@@ -160,7 +174,7 @@ function NextBoxel({ d }: { d: HudSnapshot }) {
 */
 type Hunt = {
   label: string;
-  boxel: { name: string; distanceLy: number; matches: number; spansh?: { known: number; found?: number } } | null;
+  boxel: { name: string; distanceLy: number; matches: number; spansh?: { known: number; found?: number }; helium?: BoxelHeliumDTO } | null;
   /** The drawer's "Known bodies" answer (2026-12-13): its best body from where the ship is now. */
   body?: { name: string; system: string; distanceLy: number; valueCr: number; footfall: "open" | "unknown" } | null;
 };
@@ -225,7 +239,8 @@ function NextHunt({ d }: { d: HudSnapshot }) {
         <>
           <span className="jump__boxel-k">Hunt</span> {b.name}{" "}
           <span className="jump__boxel-v">
-            {Math.round(b.distanceLy).toLocaleString("en-US")} ly · ≈{b.matches < 10 ? b.matches.toFixed(1) : Math.round(b.matches)} {h.label}
+            {Math.round(b.distanceLy).toLocaleString("en-US")} ly ·{" "}
+            {b.helium ? heliumShort(b.helium) : `≈${b.matches < 10 ? b.matches.toFixed(1) : Math.round(b.matches)} ${h.label}`}
             {b.spansh?.found ? ` · ${b.spansh.found} found` : ""}
           </span>
         </>
@@ -685,8 +700,9 @@ function RouteStrip({ d }: { d: HudSnapshot }) {
 }
 
 /*
-  The next jump's dice (owner 2026-12-10, plan-1.4.6 §89): age, bodies, metallicity and birth mass of the system the
-  Next jump section names, in a 2×2 grid under the route line. Off unless chosen in the launcher (edexoHudNextDice).
+  The next jump's dice: age, bodies, metallicity and birth mass of the system the Next jump section names, and its
+  chances of biology, a valuable world and (where likely) Stratum Tectonicas (shared/systemHolds.ts), in a grid of two
+  columns under the route line. Off unless chosen in the launcher (edexoHudNextDice).
   Asked once per system (server/nextJumpDice.ts: real values first, the dice where none), never per snapshot; a failed
   ask is asked again after half a minute.
 */
@@ -761,7 +777,8 @@ function NextDice({ d }: { d: HudSnapshot }) {
   const address = jt && Number.isSafeInteger(jt.systemAddress) ? jt.systemAddress : null;
   // Asked again on arrival and when the honk counts the bodies (review 2026-12-10): real values replace the dice.
   const ds = d.dScanBodies;
-  const honk = jt && jt.arrived && ds && ds.systemName === name ? ds.total : "";
+  // And at every eighth of its bodies: the chances of biology and of a valuable world are those of the bodies left.
+  const honk = jt && jt.arrived && ds && ds.systemName === name ? `${ds.total}:${ds.total ? Math.floor((8 * ds.found) / ds.total) : ""}` : "";
   const key = name ? name + "|" + (address ?? "") + "|" + (jt && jt.arrived ? 1 : 0) + "|" + honk : "";
   useLayoutEffect(() => {
     if (on) askNextDice(key, name, address);
@@ -776,6 +793,9 @@ function NextDice({ d }: { d: HudSnapshot }) {
           <DiceCell k="Bodies" c={v!.bodies} />
           <DiceCell k="Metal" c={v!.metal} />
           <DiceCell k="Birth mass" c={v!.birthMass} />
+          {v!.biology ? <DiceCell k="Biology" c={v!.biology} /> : null}
+          {v!.worlds ? <DiceCell k="ELW/WW/AW" c={v!.worlds} /> : null}
+          {v!.tectonicas ? <DiceCell k="Stratum Tectonicas" c={v!.tectonicas} wide /> : null}
           {v!.nebula ? <DiceCell k="Planetary nebula" c={v!.nebula} wide /> : null}
         </>
       ) : null}
@@ -826,6 +846,9 @@ function Jump({ d }: { d: HudSnapshot }) {
             </span>
           </div>
           <Discovered jt={has ? jt! : null} />
+          <div className="jump__disc jump__disc--there" data-f="there" hidden={!atDestination(d)}>
+            Arrived at destination
+          </div>
         </div>
       </div>
       <RouteStrip d={d} />

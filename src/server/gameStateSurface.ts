@@ -76,6 +76,14 @@ export function persistSurfaceMarks(s: GameStateStore): void {
   });
 }
 
+/** A system picked as destination in the galaxy map names the system itself; it exists. Only Status.json says it. */
+export function knowDestination(s: GameStateStore): void {
+  const dest = s.statusDestination;
+  if (!dest?.systemAddress || parseBoxel(dest.name)?.index == null || s.targetedSystems.has(dest.systemAddress)) return;
+  s.targetedSystems.set(dest.systemAddress, { name: dest.name, starClass: "" });
+  s.boxelsRevision++;
+}
+
 /**
  * Take a fresh `Status.json` `Destination`, and follow a newly targeted body to its Body tab.
  *
@@ -97,32 +105,54 @@ export function applyStatusDestination(s: GameStateStore, dest: StatusDestinatio
         dest.name !== prev.name));
   if (!changed) return false;
   s.statusDestination = dest;
-  // A system picked as destination in the galaxy map names the system itself; it exists.
-  if (dest && dest.systemAddress && parseBoxel(dest.name)?.index != null && !s.targetedSystems.has(dest.systemAddress)) {
-    s.targetedSystems.set(dest.systemAddress, { name: dest.name, starClass: "" });
-    s.boxelsRevision++;
+  knowDestination(s);
+  s.targetLeads = dest != null && dest.bodyId > 0 && !!dest.name;
+  if (dest) {
+    s.requestUiAutoSelectBody(dest.systemAddress, dest.bodyId, true);
+    // At once, not after the app's round trip: the HUD's list and its pill change together.
+    const bk = bodyKey(dest.systemAddress, dest.bodyId);
+    if (s.pendingUiAutoSelectBodyKey === bk) s.uiSelectedBodyKey = bk;
   }
-  if (dest) s.requestUiAutoSelectBody(dest.systemAddress, dest.bodyId);
   return true;
 }
 
-/** Queue a one-shot tab focus when the body is already in the focused system's bio list. */
-export function requestUiAutoSelectBody(s: GameStateStore, systemAddress: number, bodyId: number): void {
+/**
+ * Queue a one-shot tab focus when the body is already in the focused system's bio list. `byHand`: he asked for that
+ * body; without it (a landing, a finished DSS) the app leaves a body his filter hides where it is.
+ */
+export function requestUiAutoSelectBody(s: GameStateStore, systemAddress: number, bodyId: number, byHand = false): void {
   const focus = s.viewingSystemAddress ?? s.currentSystemAddress;
   if (focus === null || focus !== systemAddress) return;
   const bk = bodyKey(systemAddress, bodyId);
   if (!s.bodies.has(bk)) return;
+  s.pendingUiAutoSelectByHand = byHand || (s.pendingUiAutoSelectBodyKey === bk && s.pendingUiAutoSelectByHand);
   s.pendingUiAutoSelectBodyKey = bk;
 }
 
-/** Returns whether the value changed, so callers can skip a pointless snapshot broadcast. */
-export function setUiSelectedBodyKeyFromClient(s: GameStateStore, key: string | null): boolean {
+/**
+ * Returns whether the value changed, so callers can skip a pointless snapshot broadcast. `auto`: the app opened that tab
+ * by itself (a fresh page, the first body the FSS found), so a target set in the game goes on leading the HUD.
+ */
+export function setUiSelectedBodyKeyFromClient(s: GameStateStore, key: string | null, auto = false): boolean {
   if (key !== null) {
     const focus = s.viewingSystemAddress ?? s.currentSystemAddress;
     if (focus === null || systemAddressOfBodyKey(key) !== focus) return false;
     if (!s.bodies.has(key)) return false;
   }
-  if (s.uiSelectedBodyKey === key) return false;
+  const dest = s.statusDestination;
+  // Another body than the target: his choice from here on, also when the app had that tab open already.
+  const tookOver = !auto && key !== null && s.targetLeads && !(dest && key === bodyKey(dest.systemAddress, dest.bodyId));
+  if (tookOver) s.targetLeads = false;
+  if (s.uiSelectedBodyKey === key) return tookOver;
   s.uiSelectedBodyKey = key;
+  return true;
+}
+
+/** The app's tab order for the HUD's body line; true when it changed. */
+export function setUiBodyOrder(s: GameStateStore, raw: unknown): boolean {
+  if (!Array.isArray(raw)) return false;
+  const keys = raw.filter((k): k is string => typeof k === "string" && k.length > 0 && k.length <= 60).slice(0, 300);
+  if (keys.length === s.uiBodyOrder.length && keys.every((k, i) => k === s.uiBodyOrder[i])) return false;
+  s.uiBodyOrder = keys;
   return true;
 }

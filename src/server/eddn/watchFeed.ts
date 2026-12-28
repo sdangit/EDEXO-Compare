@@ -1,5 +1,5 @@
 /**
- * EDDN watch tab (docs/plan-01122026-eddn-watch.md §4b; owner, 2026-12-01: "openable in a new tab in EDEXO, displaying
+ * EDDN watch tab (plan-01122026-eddn-watch §4b; owner, 2026-12-01: "openable in a new tab in EDEXO, displaying
  * what we saw until now ... with an option to scan for specific entries"): what the watch has seen since the app
  * started, each kept event in words, newest first, searchable. Memory only, bounded (the last 20,000 events: about
  * 40 minutes of the relay), gone on restart.
@@ -8,6 +8,7 @@ import { STAR_CLASSES, starClassIndex } from "../../shared/galaxyTraits.js";
 import { genusNameForCodexToken } from "../../shared/codexGenusNames.js";
 import { isGiantStarType, starTypeLabel } from "../../shared/starTypeNames.js";
 import type { StarPos, WatchEvent } from "./watchEvents.js";
+import { EARTH_G_MS2 } from "../../shared/journalPhysics.js";
 
 export const WATCH_FEED_MAX = 20_000;
 
@@ -24,7 +25,7 @@ export interface WatchFeedRow {
   pos: StarPos | null;
 }
 
-export interface WatchFeedRowDTO extends Omit<WatchFeedRow, "pos"> {
+export interface WatchFeedRowDTO extends WatchFeedRow {
   /** Light years from him; null when either place is not known. */
   distanceLy: number | null;
 }
@@ -34,7 +35,7 @@ export interface WatchFeedQuery {
   after?: number;
   /** Comma-separated texts: an event matches when any is in its words (case, spaces and punctuation ignored). */
   q?: string;
-  /** At most this many, newest first (default 500, at most 2,000). */
+  /** At most this many, newest first (default 500, at most all that is held). */
   limit?: number;
 }
 
@@ -60,7 +61,7 @@ export function feedTerms(q: string | undefined): string[] {
     .filter((t) => t.length > 0);
 }
 
-const g = (ms2: number) => ms2 / 9.80665;
+const g = (ms2: number) => ms2 / EARTH_G_MS2;
 
 /** One event in words, for the list and the search (the codex name is looked up by the caller). */
 export function feedText(e: WatchEvent, codexName: (token: string) => string | null = () => null): string {
@@ -133,7 +134,7 @@ export class WatchFeed {
   query(q: WatchFeedQuery, here: StarPos | null): WatchFeedPage {
     const terms = feedTerms(q.q);
     const after = q.after ?? 0;
-    const limit = Math.min(2000, Math.max(1, Math.round(q.limit ?? 500)));
+    const limit = Math.min(this.max, Math.max(1, Math.round(q.limit ?? 500)));
     const held = Math.min(this.rows.length, this.max);
     const start = this.rows.length - held;
     const out: WatchFeedRowDTO[] = [];
@@ -147,9 +148,9 @@ export class WatchFeed {
       }
       matched++;
       if (out.length < limit) {
-        const { pos, ...rest } = r;
+        const { pos } = r;
         out.push({
-          ...rest,
+          ...r,
           distanceLy: pos && here ? Math.round(Math.hypot(pos.x - here.x, pos.y - here.y, pos.z - here.z) * 10) / 10 : null,
         });
       }

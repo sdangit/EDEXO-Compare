@@ -5,7 +5,7 @@
 import type { GameStateStore } from "./gameState.js";
 import type { NoticesContext } from "./notices.js";
 import type { createNoticesService } from "./notices.js";
-import { greenGiantForRecord, type createGreenGiantMarks, type GreenGiantSources } from "./greenGiants.js";
+import { greenGiantForRecord, type createGreenGiantMarks, type GreenGiantPictures, type GreenGiantSources } from "./greenGiants.js";
 import { setNotableOptionsProvider } from "./notableOptions.js";
 import { BODY_FEATURES } from "../shared/bodyFeatures.js";
 import { fullJumpRange } from "../shared/jumpRange.js";
@@ -13,38 +13,37 @@ import { queryPoi } from "./edastroPoi.js";
 import { queryCarriers } from "./edastroCarriers.js";
 import { edastroGreenFor, nearbyNsp, nspK10Systems } from "./edastroNsp.js";
 import { galacticRecords } from "./galacticRecords.js";
-import { mainStarRecord } from "../shared/mainStar.js";
 import { RARE_STAR_FAMILIES } from "../shared/rareStars.js";
 import { DEFAULT_NOTIFY_PREFS } from "../shared/notices.js";
-import { photoNoticeOf, repeatShotsIn } from "../shared/ownerPhotoTargets.js";
-import { brightestStarClass } from "./ownerPhotoTargets.js";
-import { ownerToolsOn } from "./ownerTools.js";
-import { nudgeTestOn } from "./ownerNudgeTest.js";
 import { getProjectRoot } from "./paths.js";
+import { regionForSystem } from "./regionMapData.js";
+import { mainStarTypeIn } from "./systemScanFacts.js";
+import { nspCodexNote } from "./nspOutlook.js";
 
 export function createNoticesWiring({
   store,
   notices,
   greenMarks,
+  giantPictures,
 }: {
   store: GameStateStore;
   notices: ReturnType<typeof createNoticesService>;
   greenMarks: ReturnType<typeof createGreenGiantMarks>;
+  giantPictures: GreenGiantPictures;
 }) {
   const bodiesInSystem = function* (addr: number) {
     yield* store.liveScansInSystem(addr);
     yield* store.soldScansInSystem(addr);
   };
-  const greenExtras = { k10FromEdastro: nspK10Systems, edastroGreenFor, bodiesInSystem, marks: greenMarks };
+  const greenExtras = { k10FromEdastro: nspK10Systems, edastroGreenFor, bodiesInSystem, marks: greenMarks, pictures: giantPictures };
   const greenSources = (): GreenGiantSources => ({
     ...greenExtras,
     greenCodexBodies: store.greenCodexBodies,
     k10Systems: store.k10Systems,
   });
-  const scanOf = (k: string) => store.explorationScans.get(k) ?? store.soldExplorationScans.getIfHeld(k) ?? null;
+  const scanOf = (k: string) => store.explorationScans.get(k) ?? store.soldExplorationScans.get(k) ?? null;
   /** The arrival star's type (distance 0), else the lowest-numbered star scanned: the phenomena model's main star. */
-  const mainStarTypeOf = (addr: number): string | null =>
-    mainStarRecord([...store.liveScansInSystem(addr), ...store.soldScansInSystem(addr)])?.starType ?? null;
+  const mainStarTypeOf = (addr: number): string | null => mainStarTypeIn(store, addr);
   // The Notable card: green gas giants always (they are notable like an Earth-like), features as chosen.
   setNotableOptionsProvider(() => {
     const prefs = notices.prefs();
@@ -57,7 +56,7 @@ export function createNoticesWiring({
     };
   });
   const noticesContext: NoticesContext = {
-    isKnownBody: (k) => store.explorationScans.has(k) || store.soldExplorationScans.hasIfHeld(k),
+    isKnownBody: (k) => store.explorationScans.has(k) || store.soldExplorationScans.has(k),
     allScans: function* () {
       yield* store.explorationScans.values();
       yield* store.soldExplorationScans.values();
@@ -89,22 +88,10 @@ export function createNoticesWiring({
           services: r.services,
         })),
     nearbyNsps: (origin, radiusLy) => nearbyNsp(origin, radiusLy),
+    regionAt: (origin) => regionForSystem(getProjectRoot(), origin.x, origin.y, origin.z),
+    nspCodexNote: (addr, region) => nspCodexNote(addr, region, store.codexMapLogged),
     galacticRecord: (key) => galacticRecords().get(key) ?? null,
     greenGiant: (rec) => greenGiantForRecord(rec, greenSources()),
-    // The owner's photo list, his exe only (owner 2026-12-05): a notice for a gas giant worth a System map photo.
-    ...(ownerToolsOn(getProjectRoot())
-      ? {
-          photoTarget: (scan) =>
-            photoNoticeOf(
-              {
-                ...scan,
-                star: scan.systemAddress != null ? brightestStarClass([...store.liveScansInSystem(scan.systemAddress), ...store.soldScansInSystem(scan.systemAddress)]) : null,
-              },
-              nudgeTestOn(),
-            ),
-          photoRepeats: repeatShotsIn,
-        }
-      : {}),
     scanOf,
     rawStock: () => store.jumponium.raw,
   };

@@ -4,6 +4,7 @@
  * so the type-level cycle between httpServer.ts and routes/ is gone; httpServer.ts re-exports them for
  * edexoBootstrap and the tests.
  */
+import type { ExoFilter } from "../shared/exoFilter.js";
 import type { EddnCollector } from "./eddn/collector.js";
 import type { SpanshSystemHit } from "./spanshSystemHydration.js";
 import type { StarPredictionMode } from "../shared/starPredictions.js";
@@ -12,6 +13,7 @@ import type { NamedStarPrediction } from "./procgenChecks.js";
 import type { SearchEdsmSystemsResult } from "./edsmSystemHydration.js";
 import type { GreenGiantVerdict } from "../shared/greenGasGiant.js";
 import type { OwnGreenGiant } from "./galaxyLayers.js";
+import type { GreenGiantPictures } from "./greenGiants.js";
 import type { SavedBoxelsService } from "./savedBoxels.js";
 import type { Here, NeutronLive } from "./neutronLive.js";
 import type { FieldGuideDTO } from "../shared/fieldGuide.js";
@@ -51,7 +53,7 @@ import type {
 import type { JournalHistoryPreset } from "../shared/journalHistoryPreset.js";
 import type { GameStateStore } from "./gameState.js";
 import type { CollectionFocusConfig } from "./collectionFocus.js";
-import type { JournalScan } from "./statisticsScan.js";
+import type { StatisticsDTO } from "../shared/statisticsWindows.js";
 import type { PredictionQualityDTO } from "../shared/dto/predictions.js";
 import type { EdsmCatchUpScope } from "./edsmCatchUp.js";
 import type { BackupService } from "./backupService.js";
@@ -61,6 +63,7 @@ import type { EddnFind } from "../shared/eddnWatchRules.js";
 import type { WatchFeedPage, WatchFeedQuery } from "./eddn/watchFeed.js";
 import type { GalacticRecordsStatusDTO } from "./galacticRecords.js";
 import type { AppView } from "./appViews.js";
+import type { HudDllAutoDTO, HudDllFolderDTO } from "./hudDllInstall.js";
 
 export type { AppView } from "./appViews.js";
 
@@ -108,11 +111,13 @@ export interface HttpServerOptions {
    * history, and the snapshot rebuilds on every journal line. Absent on a build with no store
    * behind it, in which case the panel hides itself.
    */
-  getFirstDiscoveryBacklog?: () => FirstDiscoveryBacklogDTO | Promise<FirstDiscoveryBacklogDTO>;
+  getFirstDiscoveryBacklog?: (have?: string) => FirstDiscoveryBacklogDTO | Promise<FirstDiscoveryBacklogDTO>;
   /** GET /api/backlog-map — the same backlog rolled up to placed systems, for the galaxy map. */
   getBacklogMap?: () => BacklogMapDTO | Promise<BacklogMapDTO>;
-  /** Everything scanned, for the "My discoveries" panel. Built on request; see discoveries.ts. */
-  /** `only`: one list, the others empty (1.4.4: the tab My discoveries shows). */
+  /**
+   * Everything scanned, for the "My discoveries" panel. Built on request; see discoveries.ts.
+   * `only`: one list, the others empty (1.4.4: the tab My discoveries shows).
+   */
   getDiscoveries?: (only?: "systems" | "bodies" | "stars") => DiscoveriesDTO | Promise<DiscoveriesDTO>;
   /**
    * GET /api/galaxy/worth — systems the codex says hold a species worth at least `minCr`.
@@ -177,6 +182,8 @@ export interface HttpServerOptions {
    */
   getWhatsNew?: (any: boolean) => Promise<WhatsNewDTO>;
   markWhatsNewSeen?: () => void;
+  /** For GET /api/hud-dll: what the DLL's update by itself has to tell about a game folder (hudDllAutoUpdate.ts). */
+  hudDllAuto?: (folder: HudDllFolderDTO) => HudDllAutoDTO | null;
   /** GET /api/app/diagnostics — Options' Copy diagnostics, plain text with nothing private (diagnostics.ts). */
   getDiagnostics?: () => Promise<string>;
   /**
@@ -186,7 +193,6 @@ export interface HttpServerOptions {
    */
   startImportDump?: (file: string, apply: boolean) => { ok: boolean; error?: string };
   getImportDumpStatus?: (file?: string | null) => ImportDumpStatusDTO;
-  /** POST /api/settings/include-bacterium */
   /** POST /api/settings/hud-prefs */
   setHudPrefs?: (raw: unknown) => void;
   /**
@@ -251,6 +257,8 @@ export interface HttpServerOptions {
   onNeutronVerdict?: (v: { address: number; system: string; chance: number; neutron: boolean }) => { flown: boolean };
   /** Green gas giants the commander confirmed that edGGG does not list, for the galaxy map's layer. */
   ownGreenGiants?: () => readonly OwnGreenGiant[];
+  /** A gas giant's cloud colours read from the game, by body key, for the scan route's pictures. */
+  giantColours?: GreenGiantPictures["coloursOf"];
   /** Where a system is, from the journals' StarPos, for a new bookmark. */
   systemPositionOf?: (systemAddress: number) => { x: number; y: number; z: number } | null;
   setNotifyPrefs?: (raw: unknown) => NotifySettingsDTO;
@@ -263,7 +271,8 @@ export interface HttpServerOptions {
   /** POST `/api/notices/test` — one test notice (Options → Notify me). */
   sendTestNotice?: () => void;
   setCollectionFocus?: (raw: unknown) => CollectionFocusConfig;
-  setIncludeBacterium?: (value: boolean) => void;
+  /** POST /api/settings/exo-filter — the exobiology filter (shared/exoFilter.ts); returns it as stored. */
+  setExoFilter?: (raw: unknown) => ExoFilter;
   setIncludeExplorationScanData?: (value: boolean) => void;
   /** POST /api/settings/pranav-antal-bonus — `{ value: boolean }`. */
   setPranavAntalBonus?: (value: boolean) => void;
@@ -288,14 +297,14 @@ export interface HttpServerOptions {
   predictNamedStar?: (name: string, ordinal: number | null) => { mode: StarPredictionMode } & Partial<NamedStarPrediction>;
   /** POST /api/settings/feeder: `{ value: boolean }`, the data feeder's entries shown (off by default). */
   setFeederEnabled?: (value: boolean) => void;
+  /** POST /api/owner/photo-mode: `{ value: boolean }`, the owner's build only (off by default). */
+  setPhotoMode?: (value: boolean) => void;
   /** POST /api/settings/fleet-carrier-own: `{ value: boolean }`, the carrier is his own (-15 %). */
   setFleetCarrierIsOwn?: (value: boolean) => void;
   /** POST /api/settings/photo-stamp — JSON { commander?, system?, timestamp?: boolean } */
   setPhotoStamp?: (p: Partial<PhotoStampPrefs>) => void;
   /** POST /api/settings/system-card-chips — JSON { order, off } (shared/systemCardChips.ts), plan-1.4.6 §91. */
   setSystemCardChips?: (raw: unknown) => void;
-  /** POST /api/settings/foot-travel-odometer — JSON { value: boolean } */
-  setFootTravelOdometer?: (value: boolean) => void;
   /** POST /api/settings/exo-map-tiers — JSON { plusMinCr: number, plusPlusMinCr: number } */
   setExoMapTierThresholds?: (plusMinCr: number, plusPlusMinCr: number) => void;
   /**
@@ -322,13 +331,6 @@ export interface HttpServerOptions {
    * cannot see and cannot close. The route refuses rather than doing that.
    */
   openExoMissLog?: () => { ok: boolean; error?: string };
-  /** POST /api/exobiology/reset with confirm: true */
-  resetExobiology?: () => void;
-  /** POST /api/system/hydrate-from-edsm — JSON { systemAddress: number, systemName: string } (known systems only). */
-  hydrateSystemFromEdsm?: (
-    systemAddress: number,
-    systemName: string,
-  ) => Promise<{ ok: boolean; error?: string }>;
   /** GET /api/settings/edsm-credentials — commander name + whether a key is stored. Never the key. */
   getEdsmCredentialsStatus?: () => { commanderName: string | null; hasKey: boolean; keyHint: string | null };
   /** POST /api/settings/edsm-credentials — JSON { commanderName, apiKey }. */
@@ -343,10 +345,10 @@ export interface HttpServerOptions {
   setEddnUploadEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
   /** POST /api/settings/edexo-api-upload — JSON { enabled }. The switch is the whole consent. */
   setEdexoApiUploadEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
-  /** POST /api/settings/lookup-backup — JSON { enabled }: Spansh and EDSM as EDEXO-API's backup (lookupPolicy.ts). */
-  setLookupBackupEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
   /** POST /api/settings/lookup-mode — JSON { mode }: Options' choice of three (review 2026-12-11 §1.5). */
   setLookupMode?: (mode: string) => { ok: boolean; error?: string };
+  /** POST /api/settings/edsm-lookups — JSON { enabled }: whether EDSM is asked anything. */
+  setEdsmLookupsEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
   /** POST /api/settings/contribute-prompt — JSON { eddn, edexoApi }: the one-time question's answer. */
   answerContributePrompt?: (a: { eddn: boolean; edexoApi: boolean }) => { ok: boolean; error?: string };
   /** GET /api/system/edsm-search?q= — galaxy name prefix via EDSM (returns id64 as systemAddress, x y z when known). */
@@ -356,12 +358,10 @@ export interface HttpServerOptions {
     query: string,
   ) => Promise<{ ok: true; systems: SpanshSystemHit[]; source?: "edexo-api" } | { ok: false; error: string }>;
   /**
-   * The statistics scan: three years of journals reduced to totals.
-   *
-   * A callback rather than a path, because the http layer has no business listing the commander's
-   * journal folder — the bootstrap already knows where it is and which files count.
+   * Every journal reduced to counts per quarter of an hour (shared/statisticsWindows.ts). A callback rather than a
+   * path: the bootstrap already knows the journal folder and which files count.
    */
-  getStatisticsScan?: () => Promise<JournalScan>;
+  getStatistics?: () => Promise<StatisticsDTO>;
   /** GET /api/predictions/quality — the prediction log scored (plan 1.9, predictionQuality.ts). */
   getPredictionQuality?: () => PredictionQualityDTO;
   /** POST /api/system/hydrate-from-spansh — bodies from Spansh's dump for a system the journal never scanned. */
@@ -379,12 +379,14 @@ export interface HttpServerOptions {
    * visited-systems list, which put systems he had never flown to into "My discoveries".
    */
   lookupSystem?: (systemAddress: number, starSystem: string) => void;
-  /** POST /api/ui/selected-body — JSON { bodyKey: string | null } */
-  setUiSelectedBodyKey?: (bodyKey: string | null) => boolean | void;
+  /** POST /api/ui/selected-body — JSON { bodyKey: string | null, auto?: true }; `auto`: opened by the app, not by him. */
+  setUiSelectedBodyKey?: (bodyKey: string | null, auto?: boolean) => boolean | void;
   /** Switch the main window's body tab to this body (a notice's or bookmark's Show; 1.2.19). */
   focusUiBody?: (bodyKey: string) => void;
-  /** POST /api/settings/journal-directory — JSON { journalDir: string } */
-  setJournalDirectory?: (dir: string) => Promise<{ ok: boolean; error?: string }>;
+  /** POST /api/ui/body-order — JSON { keys: string[] }: the body tabs as the app orders them; true when it changed. */
+  setUiBodyOrder?: (keys: unknown) => boolean;
+  /** POST /api/settings/journal-directory — JSON { journalDir: string }. `commander`: the server starts again for them. */
+  setJournalDirectory?: (dir: string) => Promise<{ ok: boolean; error?: string; commander?: { fid: string; name: string } }>;
   /** POST /api/settings/journal-history — JSON { preset: JournalHistoryPreset } */
   setJournalHistoryPreset?: (preset: JournalHistoryPreset) => Promise<void>;
   /** POST /api/settings/edsm-upload — JSON { enabled }. Refused without stored credentials. */

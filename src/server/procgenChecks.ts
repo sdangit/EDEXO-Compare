@@ -1,5 +1,5 @@
 /**
- * The procgen checks (owner, 2026-12-01, docs/plan-01122026-procgen-checks.md): "Every visited star goes through the
+ * The procgen checks (owner, 2026-12-01, plan-01122026-procgen-checks): "Every visited star goes through the
  * procgen to check if it predicted it properly and why it showed the result it did, then saves it to a file, we use
  * that file to make corrections to the procgen we have, similar to how we did it with exobio. Same goes to planets per
  * system".
@@ -23,17 +23,19 @@ import {
   predictionAgeUnknown,
   type ProcgenBodiesSeen,
   type ProcgenCheckRecord,
+  predictedKindOf,
   type ProcgenChecksStatusDTO,
+  type ProcgenKindScore,
 } from "../shared/procgenChecks.js";
 import type { StarPredictionMode } from "../shared/starPredictions.js";
 import type { ExplorationScanRecord } from "../shared/types.js";
 import { boxelStarSet, checkBoxelArrivalStars, type ArrivalStarCheck } from "./boxelStars.js";
-import { predictMaxNumber, prefixInBubble } from "./boxelPositions.js";
+import { PREDICT_MAX_NUMBER, prefixInBubble } from "./boxelPositions.js";
 import type { PredictedStarDTO } from "../shared/boxel.js";
 import { visitedEntry } from "./boxel.js";
 import { explorationRecordIsStellar } from "./explorationStellar.js";
 import type { GameStateStore } from "./gameState.js";
-import { arrivalStarScan } from "./snapshotSystemInfo.js";
+import { arrivalStarScan } from "./systemScanFacts.js";
 import { isDeveloperPopulatedSystem } from "./developerPopulatedSystems.js";
 import { APP_VERSION } from "./appVersion.js";
 import { writeFileAtomic } from "./atomicWrite.js";
@@ -242,7 +244,7 @@ export function checkVisits(
 }
 
 /**
- * The body count check of a boxel's systems he scanned whole (docs/plan-1.4.5.md §1): the same as the Boxels line
+ * The body count check of a boxel's systems he scanned whole (plan-1.4.5 §1): the same as the Boxels line
  * (shared/planetOdds.ts checkBoxelBodies), from his journals only. A system counts when its honk is known and every
  * body of it is scanned; its main star is his scan of it, else the jump's class.
  */
@@ -296,6 +298,14 @@ export function createProcgenChecks(opts: {
     if (unknown) unaged.add(id);
     else unaged.delete(id);
   };
+  /** What each system's last line predicted, for the score by kind of star. */
+  const kindOf = new Map<string, { kind: string; said: number }>();
+  const noteLine = (id: string, line: string) => {
+    noteAge(id, predictionAgeUnknown(line));
+    const k = predictedKindOf(line);
+    if (k) kindOf.set(id, k);
+    else kindOf.delete(id);
+  };
   let pass: ProcgenChecksStatusDTO["pass"] = null;
   let todo: string[] = [];
   let groups: Map<string, Visit[]> = new Map();
@@ -320,7 +330,7 @@ export function createProcgenChecks(opts: {
           lastLine.set(id, line);
           if (line.includes('"bodyCheck":')) stale.delete(id);
           else stale.add(id);
-          noteAge(id, predictionAgeUnknown(line));
+          noteLine(id, line);
         }
         // A system visited again and again (a carrier's home, a route flown back) adds a line each time: once the
         // repeats are half the file, it is written again with the last line of each system (the one that counts).
@@ -342,7 +352,7 @@ export function createProcgenChecks(opts: {
       for (const l of lines) {
         m.set(l.id64, l.verdict);
         stale.delete(l.id64);
-        noteAge(l.id64, predictionAgeUnknown(JSON.stringify(l.predicted ?? {})));
+        noteLine(l.id64, JSON.stringify({ predicted: l.predicted }));
       }
     } catch {
       /* the disk said no: these systems are tried again next run */
@@ -479,16 +489,24 @@ export function createProcgenChecks(opts: {
       let judged = 0;
       let right = 0;
       const ageUnknown = { judged: 0, right: 0 };
+      const kinds = new Map<string, ProcgenKindScore>();
       for (const [id, v] of m) {
         if (v !== "right" && v !== "wrong") continue;
         judged++;
         if (v === "right") right++;
+        const k = kindOf.get(id);
+        if (k) {
+          const s = kinds.get(k.kind) ?? { kind: k.kind, judged: 0, right: 0, said: 0 };
+          s.said += (k.said - s.said) / ++s.judged;
+          if (v === "right") s.right++;
+          kinds.set(k.kind, s);
+        }
         if (unaged.has(id)) {
           ageUnknown.judged++;
           if (v === "right") ageUnknown.right++;
         }
       }
-      return { mode: opts.mode(), systems: m.size, judged, right, ageUnknown, pass };
+      return { mode: opts.mode(), systems: m.size, judged, right, ageUnknown, kinds: [...kinds.values()].sort((a, b) => b.judged - a.judged), pass };
     },
     stop() {
       stopped = true;
@@ -542,7 +560,7 @@ export function predictNamedStar(store: GameStateStore | null, name: string, kno
   const p = parseBoxel(name);
   if (!p || p.index == null) return { predicted: null, shown: null, why: null, none: "name" };
   const n = p.index;
-  const limit = predictMaxNumber(p.massCode);
+  const limit = PREDICT_MAX_NUMBER;
   if (n > limit) return { predicted: null, shown: null, why: null, none: "far" };
   const scans = new Map<number, ArrivalStarScan>();
   let jumpClass: string | null = null;
@@ -567,17 +585,11 @@ export function predictNamedStar(store: GameStateStore | null, name: string, kno
 }
 
 /**
- * A system's predicted star by name from its address and the main stars known in its boxel, without his scans (the
- * Finder's systems are other commanders' finds): its Star type keys (5 % and up, as the Boxels filter takes them) and
- * words. Null: not a procedural name, no rule, or past the reach.
- */
-export function predictStarKeys(name: string, knownOf: KnownStars): { keys: string[]; shown: string; why: string | null } | null {
-  return predictStarKeysMany([name], knownOf).get(name) ?? null;
-}
-
-/**
- * {@link predictStarKeys} for many names: one placement per boxel, up to the highest number asked in it. `budgetMs`:
- * stop after this long (the names in the order given, nearest first); `asked` says how many boxels' names were done.
+ * Systems' predicted stars by name, from their addresses and the main stars known in their boxels, without his scans
+ * (the Finder's systems are other commanders' finds): the Star type keys (5 % and up, as the Boxels filter takes them)
+ * and words. A name is missing when it is not procedural, has no rule or is past the reach. One placement per boxel, up
+ * to the highest number asked in it. `budgetMs`: stop after this long (the names in the order given, nearest first);
+ * `asked` says how many boxels' names were done.
  */
 export function predictStarKeysMany(
   names: readonly string[],
@@ -591,7 +603,7 @@ export function predictStarKeysMany(
   const byPrefix = new Map<string, { name: string; n: number }[]>();
   for (const name of names) {
     const p = parseBoxel(name);
-    if (!p || p.index == null || p.index > predictMaxNumber(p.massCode)) continue;
+    if (!p || p.index == null || p.index > PREDICT_MAX_NUMBER) continue;
     const l = byPrefix.get(p.prefix) ?? [];
     l.push({ name, n: p.index });
     byPrefix.set(p.prefix, l);

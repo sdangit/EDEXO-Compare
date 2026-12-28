@@ -1,8 +1,8 @@
 /**
  * Computing one body for the app: the shared exomastery summary, ambiguity, the per-body cache and computeBody
- * (split out of bodyCompute.ts, 1.4.4 §4: moves only).
+ * (1.4.4 §4).
  */
-import { getCachedPrices, getCachedSpeciesDatabase, onSpeciesReload, speciesGeneration } from "./speciesDb.js";
+import { getCachedSpeciesDatabase, onSpeciesReload, speciesGeneration } from "./speciesDb.js";
 import { geologyForBody } from "./geology.js";
 import { eddnLedgerStatus } from "./eddnLedger.js";
 import { unknownPlantSlots } from "../shared/unknownPlants.js";
@@ -26,21 +26,24 @@ import type {
 } from "../shared/types.js";
 import { getProjectRoot } from "./paths.js";
 import type { GameStateStore } from "./gameState.js";
-import { shownSpeciesMatches, speciesMatchesCriteria } from "./matchSpecies.js";
+import { speciesMatchesCriteria } from "./matchSpecies.js";
 import { buildSpeciesMatchContext } from "./speciesMatchContext.js";
-import { candidateInputs, matchCandidates, rankCandidates, splitInputsFor } from "./candidatePipeline.js";
+import { candidateInputs, genusFactsFor, matchCandidates, rankCandidates, splitInputsFor } from "./candidatePipeline.js";
 import { explainChances } from "./chanceWhy.js";
 import { resolveSpeciesPhoto } from "./speciesPhotos.js";
+import { photosTaken } from "./photosTaken.js";
+import { photoWantedFor } from "./photoWanted.js";
+import { ownerToolsOn } from "./ownerTools.js";
 import { lookupPrice, type PriceIndex } from "./priceList.js";
-import { bodyHasExoMarkers, exoMarkerBasis } from "./systemMap.js";
-import { computeExoPayoutRangeFromMatches, resolveOrganicSlotCount } from "./exoPayoutRange.js";
+import { exoMarkerBasis } from "./systemMap.js";
+import { computeExoPayoutRangeFromMatches, payoutCandidates, resolveOrganicSlotCount } from "./exoPayoutRange.js";
 import {
   augmentMatchesWithFootCatalog,
   footScannedCatalogSignature,
   resolveEntryForCatalogRow,
   needsFootCatalogAugment,
 } from "./footScannedCatalog.js";
-import { applyExomasteryGenusCompetitivePercent, markExomasteryZeroHabitatMatches } from "./exomasteryGenusFinalize.js";
+import { applyExomasterySimilarityPercent, markExomasteryZeroHabitatMatches } from "./exomasteryGenusFinalize.js";
 import { attachLazyDetail } from "./lazyMatchDetail.js";
 import {
   buildBodyScanExomasteryDetail,
@@ -56,7 +59,7 @@ import {
 import { collectResolvedOrganicLockSpeciesIds } from "./organicLocks.js";
 import { predictedColourFor, profileForBody } from "./colourProfiles.js";
 import { computeExoDataAlertsForBody } from "./exoDataConsistencyAlerts.js";
-import { recordColourOutliersForBody, recordExoOutliersForBody } from "./exoOutlierLog.js";
+import { recordExoOutliersForBody } from "./exoOutlierLog.js";
 import { recordPredictionForBody } from "./predictionAuditLog.js";
 import { collectionFocusCached } from "./collectionFocus.js";
 import { regionalRarity } from "./speciesRarityData.js";
@@ -162,7 +165,6 @@ export function computeBodyCacheSignature(
     rec: explorationRec,
     ctx: buildSpeciesMatchContext(b, store),
     tab: bodyTabLabel(b, store),
-    bacterium: store.includeBacteriumInSearch,
     firstFootfall: store.firstFootfallBodies.has(b.key),
     wasFootfalled: store.bodyDetailedFootfallState.get(b.key) ?? null,
     // The age is part of what is drawn, so the signature has to move when the observation does —
@@ -193,7 +195,7 @@ export function computeBodyCacheSignature(
       (collectionFocus); the first-footfall answer follows the system (populated, colony); the species split reads the
       system's stars (their classes and distances from arrival) — a new star scan re-ranks a cached body.
     */
-    focus: [...collectionFocusCached(store.bodies.values(), db, root).keys()].sort().join(","),
+    focus: [...collectionFocusCached(store.bodies.withLife(), db, root).keys()].sort().join(","),
     system: `${store.systemKind(b.systemAddress) ?? ""}/${store.noFirstFootfallInSystem(b.systemAddress)}`,
     stars: store
       .liveScansInSystem(b.systemAddress)
@@ -210,23 +212,38 @@ export function computeBody(
   prices: PriceIndex,
   store: GameStateStore,
 ): BodyComputed {
-  const root = getProjectRoot();
+  return cachedBody(b.key, b, db, store, () => computeBodyUncached(b, db, prices, store));
+}
+
+/** The body's result kept under `key`, worked out again when something it is built from has changed. */
+function cachedBody(
+  key: string,
+  b: BodyExoState,
+  db: SpeciesDatabase,
+  store: GameStateStore,
+  compute: () => BodyComputed,
+): BodyComputed {
   // Physics, not value: a sold system keeps its gravity, materials, composition and host star.
   const explorationRec = store.physicsExplorationScan(bodyKey(b.systemAddress, b.bodyId));
-  const signature = computeBodyCacheSignature(b, store, explorationRec, root, db);
-  const cached = computeBodyCache.get(b.key);
+  const signature = computeBodyCacheSignature(b, store, explorationRec, getProjectRoot(), db);
+  const cached = computeBodyCache.get(key);
   if (cached && cached.signature === signature) return cached.value;
 
-  const value = computeBodyUncached(b, db, prices, store);
+  const value = compute();
   if (computeBodyCache.size >= COMPUTE_BODY_CACHE_MAX) computeBodyCache.clear();
-  computeBodyCache.set(b.key, { signature, value });
+  computeBodyCache.set(key, { signature, value });
   return value;
 }
 
+/** What the journal and his own landing say of the first footfall. */
+function footfallOf(b: BodyExoState, store: GameStateStore): NonNullable<BodyComputed["footfallFacts"]> {
+  return { journalWasFootfalled: store.bodyDetailedFootfallState.get(b.key) ?? null, commanderFirstFootfall: store.firstFootfallBodies.has(b.key) };
+}
+
 /**
- * A body the ship only AutoScanned (autoScanOnly.ts): its stats and nothing else (owner, 2026-10-05,
- * replacing the 2026-10-02 "fake one bio signal" rule — it listed Sinuous Tubers on a body nobody knew
- * had life, and hid A 1 and A 2 of Weqaei PS-T b3-3 beside the A 3 it kept). Every landable one gets
+ * A body the ship only AutoScanned (autoScanOnly.ts): its stats and nothing else (replacing
+ * a "fake one bio signal" rule, which listed Sinuous Tubers on a body nobody knew had life, and hid two
+ * of a system's three such bodies). Every landable one gets
  * its tab; no candidates, no price, no unknown-plant slots until the FSS says how many signals there
  * are. The candidate panel says so instead.
  */
@@ -234,21 +251,38 @@ export function computeAutoScanOnlyBody(
   b: BodyExoState,
   store: GameStateStore,
   db: SpeciesDatabase = getCachedSpeciesDatabase(),
-  prices: PriceIndex = getCachedPrices(),
-): BodyComputed | null {
-  const computed = computeBody({ ...b, key: `${b.key}#autoscan` }, db, prices, store);
-  return {
-    ...computed,
-    state: b,
-    matches: [],
-    genusCertainty: null,
-    genusLikelihoods: null,
-    ambiguityNote: null,
-    exoPayoutRange: null,
-    exoDataAlerts: [],
-    dssGenusOrphanHints: [],
-    unknownPlants: [],
-  };
+): BodyComputed {
+  const value = cachedBody(`${b.key}#autoscan`, b, db, store, () => {
+    const inputs = candidateInputs(b, store);
+    const { rec, scan, ctx } = inputs;
+    // Matched only for the estimated temperature: none of what follows it in a full run (ranking, cards, payout) is
+    // shown for these bodies, and it took nine tenths of the time.
+    const run = scan?.PlanetClass?.trim()
+      ? matchCandidates(b, { ...inputs, scan }, db, getProjectRoot())
+      : null;
+    return {
+      state: b,
+      mergedScan: scan,
+      bodyScanDetail: run && scan ? buildBodyScanExomasteryDetail(scan, rec) : null,
+      tabLabel: bodyTabLabel(b, store),
+      matches: [],
+      genusFilterActive: run ? run.genusFilterActive : !!b.genusHints?.length,
+      genusCertainty: null,
+      genusLikelihoods: null,
+      ambiguityNote: null,
+      estimatedSurfaceTempK: run?.estimatedSurfaceTempK ?? null,
+      speciesMatchContext: ctx,
+      approximateMatchingUsed: run?.approximateMatchingUsed ?? false,
+      ...(run ? { exoMarkerBasis: exoMarkerBasis(b) } : {}),
+      geology: geologyForBody({ body: b, scan, region: ctx?.regionName, codexLogged: store.codexMapLogged }),
+      exoPayoutRange: null,
+      footfallFacts: footfallOf(b, store),
+      exoDataAlerts: [],
+      dssGenusOrphanHints: [],
+      unknownPlants: [],
+    };
+  });
+  return { ...value, state: b };
 }
 
 export function computeBodyUncached(
@@ -270,7 +304,6 @@ export function computeBodyUncached(
       matches: [],
       speciesMatchCtx,
       db,
-      includeBacterium: store.includeBacteriumInSearch,
     });
     return {
       state: b,
@@ -295,6 +328,7 @@ export function computeBodyUncached(
         codexLogged: store.codexMapLogged,
       }),
       exoPayoutRange: null,
+      footfallFacts: footfallOf(b, store),
       exoDataAlerts,
       dssGenusOrphanHints,
     };
@@ -305,9 +339,7 @@ export function computeBodyUncached(
     genusFilterActive: gfa,
     estimatedSurfaceTempK,
     approximateMatchingUsed,
-  } = matchCandidates(b, { ...inputs, scan: mergedScan }, db, root, {
-    includeBacterium: store.includeBacteriumInSearch,
-  });
+  } = matchCandidates(b, { ...inputs, scan: mergedScan }, db, root);
   const scanForExo = mergedScan;
   const bodyScanDetail = buildBodyScanExomasteryDetail(mergedScan, explorationRec);
 
@@ -410,7 +442,6 @@ export function computeBodyUncached(
       explorationRec,
       journalHost,
       speciesMatchCtx,
-      { includeBacterium: store.includeBacteriumInSearch },
     );
     matches = markExomasteryZeroHabitatMatches(matches);
   }
@@ -420,6 +451,7 @@ export function computeBodyUncached(
   explainChances(matches, b, inputs, root, {
     splitGenera,
     splitInputs: splitGenera.size ? splitInputsFor(b, { ...inputs, scan: mergedScan }, store, root) : null,
+    genusFacts: genusFactsFor(b, inputs, store, root),
   });
   /*
     The collection marker: species where both the corpus and this commander are short of bodies.
@@ -431,7 +463,7 @@ export function computeBodyUncached(
     costs one map lookup. See `collectionFocus.ts` for why none of it is ever shipped.
   */
   {
-    const focus = collectionFocusCached(store.bodies.values(), db, root);
+    const focus = collectionFocusCached(store.bodies.withLife(), db, root);
     if (focus.size > 0) {
       for (const m of matches) {
         if (m.unlikely) continue;
@@ -458,15 +490,15 @@ export function computeBodyUncached(
     // Another commander's shared file has it on this very body (§S).
     if (m.provenance.sharedBy?.length && !m.loggedBy) m.loggedBy = "others";
   }
-  const colourMisses = attachConfirmedColours(matches, b, speciesMatchCtx, scanForExo);
-  if (colourMisses.length) {
-    recordColourOutliersForBody({
-      body: b,
-      misses: colourMisses,
-      colourStarType: speciesMatchCtx?.colourStarType ?? speciesMatchCtx?.parentStarType ?? null,
-      candidates: matches.filter((m) => !m.unlikely).map((m) => m.entry.id),
-    });
+  // The [PHOTO] mark, in the owner's build with Photo mode on; not on a plant photographed already.
+  if (store.photoMode && ownerToolsOn(root)) {
+    const taken = photosTaken();
+    for (const m of matches) {
+      const wanted = taken.has(m.entry.id) ? null : photoWantedFor(m.entry, root);
+      if (wanted) m.photoWanted = wanted;
+    }
   }
+  attachConfirmedColours(matches, b, speciesMatchCtx, scanForExo);
   for (const m of matches) m.predictedColour = predictedColourFor(m.entry, speciesMatchCtx, scanForExo);
   attachCodexNovelty(matches, store);
   attachCodexRegionNovelty(matches, store, speciesMatchCtx, scanForExo);
@@ -482,39 +514,32 @@ export function computeBodyUncached(
   }
   const decks: CandidateDecks = new Map();
   attachOtherMatchCardScores(matches, scanForExo, explorationRec, root, journalHost, decks, speciesMatchCtx);
-  applyExomasteryGenusCompetitivePercent(matches);
+  applyExomasterySimilarityPercent(matches);
   if (matches.length > 0 && scanForExo) {
-    matches = attachOtherMatchDetailCardsToMatches(
-      matches,
-      scanForExo,
-      explorationRec,
-      root,
-      journalHost,
-      decks,
-      speciesMatchCtx,
-    );
+    matches = attachOtherMatchDetailCardsToMatches(matches, scanForExo, decks);
   }
   // `approximateMatchingUsed` (an on-foot scan named a species the gates rejected) is no longer
   // appended here: the owner moved that sentence behind the candidate list's [?] (2026-09-25).
   const note = ambiguityForBody(b);
 
   const { count: slots, source: slotSource } = resolveOrganicSlotCount(b);
-  const wf = store.bodyDetailedFootfallState.get(b.key);
-  const journalWasFootfalled = wf === undefined ? null : wf === true;
-  const mult: 1 | 5 = store.firstFootfallBodies.has(b.key) ? 5 : 1;
+  const footfall = footfallOf(b, store);
+  const mult: 1 | 5 = footfall.commanderFirstFootfall ? 5 : 1;
+  // Payout is about what is likely here and what was found here, not about everything listed.
+  const payout = payoutCandidates(matches, b, db);
   const exoPayoutRange =
-    slots > 0 && bodyHasExoMarkers(b) && slotSource !== "none"
+    slots > 0 && slotSource !== "none"
       ? computeExoPayoutRangeFromMatches(
-          // Payout is about what is likely here, not about everything listed.
-          shownSpeciesMatches(matches),
+          payout.rows,
           prices,
           slots,
           slotSource,
           mult,
-          journalWasFootfalled,
+          footfall.journalWasFootfalled,
           mult === 5,
           store.bodyFootfallFlag.get(b.key) ?? UNOBSERVED,
           store.bodyMappedFlag.get(b.key) ?? UNOBSERVED,
+          payout.found,
         )
       : null;
   if (exoPayoutRange && store.noFirstFootfallInSystem(b.systemAddress)) {
@@ -536,7 +561,6 @@ export function computeBodyUncached(
     matches,
     speciesMatchCtx,
     db,
-    includeBacterium: store.includeBacteriumInSearch,
   });
 
   // Last, so no later copy of a row builds it (lazyMatchDetail.ts).
@@ -573,6 +597,7 @@ export function computeBodyUncached(
       codexLogged: store.codexMapLogged,
     }),
     exoPayoutRange,
+    ...(exoPayoutRange ? {} : { footfallFacts: footfall }),
     exoDataAlerts,
     dssGenusOrphanHints,
     unknownPlants: unknownPlantSlots({
@@ -580,7 +605,6 @@ export function computeBodyUncached(
       matches,
       genusHints: b.genusHints,
       orphanHints: dssGenusOrphanHints,
-      includeBacterium: store.includeBacteriumInSearch,
     }),
   };
 }

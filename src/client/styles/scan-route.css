@@ -15,7 +15,7 @@
   padding: 8px 12px;
   border-bottom: 1px solid var(--accent-a20);
 }
-.scan-route__bar button {
+.scan-route__bar button:not(.sys-copy) {
   padding: 2px 10px;
   border: 1px solid var(--accent-a35);
   background: transparent;
@@ -61,6 +61,7 @@
   display: flex;
   flex: 1;
   min-height: 0;
+  container: scanroute / inline-size;
 }
 .scan-route__view {
   position: relative;
@@ -192,6 +193,35 @@
   gap: 0 10px;
   color: var(--text-dim);
 }
+/* Leaves a stop out of the route, or puts it back. */
+.scan-route__skip {
+  margin-left: 8px;
+  padding: 0 5px;
+  border: 1px solid var(--accent-a20);
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-2xs);
+  line-height: 1.5;
+  cursor: pointer;
+}
+.scan-route__skip:hover,
+.scan-route__skip:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+}
+.scan-route__skipped {
+  margin: 0 0 10px;
+  color: var(--text-dim);
+}
+.scan-route__skipped ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.scan-route__skipped li {
+  margin-bottom: 3px;
+}
 .scan-route__stop--dss strong {
   color: #9ff0e8;
 }
@@ -278,7 +308,42 @@
 .scan-route__hits .scan-route__note {
   padding: 3px 8px;
 }
-/* A body's facts, top left of the view: while hovered, or kept by a click (plan 1.3.4 S-8). */
+/* The clicked body's details, between the view and the route: the System map's side panel (its width too). */
+.scan-route__detail {
+  position: relative;
+  flex: 0 0 min(22rem, 34%);
+  min-width: 0;
+  padding: 0 0.9rem 0.75rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-left: 1px solid var(--accent-a20);
+}
+.scan-route__detail-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 -0.9rem 0.6rem;
+  padding: 8px 0.9rem;
+  border-bottom: 1px solid var(--accent-a20);
+  background: var(--bg);
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+}
+.scan-route__detail-head strong {
+  color: var(--text);
+}
+.scan-route__detail-head button {
+  padding: 0 8px;
+  border: 1px solid var(--accent-a35);
+  background: transparent;
+  color: var(--accent-bright);
+  cursor: pointer;
+}
+/* A body's facts, top left of the view, while it is hovered (plan 1.3.4 S-8). */
 .scan-route__facts {
   position: absolute;
   left: 10px;
@@ -295,13 +360,6 @@
 }
 .scan-route__facts strong {
   color: var(--text);
-}
-.scan-route__facts.is-picked {
-  border-color: var(--accent-a45);
-}
-.scan-route__facts-kept {
-  display: block;
-  font-size: var(--fs-2xs);
 }
 .scan-route__stop.is-hovered {
   outline: 1px dashed var(--accent-a20);
@@ -328,4 +386,34 @@
 }
 .scan-route__legend .k-codex {
   background: #c792ff;
+}
+/* A planet and its moons on the route (owner 2026-12-19): a header for the family, moons set in under their planet. */
+.scan-route__group {
+  list-style: none;
+  margin: 8px 0 4px -22px;
+  color: var(--text-dim);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.scan-route__stop.is-moon {
+  margin-left: 14px;
+  font-size: 0.95em;
+}
+/* Not wide enough for the view, the details and the route side by side: the details stand in the route's place. */
+@container scanroute (max-width: 1050px) {
+  .scan-route__detail {
+    flex-basis: min(22rem, 45%);
+  }
+  .scan-route__detail ~ .scan-route__side {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  .scan-route__detail {
+    flex: 1 1 auto;
+    min-height: 0;
+    border-left: none;
+    border-top: 1px solid var(--accent-a20);
+  }
 }

@@ -20,12 +20,12 @@ const store = {
   liveScansInSystem: () => [],
 } as never;
 
-// The journal Scan of Col 359 Sector FH-L d8-1 2 (tests/matchSpecies.test.ts), and the review's two variants of it.
+// The journal Scan of Col 240 Sector FH-L d8-1 2 (tests/matchSpecies.test.ts), and the review's two variants of it.
 const HMC = {
-  BodyName: "Col 359 Sector FH-L d8-1 2",
+  BodyName: "Col 240 Sector FH-L d8-1 2",
   BodyID: 2,
-  StarSystem: "Col 359 Sector FH-L d8-1",
-  SystemAddress: 44753242555,
+  StarSystem: "Col 240 Sector FH-L d8-1",
+  SystemAddress: 44484807099,
   PlanetClass: "High metal content body",
   Atmosphere: "thin carbon dioxide atmosphere",
   AtmosphereType: "CarbonDioxide",
@@ -82,7 +82,7 @@ function genusTotals(scan: PlanetScan, signals: number): Map<string, number> {
     updatedAt: "",
   } as unknown as BodyExoState;
   const c = { ...ctx, surfacePressureAtm: (scan.SurfacePressure ?? 0) / 101325 } as SpeciesMatchContext;
-  const matches = matchDatabaseToScan(db, scan, null, [], { includeBacterium: true, matchContext: c, biologicalSignals: signals })
+  const matches = matchDatabaseToScan(db, scan, null, [], { matchContext: c, biologicalSignals: signals })
     .matches as SpeciesMatch[];
   rankCandidates(matches, b, { scan, rec: null, ctx: c, journalHost: null }, store, db, root);
   const totals = new Map<string, number>();

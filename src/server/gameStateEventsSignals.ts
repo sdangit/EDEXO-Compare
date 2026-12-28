@@ -14,7 +14,7 @@ import {
   codexMapKeyFromLine,
   codexSpeciesFromLine,
 } from "../shared/codexLog.js";
-import { GEOLOGY_KEY, isLegacyPlantKey } from "../shared/achievements.js";
+import { GEOLOGY_KEY, isPlantKey } from "../shared/achievements.js";
 import { bodyKey } from "../shared/bodyKey.js";
 import {
   asGenuses,
@@ -53,9 +53,9 @@ export function onCodexEntry(store: GameStateStore, line: JournalLine, ts: strin
   {
     const rk = typeof line.Region_Localised === "string" ? regionJoinKey(line.Region_Localised) : "";
     if (rk && typeof line.SystemAddress === "number") store.codexRegionBySystem.set(line.SystemAddress, rk);
-    // A legacy plant is never sampled three times: its codex line is what counts.
+    // A plant counts from its codex line on: a comp scan's, or the one its first sample writes.
     const entry = codexEntryKey(typeof line.Name === "string" ? line.Name : "");
-    if (rk && entry && isLegacyPlantKey(entry)) store.noteAchievementDone(`${rk}|${entry}`, ts);
+    if (rk && entry && isPlantKey(entry)) store.noteAchievementDone(`${rk}|${entry}`, ts);
   }
   const sightingRegion = typeof line.Region_Localised === "string" ? regionJoinKey(line.Region_Localised) : "";
   if (species && sightingRegion && typeof line.SystemAddress === "number") {
@@ -108,6 +108,7 @@ export function onCodexEntry(store: GameStateStore, line: JournalLine, ts: strin
   else if (!existing) codexBody.organicGenusLocks.push(codexLock);
   // Scanned again with the ship: still a comp scan, but the most recent thing scanned.
   else if (existing.source === "codex") existing.at = ts;
+  store.organicLocksRevision += 1;
   if (lock.variantLocalised && !codexBody.confirmedVariants.includes(lock.variantLocalised)) {
     codexBody.confirmedVariants.push(lock.variantLocalised);
     store.confirmedVariantsRevision += 1;
@@ -167,10 +168,12 @@ export function onFSSDiscoveryScan(store: GameStateStore, line: JournalLine): vo
   let progress = typeof progressRaw === "number" && Number.isFinite(progressRaw) ? progressRaw : 0;
   progress = Math.max(0, Math.min(1, progress));
   const sysTrim = typeof sysRaw === "string" && sysRaw.trim() ? sysRaw.trim() : "";
+  const non = line.NonBodyCount;
   store.fssDiscoveryScanBySystem.set(addr, {
     systemName: sysTrim,
     bodyCount,
     progress,
+    ...(typeof non === "number" && Number.isFinite(non) && non >= 0 ? { nonBodies: Math.floor(non) } : {}),
   });
   store.honkBodyCountBySystem.set(addr, bodyCount);
   if (sysTrim) store.rememberVisitedSystem(sysTrim, addr);
@@ -219,7 +222,10 @@ export function onFSSBodySignals(store: GameStateStore, line: JournalLine, ts: s
   if (n === null && !hints && sigArr.length === 0) return;
 
   const b = ensureBody(store.bodies, systemAddress, bodyId, bodyName, store.currentSystem ?? "", ts);
-  if (n !== null) b.biologicalSignals = n;
+  if (n !== null) {
+    b.biologicalSignals = n;
+    b.ownSignalCount = true;
+  }
   const geo = geologicalCount(sigArr);
   if (geo !== null) b.geologicalSignals = geo;
   if (hints) b.genusHints = mergeGenusHints(b.genusHints, hints);
@@ -248,7 +254,10 @@ export function onSAASignalsFound(store: GameStateStore, line: JournalLine, ts: 
   if (n === null && !hints && sigArr.length === 0) return;
 
   const b = ensureBody(store.bodies, systemAddress, bodyId, bodyName, store.currentSystem ?? "", ts);
-  if (n !== null) b.biologicalSignals = n;
+  if (n !== null) {
+    b.biologicalSignals = n;
+    b.ownSignalCount = true;
+  }
   const geo = geologicalCount(sigArr);
   if (geo !== null) b.geologicalSignals = geo;
   if (hints) b.genusHints = hints;
@@ -268,7 +277,8 @@ export function onSAAScanComplete(store: GameStateStore, line: JournalLine, ts: 
   store.dssMappedBodyKeys.add(bk);
   // Our own DSS: the body is mapped from this moment on, whoever got there first.
   store.observeMapped(bk, true, "journal", (line.timestamp as string) ?? new Date().toISOString());
-  const recForMapper = store.explorationScans.get(bk);
+  // Its system may be sold already: the record is in the archive then.
+  const recForMapper = store.explorationScans.get(bk) ?? store.soldExplorationScans.get(bk);
   store.dssFirstMapperEligibleByBodyKey.set(bk, recForMapper ? recForMapper.wasMapped !== true : false);
   const probes = line.ProbesUsed as number | undefined;
   const effTarget = line.EfficiencyTarget as number | undefined;

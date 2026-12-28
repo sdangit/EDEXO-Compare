@@ -42,6 +42,8 @@ export interface BodyExoState {
   starSystem: string;
   /** From FSSBodySignals Biological Count */
   biologicalSignals: number | null;
+  /** The game gave that count for this very body; a similar twin moon's count never replaces it. */
+  ownSignalCount?: true;
   /** From FSSBodySignals / SAASignalsFound Geological Count (owner, 2026-10-05: the Volcanism field). */
   geologicalSignals?: number | null;
   /** Surface geology codex entries he logged on this body (`codex_ent_fumarole_…` keys). */
@@ -117,9 +119,10 @@ export interface ExoPayoutRangeDTO {
   minTotalSpecies: ExoPayoutSpeciesLineDTO[];
   /** The `k` priciest distinct priced species; sums to `maxCr`. */
   maxTotalSpecies: ExoPayoutSpeciesLineDTO[];
+  /** Plants of which more than one kind can grow here ("Anemone"): what each kind after the first lists at. Not in the totals. */
+  furtherKinds?: { plant: string; minListCredits: number; maxListCredits: number }[];
 }
 
-/** Ratios 0…0.5 from user sliders 0…50% — DSS / lone-genus physical gate slack. */
 /**
  * The signal-count rule.
  *
@@ -195,7 +198,6 @@ export interface BodyComputed {
    * measured zero firings across 13,713 bodies.
    */
   approximateMatchingUsed: boolean;
-  /** Total CR band if you sell one sample per bio slot from current candidates (updates with DSS / on-foot / Include Bacterium). */
   /**
    * Why this body is showing candidates at all.
    *
@@ -206,7 +208,10 @@ export interface BodyComputed {
   exoMarkerBasis?: "scanned" | "genus" | "signals" | "conditions" | "none";
   /** The Planetary body card's Volcanism field (shared/geology.ts); null when the body has none of it. */
   geology?: BodyGeologyDTO | null;
+  /** Total CR band if you sell one sample per bio slot from current candidates (updates with DSS / on-foot). */
   exoPayoutRange: ExoPayoutRangeDTO | null;
+  /** What is known of the first footfall here where there is no payout range to say it (AutoScanned only, no price). */
+  footfallFacts?: Pick<ExoPayoutRangeDTO, "journalWasFootfalled" | "commanderFirstFootfall">;
   /**
    * Live organic / feeder checks vs genus JSON — errors (red) and warnings (yellow).
    * Dismiss state is client-only (localStorage).

@@ -12,6 +12,7 @@ import { setLookupMode } from "../src/server/lookupPolicy.js";
 import { createHttpServer, type HttpServerOptions } from "../src/server/httpServer.js";
 import { forgetHunt, rememberKnownHunt } from "../src/server/galaxyHuntLookups.js";
 import type { KnownBodiesDTO } from "../src/shared/dto/expedition.js";
+import { knownSourceLine } from "../src/client/ExpeditionKnownBodies.js";
 import {
   KNOWN_BODIES_FIRST_LY,
   KNOWN_BODIES_LIMIT,
@@ -195,6 +196,28 @@ describe("the whole question, against a mock EDEXO-API", () => {
     expect(asked.map((a) => a.path)).toEqual(["/v1/galaxy/bodies", "/v1/route"]);
   });
 
+  it("leaves out a body his journals show walked on, whatever the service's older flag says (2026-12-16)", async () => {
+    const { api } = mockApi([
+      ok({ store: "duckdb", asOf: null, bodies: [apiBody("7", "Sys A", 1, { footfalled: false }), apiBody("7", "Sys A", 2, { footfalled: false })] }),
+      () =>
+        ok({
+          systems: { "7": { id64: "7", name: "Sys A", x: SHIP.x + 10, y: SHIP.y, z: SHIP.z, bodies: 3 } },
+          bodies: { "7": [{ bodyId: 0, name: null, kind: 1, type: "K (Yellow-Orange) Star", main: true }, apiBody("7", "Sys A", 1), apiBody("7", "Sys A", 2)] },
+        }),
+    ]);
+    const store = new GameStateStore();
+    // His own disembark on body 1 (gameStateEventsOrganic records every walk this way).
+    store.observeFootfall("7:1", true, "journal", "2026-05-01T10:00:00Z");
+    const r = await knownBodies({ from: SHIP, radiusLy: 500, jumpRangeLy: 60, unknown: "exclude" }, store, {
+      api,
+      status: ON,
+      predict: () => new Map([[1, pred(1_000_000)], [2, pred(2_000_000)]]),
+    });
+    expect(r.ok && r.dto.systems[0]!.bodies.map((b) => b.bodyId)).toEqual([2]);
+    expect(r.ok && r.dto.walkedByYou).toBe(1);
+    expect(r.ok && knownSourceLine(r.dto)).toContain("1 body you already walked on left out");
+  });
+
   it("asks 1,000 ly first for a bigger radius, and the whole radius only when that is not full (2026-12-13)", async () => {
     const radii = (asked: Array<{ path: string; body: unknown }>) =>
       asked.filter((a) => a.path === "/v1/galaxy/bodies").map((a) => (a.body as { filter: { near: { r: number } } }).filter.near.r);
@@ -218,6 +241,29 @@ describe("the whole question, against a mock EDEXO-API", () => {
     expect(radii(small.asked)).toEqual([500]);
   });
 
+  it("the wider search failing keeps the 1,000 ly answer, said so and not kept for ten minutes (review 2026-12-15 L2)", async () => {
+    const noSystems = ok({ systems: {}, bodies: {} });
+    let wideFails = true;
+    const m = mockApi([
+      (path, body) => {
+        if (path !== "/v1/galaxy/bodies") return noSystems;
+        const r = (body as { filter: { near: { r: number } } }).filter.near.r;
+        if (r === 5000 && wideFails) return { status: 503, body: JSON.stringify({ error: "stopped at 20 s" }) };
+        return ok({ more: false, bodies: [] });
+      },
+    ]);
+    resetKnownBodiesCache();
+    const q = { from: SHIP, radiusLy: 5000, jumpRangeLy: 60, unknown: "exclude" as const };
+    const r = await knownBodies(q, null, { api: m.api, status: ON, predict: () => new Map() });
+    expect(r.ok).toBe(true);
+    expect(r.ok && r.dto.narrowedToLy).toBe(KNOWN_BODIES_FIRST_LY);
+    expect(r.ok && knownSourceLine(r.dto)).toContain("searched only to 1,000 ly: the wider search did not answer");
+    // asked again: the whole radius is tried again (the narrowed answer was not kept)
+    wideFails = false;
+    const again = await knownBodies(q, null, { api: m.api, status: ON, predict: () => new Map() });
+    expect(again.ok && again.dto.narrowedToLy).toBeUndefined();
+  });
+
   it("says what the service said when it cannot search (no flags yet), and its 503 opens no breaker", async () => {
     const { api } = mockApi([{ status: 503, body: JSON.stringify({ error: "this galaxy file has no footfall flags yet" }) }]);
     const r = await knownBodies({ from: SHIP, radiusLy: 500, jumpRangeLy: 60, unknown: "exclude" }, null, { api, status: ON, predict: () => new Map() });
@@ -230,9 +276,9 @@ describe("the whole question, against a mock EDEXO-API", () => {
     expect(!r2.ok && r2.error).toContain("does not offer the galaxy search");
   });
 
-  it("is not offered with Look-ups on Spansh and EDSM only, nor while EDEXO-API is offline", async () => {
+  it("is not offered with EDEXO-API switched off, nor while EDEXO-API is offline", async () => {
     setLookupMode("others-only");
-    expect(knownBodiesStatus()).toEqual({ offered: false, why: expect.stringContaining("Spansh and EDSM only") });
+    expect(knownBodiesStatus()).toEqual({ offered: false, why: expect.stringContaining("EDEXO-API is switched off in Options → Online data") });
     const { api, asked } = mockApi([ok({ bodies: [] })]);
     const r = await knownBodies({ from: SHIP, radiusLy: 500, jumpRangeLy: 60, unknown: "include" }, null, { api, predict: () => new Map() });
     expect(r.ok).toBe(false);
@@ -282,10 +328,10 @@ describe("the routes", () => {
     setLookupMode("others-only");
     const status = (await (await fetch(`${base}/api/expedition/known-bodies/status`)).json()) as { offered: boolean; why: string };
     expect(status.offered).toBe(false);
-    expect(status.why).toContain("Spansh and EDSM only");
+    expect(status.why).toContain("EDEXO-API is switched off");
     const r = await fetch(`${base}/api/expedition/known-bodies?x=0&y=0&z=0`);
     expect(r.status).toBe(503);
-    expect(((await r.json()) as { error: string }).error).toContain("Spansh and EDSM only");
+    expect(((await r.json()) as { error: string }).error).toContain("EDEXO-API is switched off");
     expect((await fetch(`${base}/api/expedition/known-bodies`)).status).toBe(400);
   });
 

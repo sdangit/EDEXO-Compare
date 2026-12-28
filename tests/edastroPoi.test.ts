@@ -10,14 +10,14 @@
  * - `id` is not unique. 551 ids appear in both catalogues; the key must be `source:id`.
  * - An unrated POI passes a rating floor. Only 643 of 2,766 rows carry a rating, so treating absent
  *   as zero would delete three quarters of the catalogue behind a filter that looks reasonable.
- * - The list and the count apply the same predicate, or "N of M" is a lie nothing notices.
+ * - The count is of every match, not of the page shown.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  countPoi,
+  poiPage,
   parsePoiJson,
   queryPoi,
   resetPoiMemo,
@@ -200,15 +200,23 @@ describe("queryPoi", () => {
     expect(rows.every((r) => r.distanceLy === null)).toBe(true);
   });
 
+  it("gives the list a page at a time, each row once and in the same order", () => {
+    const all = queryPoi({ origin }).map((r) => r.key);
+    const paged = [0, 3, 6].flatMap((offset) => queryPoi({ origin, offset, limit: 3 }).map((r) => r.key));
+    expect(paged).toEqual(all);
+    expect(queryPoi({ origin, offset: 99 })).toEqual([]);
+    expect(queryPoi({ origin, offset: -5, limit: 1 }).map((r) => r.key)).toEqual(all.slice(0, 1));
+  });
+
   it("answers nothing when the catalogue was never fetched", () => {
     rmSync(resolvePoiCachePath(), { force: true });
     resetPoiMemo();
     expect(queryPoi({ origin })).toEqual([]);
-    expect(countPoi({ origin })).toBe(0);
+    expect(poiPage({ origin }).matchCount).toBe(0);
   });
 });
 
-describe("countPoi", () => {
+describe("the match count", () => {
   it("agrees with the list under every filter", () => {
     // "N of M" is a lie the moment these two disagree, and both numbers stay plausible either way.
     for (const q of [
@@ -218,7 +226,7 @@ describe("countPoi", () => {
       { origin, minRating: 7 },
       { origin, search: "nebula" },
     ]) {
-      expect(countPoi(q)).toBe(queryPoi({ ...q, limit: 500 }).length);
+      expect(poiPage(q).matchCount).toBe(queryPoi({ ...q, limit: 500 }).length);
     }
   });
 });

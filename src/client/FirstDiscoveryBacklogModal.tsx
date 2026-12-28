@@ -16,22 +16,25 @@
  * stated this body was unwalked. Everything else is a plausible target whose footfall nothing has
  * ever reported — `WasFootfalled` did not exist before 2025-09-29 — and is tagged as such.
  *
- * The list is computed on the server and takes ~45 s the first time (~53 ms of species matching per
- * body). It is memoised there until the store changes, so re-opening this is instant.
+ * The list is computed on the server and takes ~45 s (~53 ms of species matching per body). The last
+ * finished one is shown at once, with a note while a newer one is worked out.
  */
 import { isBool, isNum, oneOf, usePersistedState } from "./usePersistedState";
 import { withTransition } from "./motion";
 import { PAGE } from "./ui/tablePage";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CopySystemButton } from "./CopySystemButton";
+import { ShowOnMapButton } from "./ShowOnMapButton";
+import { lyFrom, useCommanderPosition } from "./commanderPosition";
+import { useTabInFront } from "./tabs/TabHost";
 import { csvFileName, downloadCsv, toCsv, type CsvColumn } from "./csv";
+import { ModalHead } from "./ui/ModalHead";
 import { useModal, useScreenRole } from "./ui/useModal";
 import type { FirstDiscoveryBacklogDTO, FirstDiscoveryBacklogRowDTO } from "@shared/types";
 import { fmtLyAway } from "@shared/format";
 import { Tooltip } from "./ui/Tooltip";
-import { LoadingNote } from "./ui/Loading";
+import { LoadingNote, RefreshBar } from "./ui/Loading";
 import { usePullToRefresh } from "./ui/usePullToRefresh";
-import { X } from "lucide-react";
 import { EmptyState } from "./ui/EmptyState";
 
 const crFmt = new Intl.NumberFormat("en-US");
@@ -77,18 +80,29 @@ const floorLabel = (n: number) => (n === 0 ? "All" : `${Math.round(n / 1e6)}M+`)
 
 const ly = fmtLyAway;
 
+/** How often the window looks whether the newer list is ready. */
+export const LOOK_AGAIN_MS = 3000;
+
+const mapPlace = (r: FirstDiscoveryBacklogRowDTO) => ({
+  system: r.starSystem,
+  x: r.x,
+  y: r.y,
+  z: r.z,
+  addr: r.systemAddress,
+  body: r.bodyName,
+  source: "From your unfinished business",
+});
+
 export function FirstDiscoveryBacklogModal({
   onClose,
-  onSelectSystem,
 }: {
   onClose: () => void;
-  /** Focus the system in the main view, when the host can. */
-  onSelectSystem?: (systemAddress: number, starSystem: string) => void;
 }) {
   const dialogRef = useModal<HTMLDivElement>(true, onClose);
   const screenRole = useScreenRole();
   const [data, setData] = useState<FirstDiscoveryBacklogDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
   // Remembered between opens (usePersistedState).
   const [minCr, setMinCr] = usePersistedState<number>("backlog.minCr", 0, isNum);
   const [dssOnly, setDssOnly] = usePersistedState("backlog.dssOnly", false, isBool);
@@ -108,28 +122,48 @@ export function FirstDiscoveryBacklogModal({
   // M2: pulling the list down at its top fetches it again.
   const [fetchNo, setFetchNo] = useState(0);
   const pullRef = usePullToRefresh<HTMLDivElement>(useCallback(() => setFetchNo((n) => n + 1), []));
+  // The last list comes at once; while the server works a newer one out, the window looks for it until it is there.
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = async (have: string | null) => {
+      let holds = have;
+      let again = false;
       try {
-        const res = await fetch("/api/first-discovery-backlog");
-        if (!res.ok) {
-          if (!cancelled) setError("This build has no journal store behind it.");
-          return;
-        }
-        const j = (await res.json()) as FirstDiscoveryBacklogDTO;
-        if (!cancelled) setData(j);
+        const res = await fetch(`/api/first-discovery-backlog${have ? `?have=${encodeURIComponent(have)}` : ""}`);
+        if (cancelled) return;
+        if (res.ok) {
+          const j = (await res.json()) as FirstDiscoveryBacklogDTO;
+          if (cancelled) return;
+          const newer = j.computedAt !== have;
+          if (newer) setData(j);
+          holds = j.computedAt;
+          // One newer list than the first shown is what was asked for, whatever has happened since.
+          again = j.refreshing === true && (have == null || !newer);
+          setError(null);
+        } else setError(res.status === 404 ? "This build has no journal store behind it." : `The list could not be read (${res.status}).`);
       } catch {
         if (!cancelled) setError("Could not reach the server.");
       }
-    })();
+      if (cancelled) return;
+      setUpdating(again);
+      if (again) timer = setTimeout(() => void ask(holds), LOOK_AGAIN_MS);
+    };
+    void ask(null);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
   }, [fetchNo]);
 
+  // The distances move with every jump; the list is not worked out again for it.
+  const here = useCommanderPosition(useTabInFront());
+  const placed = useMemo(
+    () => (data?.rows ?? []).map((r) => ({ ...r, distanceLy: lyFrom(here, r, r.distanceLy) })),
+    [data, here],
+  );
   const rows: FirstDiscoveryBacklogRowDTO[] = useMemo(() => {
-    const all = data?.rows ?? [];
+    const all = placed;
     const kept = all.filter(
       (r) =>
         r.minCr >= minCr &&
@@ -153,7 +187,7 @@ export function FirstDiscoveryBacklogModal({
       if (b.distanceLy == null) return -1;
       return a.distanceLy - b.distanceLy || b.minCr - a.minCr;
     });
-  }, [data, minCr, dssOnly, firstOnly, verifiedOnly, codexOnly, sort]);
+  }, [placed, minCr, dssOnly, firstOnly, verifiedOnly, codexOnly, sort]);
 
   /** The answer to "take me to the next one": nearest row that clears the current filters. */
   const nextTarget = useMemo(
@@ -180,31 +214,36 @@ export function FirstDiscoveryBacklogModal({
         aria-label="Unfinished business"
         onClick={(ev) => ev.stopPropagation()}
       >
-        <header className="fdb-head">
-          <div>
-            <h2 className="fdb-title">Unfinished business</h2>
-            <p className="dim fdb-sub">
+        <ModalHead
+          title="Unfinished business"
+          onClose={onClose}
+          helpTitle="What this lists"
+          help={
+            <p>
               Biology you found first and never collected. Every figure already includes the 5× first-footfall
               bonus, because nobody has walked these yet.
             </p>
-          </div>
-          <button type="button" className="modal-close" onClick={() => withTransition(onClose)} aria-label="Close">
-            <X size={18} strokeWidth={2} aria-hidden="true" />
-          </button>
-        </header>
+          }
+        />
 
-        {error ? <EmptyState tone="error">{error}</EmptyState> : null}
+        {error ? (
+          <EmptyState tone="error">
+            {error}{" "}
+            <button type="button" className="fdb-chip" onClick={() => setFetchNo((n) => n + 1)}>
+              Try again
+            </button>
+          </EmptyState>
+        ) : null}
 
         {!data && !error ? (
           /*
-            Says "up to a minute" because it is ~33 s over this commander's history and grows with
-            it. "A few seconds" was true of the first-discovery subset and is now a small lie that
-            makes a working panel look hung.
+            Only before the very first list there is. "Up to a minute" because it is ~33 s over a long history and
+            grows with it; "a few seconds" makes a working panel look hung.
           */
           <LoadingNote
             className="fdb-empty"
             label="Predicting species for every body you have scanned…"
-            detail="This takes up to a minute the first time; afterwards it is instant until you fly somewhere new."
+            detail="This takes up to a minute the first time; afterwards the last list is here at once."
           />
         ) : null}
 
@@ -221,6 +260,11 @@ export function FirstDiscoveryBacklogModal({
                 floor <strong>{compactCr(shownFloor)}</strong>
               </span>
               {rows.length !== listedTotal ? <span className="dim">of {listedTotal} total</span> : null}
+              {updating ? (
+                <span className="dim" role="status">
+                  Your last list. Bringing it up to date, this takes up to a minute…
+                </span>
+              ) : null}
             </div>
 
             {nextTarget ? (
@@ -234,6 +278,7 @@ export function FirstDiscoveryBacklogModal({
                 <strong className="fdb-next__sys">
                   {nextTarget.starSystem}
                   <CopySystemButton system={nextTarget.starSystem} />
+                  <ShowOnMapButton {...mapPlace(nextTarget)} closePopup={onClose} />
                 </strong>
                 <span className="dim">
                   {nextTarget.distanceLy != null && nextTarget.distanceLy < 1
@@ -321,6 +366,7 @@ export function FirstDiscoveryBacklogModal({
               </button>
             </div>
 
+            <RefreshBar active={updating} />
             <div ref={pullRef} className="fdb-scroll">
               <table className="fdb-table">
                 <thead>
@@ -337,14 +383,11 @@ export function FirstDiscoveryBacklogModal({
                   {/* Capped like every table (PAGE rows): all of them was ~15,000 page elements. The
                       totals above count every row; sorted, the first few hundred are the ones that matter. */}
                   {rows.slice(0, PAGE).map((r) => (
-                    <tr
-                      key={r.bodyKey}
-                      className={onSelectSystem ? "fdb-row fdb-row--clickable" : "fdb-row"}
-                      onClick={() => onSelectSystem?.(r.systemAddress, r.starSystem)}
-                    >
+                    <tr key={r.bodyKey} className="fdb-row">
                       <td className="fdb-sys">
                         {r.starSystem}
                         <CopySystemButton system={r.starSystem} />
+                        <ShowOnMapButton {...mapPlace(r)} closePopup={onClose} />
                         {r.genusKnown ? (
                           <span className="fdb-dss" title="Genus known from your DSS">
                             DSS

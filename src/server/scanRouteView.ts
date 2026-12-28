@@ -10,19 +10,21 @@
  * Spansh's, at the base rate, as the route's other systems are fetched (routeSystemValues.ts).
  */
 import type { ExplorationScanRecord, RemoteSystemRecord } from "../shared/types.js";
-import type { ScanRouteBodyDTO, ScanRouteDTO } from "../shared/dto/routeSystem.js";
+import type { ScanRouteBeltDTO, ScanRouteBodyDTO, ScanRouteDTO } from "../shared/dto/routeSystem.js";
 import type { GameStateStore } from "./gameState.js";
-import { METRES_PER_LS, parentIds, systemPositions, systemViewPositions } from "../shared/orbitPositions.js";
+import type { GreenGiantPictures } from "./greenGiants.js";
+import { METRES_PER_LS, parentIds, systemPositions, systemViewPositions, viewLength } from "../shared/orbitPositions.js";
 import { shortestScanRoute } from "../shared/scanRoute.js";
 import { bodyScanValueCredits, starScanValueCredits } from "./explorationValue.js";
 import { explorationRecordIsStellar } from "./explorationStellar.js";
 import { isTerraformableState } from "../shared/terraformState.js";
 import { commanderFirstDiscoveredBody } from "./developerPopulatedSystems.js";
-import { explorationRecordsForSystem } from "./systemMap.js";
+import { beltClusters, explorationRecordsForSystem, starBelts } from "./systemMap.js";
 import { notableTagForRecord } from "./snapshotSystemInfo.js";
-import { computeBody, computeBodyUncached } from "./bodyCompute.js";
+import { computeBody, computeBodyUncached } from "./bodyComputeCore.js";
 import { getCachedPrices, getCachedSpeciesDatabase } from "./speciesDb.js";
 import { bodyExpectedValue } from "../shared/systemTriage.js";
+import { systemContents } from "./systemContents.js";
 import { routeSystemValues, systemScanValues } from "./routeSystemValues.js";
 import type { RouteSystemBodyDTO, RouteSystemValuesDTO } from "../shared/dto/routeSystem.js";
 import { bodyKey } from "../shared/bodyKey.js";
@@ -30,15 +32,14 @@ import { likelyCodex } from "../shared/codexCount.js";
 import { systemHonkCredits, type HonkBody } from "./explorationValue.js";
 import { explorationDataValueBreakdown } from "./explorationDataEstimate.js";
 import { brightestStar } from "../shared/gasGiantLook.js";
+import { DEFAULT_WORK, legSeconds, paceOf, planetarySystemOf, stopWorkSeconds, type ScanDone, type ScanWorkModel } from "../shared/scanRouteTime.js";
+import { shortBodyName } from "./noticesCore.js";
 
 const isBelt = (r: ExplorationScanRecord) =>
   /asteroidcluster/i.test((r.bodyType ?? "").replace(/\s+/g, "")) || /belt cluster/i.test(r.bodyName ?? "");
 
-const shortName = (body: string, system: string) =>
-  system && body.toLowerCase().startsWith(system.toLowerCase() + " ") ? body.slice(system.length + 1) : body;
-
-/** Bio per body id: signals, expected value, whether biology is left to sample, and CODEX ×N. */
-type Bio = Map<number, { signals: number | null; cr: number | null; left: boolean; codexNew: number; codexFirst: number }>;
+/** Bio per body id: signals, expected value, whether biology is left to sample (and how many species), and CODEX ×N. */
+type Bio = Map<number, { signals: number | null; cr: number | null; left: boolean; speciesLeft?: number | null; codexNew: number; codexFirst: number }>;
 
 /** The journals' bio bodies of a system, with what this commander would get for them. */
 function journalBio(store: GameStateStore, addr: number): Bio {
@@ -52,7 +53,8 @@ function journalBio(store: GameStateStore, addr: number): Bio {
     const signals = state.biologicalSignals ?? null;
     // Sampled out: every signal has an analysed species.
     const left = signals == null || signals <= 0 || state.confirmedVariants.length < signals;
-    out.set(state.bodyId, { signals, cr: bodyExpectedValue(computed)?.expectedCredits ?? null, left, ...likelyCodex(computed.matches) });
+    const speciesLeft = signals != null && signals > 0 ? Math.max(0, signals - state.confirmedVariants.length) : null;
+    out.set(state.bodyId, { signals, cr: bodyExpectedValue(computed)?.expectedCredits ?? null, left, speciesLeft, ...likelyCodex(computed.matches) });
   }
   return out;
 }
@@ -63,7 +65,7 @@ function spanshBio(store: GameStateStore, sys: RemoteSystemRecord): Bio {
   const out: Bio = new Map();
   for (const r of sys.records) {
     const b = byName.get(r.bodyName);
-    if (b?.bioSignals) out.set(r.bodyId, { signals: b.bioSignals, cr: b.bioCr, left: true, codexNew: b.codexNew, codexFirst: b.codexFirst });
+    if (b?.bioSignals) out.set(r.bodyId, { signals: b.bioSignals, cr: b.bioCr, left: true, speciesLeft: b.bioSignals, codexNew: b.codexNew, codexFirst: b.codexFirst });
   }
   return out;
 }
@@ -82,6 +84,8 @@ export interface ScanRouteInput {
   /** A bio body's expected value it must reach to be a stop (0: every one), and CODEX bodies under it with the switch. */
   bioMinCr?: number;
   codexOn?: boolean;
+  /** Stops the commander skipped: the route is planned without them. */
+  skip?: ReadonlySet<number>;
   /** Body ids known only from EDSM / Spansh (others discovered them; the commander has not scanned them). */
   others?: ReadonlySet<number>;
   /** What the commander's own scans here sell for now; null for a system not in the journals. */
@@ -89,6 +93,12 @@ export interface ScanRouteInput {
   /** The body the ship is at, in this system: the route starts there instead of the arrival star. */
   hereId?: number | null;
   atMs: number;
+  /** The work times learnt from his journals (server/scanPace.ts); the defaults without. */
+  work?: ScanWorkModel;
+  /** What the journal saw done in this system since arriving (the current system only, else left out): for his pace. */
+  done?: readonly ScanDone[];
+  /** A gas giant's cloud colours read from the game, by body key (giantScans.ts). */
+  giantColours?: GreenGiantPictures["coloursOf"];
 }
 
 /** The body the ship is at when `addr` is the current system (GameStateStore.currentBodyKey), else null. */
@@ -109,6 +119,15 @@ function mainStarOfRecords(records: ScanRouteInput["records"]): { starType: stri
   return best?.starType ? { starType: best.starType, subclass: best.subclass ?? null } : null;
 }
 
+/** A star's belts with known edges, on both of the view's scales; `depth` is the star's own (its belts are one down). */
+function viewBelts(r: ExplorationScanRecord, clusters: ReadonlyMap<string, number> | undefined, depth: number): ScanRouteBeltDTO[] {
+  return starBelts(r.belts ?? [], clusters).flatMap((b) => {
+    if (!b.innerRadM || !b.outerRadM) return [];
+    const ls: [number, number] = [b.innerRadM / METRES_PER_LS, b.outerRadM / METRES_PER_LS];
+    return [{ ...b, ls, view: [viewLength(ls[0], depth + 1), viewLength(ls[1], depth + 1)] as [number, number] }];
+  });
+}
+
 /** The view from records: positions, values, targets and the route. Pure, for tests. */
 export function buildScanRoute(input: ScanRouteInput): ScanRouteDTO {
   const { records, bio, minDssCr, atMs } = input;
@@ -120,7 +139,9 @@ export function buildScanRoute(input: ScanRouteInput): ScanRouteDTO {
   const honk: HonkBody[] = [];
   let arrivalFd: boolean | null = null;
   const positions = systemPositions(records, atMs);
-  const view = systemViewPositions(records, atMs);
+  const depths = new Map<number, number>();
+  const view = systemViewPositions(records, atMs, depths);
+  const clusters = beltClusters(records);
   const name = input.name || records.find((r) => r.starSystem)?.starSystem || `System ${input.addr}`;
   const bodies: ScanRouteBodyDTO[] = [];
   let startId: number | null = null;
@@ -151,6 +172,8 @@ export function buildScanRoute(input: ScanRouteInput): ScanRouteDTO {
           : { kind: "planet", planetClass: r.planetClass, terraformable: isTerraformableState(r.terraformState), massEM: r.massEM ?? 1 },
       );
     const b = bio.get(r.bodyId);
+    const belts = star ? viewBelts(r, clusters.get(r.bodyId), depths.get(r.bodyId) ?? 0) : [];
+    const colours = /giant/i.test(r.planetClass ?? "") ? input.giantColours?.(key) : null;
     const dssTarget = !star && !mapped && (dssCr ?? 0) >= minDssCr;
     const bioLeft = !!b && (b.signals ?? 0) > 0 && b.left;
     const bioTarget = bioLeft && (b!.cr ?? 0) >= bioMinCr;
@@ -160,7 +183,7 @@ export function buildScanRoute(input: ScanRouteInput): ScanRouteDTO {
     bodies.push({
       id: r.bodyId,
       name: r.bodyName,
-      short: shortName(r.bodyName, name),
+      short: shortBodyName(r.bodyName, name),
       kind: star ? "star" : "planet",
       cls: star ? (r.starType ?? null) : (r.planetClass ?? null),
       tag: star ? null : notableTagForRecord(r),
@@ -178,9 +201,13 @@ export function buildScanRoute(input: ScanRouteInput): ScanRouteDTO {
       moon: Array.isArray(r.parents) && r.parents.some((p) => !!p && typeof p === "object" && "Planet" in (p as object)),
       orbitLs: r.semiMajorAxis ? r.semiMajorAxis / METRES_PER_LS : null,
       radiusKm: r.radius ? r.radius / 1000 : null,
-      tempK: star ? null : (r.surfaceTemperature ?? null),
+      tempK: r.surfaceTemperature ?? null,
+      ...(star && r.ageMy != null ? { ageMy: r.ageMy } : {}),
+      ...(star && r.rotationPeriod != null ? { rotationS: r.rotationPeriod } : {}),
+      ...(belts.length ? { belts } : {}),
       ...(!star && r.edsmHydrated && !r.tempPrecise ? { edsmTemp: true } : {}),
       massEM: star ? null : (r.massEM ?? null),
+      ...(colours ? { giantColours: colours } : {}),
       fssCr,
       dssCr,
       mapped,
@@ -190,6 +217,8 @@ export function buildScanRoute(input: ScanRouteInput): ScanRouteDTO {
       codexNew: b?.codexNew ?? 0,
       codexFirst: b?.codexFirst ?? 0,
       others: input.others?.has(r.bodyId) ?? false,
+      group: planetarySystemOf(shortBodyName(r.bodyName, name)),
+      speciesLeft: b?.speciesLeft ?? null,
     });
   }
   // No arrival star in the records: the first star, else the root.
@@ -200,9 +229,26 @@ export function buildScanRoute(input: ScanRouteInput): ScanRouteDTO {
   if (startShip) startId = input.hereId!;
   const start = (startId != null ? bodies.find((b) => b.id === startId)?.pos : null) ?? { x: 0, y: 0, z: 0 };
   // The body the ship is at stays a stop while it still is one (the first, at no distance): its work is not done.
-  const targets = bodies.filter((b) => b.target);
-  const route = shortestScanRoute(start, targets.map((b) => ({ item: b.id, pos: b.pos })));
+  const targets = bodies.filter((b) => b.target && !input.skip?.has(b.id));
+  const skipped = bodies.filter((b) => b.target && input.skip?.has(b.id)).map((b) => b.id);
+  const route = shortestScanRoute(start, targets.map((b) => ({ item: b.id, pos: b.pos, group: b.group })));
   const total = input.totalBodies;
+  // The minutes: supercruise to each stop and the work there; his pace in this system so far (scanRouteTime.ts).
+  const work = input.work ?? DEFAULT_WORK;
+  const legS: number[] = [];
+  const workS: number[] = [];
+  let from = start;
+  const byId = new Map(bodies.map((x) => [x.id, x]));
+  for (const s of route.order) {
+    const b = byId.get(s.item)!;
+    legS.push(Math.round(legSeconds(from, b.pos)));
+    workS.push(Math.round(stopWorkSeconds(b.target, b.speciesLeft ?? null, work)));
+    from = b.pos;
+  }
+  const travelS = legS.reduce((a, x) => a + x, 0);
+  const workTotalS = workS.reduce((a, x) => a + x, 0);
+  const pace = input.done?.length ? paceOf(input.done, (id) => positions.get(id), work) : null;
+  const doneHere = input.done ? new Set(input.done.map((x) => x.bodyId)).size : null;
   return {
     addr: String(input.addr),
     name,
@@ -225,9 +271,11 @@ export function buildScanRoute(input: ScanRouteInput): ScanRouteDTO {
     systemAddress: input.addr,
     bodies,
     route: { order: route.order.map((s) => s.item), totalLs: route.totalLs },
+    ...(skipped.length ? { skipped } : {}),
     bodyCount: { known: bodies.length, total, missing: total != null ? Math.max(0, total - bodies.length) : 0 },
     routeDssCr: targets.reduce((a, b) => a + (b.target === "dss" || b.target === "both" ? (b.dssCr ?? 0) : 0), 0),
     routeBioCr: targets.reduce((a, b) => a + (b.target === "bio" || b.target === "both" || b.target === "codex" ? (b.bioCr ?? 0) : 0), 0),
+    time: { legS, workS, travelS, workTotalS, totalS: travelS + workTotalS, model: work, pace, doneHere },
   };
 }
 
@@ -285,6 +333,7 @@ export function journalSystemValues(store: GameStateStore, addr: number, name: s
   const worth = (x: RouteSystemBodyDTO) => (x.tag ? (x.dssCr ?? 0) : 0) + (x.bioCr ?? 0);
   bodies.sort((a, b) => worth(b) - worth(a));
   const total = store.systemBodyCount(addr);
+  const contents = systemContents(records);
   return {
     addr: String(addr),
     name: name || records.find((r) => r.starSystem)?.starSystem || `System ${addr}`,
@@ -301,15 +350,21 @@ export function journalSystemValues(store: GameStateStore, addr: number, name: s
     codexNew: bodies.reduce((a, x) => a + x.codexNew, 0),
     codexFirst: bodies.reduce((a, x) => a + x.codexFirst, 0),
     bodies,
+    ...(contents ? { contents } : {}),
     fetchedAt: null,
   };
 }
 
-/** The route's settings: the DSS minimum, the bio minimum, the codex switch. */
+/** The route's settings: the DSS minimum, the bio minimum, the codex switch, the skipped stops; the timing (server/scanPace.ts). */
 export interface ScanRouteOptions {
   minDssCr: number;
   bioMinCr: number;
   codexOn: boolean;
+  /** Stops the commander skipped. */
+  skip?: ReadonlySet<number>;
+  work?: ScanWorkModel;
+  done?: readonly ScanDone[];
+  giantColours?: GreenGiantPictures["coloursOf"];
 }
 
 /**

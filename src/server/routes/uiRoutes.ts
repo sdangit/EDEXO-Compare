@@ -3,7 +3,7 @@
   the miss log opened on the PC (split out of settingsRoutes.ts, plan 2026-11-10 Phase 7.2; registered from it).
 */
 import type express from "express";
-import { localOnly, requestIsFromThisPc } from "../lanAuth.js";
+import { localOnly } from "../lanAuth.js";
 import type { HttpServerOptions, RouteContext } from "../httpServerTypes.js";
 import { APP_VIEWS, isAppView } from "../appViews.js";
 import { setUiMirror, uiMirror } from "../uiMirror.js";
@@ -49,12 +49,21 @@ export function registerUiRoutes(app: express.Express, opts: HttpServerOptions, 
     }
     // The client applies the selection optimistically; the broadcast exists only so the overlay
     // windows follow along. Skip it when nothing changed — this fires on every tab click.
-    const changed = opts.setUiSelectedBodyKey(raw);
+    const changed = opts.setUiSelectedBodyKey(raw, req.body?.auto === true);
     // `focus`: a notice's or bookmark's Show — the main window's tab strip follows only the one-shot auto-select, so
     // the body is queued there too (1.2.19 review: Show switched the system but opened another tab).
     const focus = req.body?.focus === true && typeof raw === "string";
     if (focus) opts.focusUiBody?.(raw);
     if (changed !== false || focus) opts.scheduleBroadcast?.();
+    res.json({ ok: true });
+  });
+
+  /** The body tabs in the app's order, for the HUD's body line. */
+  app.post("/api/ui/body-order", (req, res) => {
+    if (typeof opts.setUiBodyOrder !== "function") return void res.status(501).json({ ok: false, error: "Not available" });
+    const keys: unknown = req.body?.keys;
+    if (!Array.isArray(keys)) return void res.status(400).json({ ok: false, error: 'JSON body must include "keys": string[].' });
+    if (opts.setUiBodyOrder(keys)) opts.scheduleBroadcast?.();
     res.json({ ok: true });
   });
 
@@ -69,13 +78,7 @@ export function registerUiRoutes(app: express.Express, opts: HttpServerOptions, 
   });
   // The streamer view redraws when the streamer changes a setting (R2: it asked every second).
   ctx.watchTopic("ui-mirror", () => uiMirror().rev);
-  app.post("/api/ui/mirror", (req, res) => {
-    if (!requestIsFromThisPc(req)) {
-      res
-        .status(403)
-        .json({ ok: false, error: "Only the app on the PC running it sets the streamer view's settings." });
-      return;
-    }
+  app.post("/api/ui/mirror", localOnly, (req, res) => {
     res.json({ ok: true, rev: setUiMirror(req.body?.values).rev });
     ctx.topicsMayHaveChanged();
   });
@@ -83,13 +86,6 @@ export function registerUiRoutes(app: express.Express, opts: HttpServerOptions, 
   app.post("/api/ui/open-external", localOnly, (req, res) => {
     if (typeof opts.openAppView !== "function") {
       res.status(501).json({ ok: false, error: "Not available" });
-      return;
-    }
-    if (!requestIsFromThisPc(req)) {
-      res.status(403).json({
-        ok: false,
-        error: "A browser opens on the PC running the app, so it can only be opened from there.",
-      });
       return;
     }
     const view: unknown = req.body?.view;
@@ -105,13 +101,6 @@ export function registerUiRoutes(app: express.Express, opts: HttpServerOptions, 
   app.post("/api/settings/open-miss-log", localOnly, (req, res) => {
     if (typeof opts.openExoMissLog !== "function") {
       res.status(501).json({ ok: false, error: "Not available" });
-      return;
-    }
-    if (!requestIsFromThisPc(req)) {
-      res.status(403).json({
-        ok: false,
-        error: "The miss log opens on the PC running the app, so it can only be opened from there.",
-      });
       return;
     }
     res.json(opts.openExoMissLog());

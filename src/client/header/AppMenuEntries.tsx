@@ -17,12 +17,13 @@ import {
   IconSession,
   IconEngineering,
   IconEddn,
+  IconCamera,
 } from "../ui/icons";
 import { MENU_ITEM } from "../ui/Menu";
 import { tabStore } from "../tabs/tabStore";
 import { isThisPc } from "../thisPc";
-import { DUE_CLASS, useGalaxyIndexDue } from "../galaxyIndexDue";
 import { Route } from "lucide-react";
+import { HelpMenu } from "./HelpMenu";
 
 /** An entry on the wide app bar, where the menu is the bar itself: an ordinary button. */
 const NOT_MENU_ITEM = {} as const;
@@ -42,6 +43,7 @@ export type MenuOpeners = Record<
   | "setEngineeringOpen"
   | "setEddnOpen"
   | "setScanRouteOpen"
+  | "setPhotoPlantsOpen"
   | "setOptionsOpen",
   (v: boolean) => void
 >;
@@ -54,17 +56,18 @@ export type MenuOpeners = Record<
  */
 export const AppMenuEntries = memo(function AppMenuEntries({
   feederAvailable,
+  photoMode,
   open,
   asMenu,
 }: {
   feederAvailable: boolean;
+  /** Options → Developer → Photo mode, the owner's build only: Plants to photograph shows. */
+  photoMode: boolean;
   open: MenuOpeners;
   /** The dropdown (below 1,700 px): entries are menu items, moved between by the arrows (ui/Menu.tsx). */
   asMenu: boolean;
 }) {
   const item = asMenu ? MENU_ITEM : NOT_MENU_ITEM;
-  // A newer galaxy index on the release: the map's entry pulses until it is downloaded (galaxyIndexDue.ts).
-  const indexDue = useGalaxyIndexDue();
   return (
     <>
       {/*
@@ -101,7 +104,7 @@ export const AppMenuEntries = memo(function AppMenuEntries({
         looking for — where do I sell a full sample bag — not something they watch. The panel
         holds no data until they press its button.
       */}
-      <Tooltip text="Carriers & Stations — fleet carriers near you (EDAstro), the nearest station with a service, and Find Tritium. Downloads on request; then kept current.">
+      <Tooltip text="Carriers & Stations — fleet carriers near you (EDAstro), the nearest station with a service or selling what you look for, and Find Tritium. Downloads on request; then kept current.">
         <button
           type="button"
           {...item}
@@ -146,7 +149,7 @@ export const AppMenuEntries = memo(function AppMenuEntries({
         </button>
       </Tooltip>
       <span className="appbar-menu-sep" aria-hidden="true" />
-      <Tooltip text="Statistics — income by source, activity and balances, over 24 h to all time.">
+      <Tooltip text="Statistics — what you scanned, sampled, flew and earned: a calendar by day and hour, records, ranks and balances.">
         <button
           type="button"
           {...item}
@@ -171,16 +174,10 @@ export const AppMenuEntries = memo(function AppMenuEntries({
         </Tooltip>
       ) : null}
       <span className="appbar-menu-sep" aria-hidden="true" />
-      <Tooltip
-        text={
-          indexDue
-            ? "Galaxy map — a newer galaxy index (the codex data) is ready: open the map, View, Galaxy index, Update."
-            : "Galaxy map — 5.4 million systems with recorded biology, your own travels, search and codex, in 3D. Opens in its own window."
-        }
-      >
+      <Tooltip text="Galaxy map — 5.4 million systems with recorded biology, your own travels, search and codex, in 3D. Opens in its own window.">
         <a
           {...item}
-          className={`appbar-icon-btn${indexDue ? ` ${DUE_CLASS}` : ""}`}
+          className="appbar-icon-btn"
           href="?screen=galaxy"
           target="_blank"
           rel="noreferrer"
@@ -253,8 +250,15 @@ export const AppMenuEntries = memo(function AppMenuEntries({
           <Route size={18} aria-hidden="true" />
         </button>
       </Tooltip>
+      {photoMode && isThisPc() ? (
+        <Tooltip text="Plants to photograph — the nearest place to find each plant whose photo is missing or still ED-DSN's. Only in your own build.">
+          <button type="button" {...item} className="appbar-icon-btn" onClick={() => open.setPhotoPlantsOpen(true)} aria-label="Plants to photograph">
+            <IconCamera />
+          </button>
+        </Tooltip>
+      ) : null}
       <span className="appbar-menu-sep" aria-hidden="true" />
-      <Tooltip text="Options — journal service info, map tier thresholds, reset.">
+      <Tooltip text="Options — looks, notices, what is sent and received, your phone, journals.">
         <button
           type="button"
           {...item}
@@ -265,6 +269,8 @@ export const AppMenuEntries = memo(function AppMenuEntries({
           <IconOptions />
         </button>
       </Tooltip>
+      {/* Help (plan-1.4.8 item 19): the tour and contact links. */}
+      <HelpMenu asMenu={asMenu} />
     </>
   );
 });

@@ -32,8 +32,6 @@ export interface CarrierRowDTO {
     commander: string;
     /** "Carrier Operational" on all 101 today; surfaced because the column exists to say otherwise. */
     status: string;
-    /** Where the network placed it. It has drifted from this on 0 of 101 rows, which is the point. */
-    deploymentSystem: string;
   } | null;
   /**
    * A network whose membership this app carries rather than downloads — OASIS today.
@@ -75,6 +73,10 @@ export interface PoiRowDTO {
   group: string;
   organic: boolean;
   distanceLy: number | null;
+  /** Where it is, for the galaxy map. */
+  x?: number;
+  y?: number;
+  z?: number;
   /** At most 200 characters. The full description stays on EDAstro's own page — see `url`. */
   summary: string;
   /** 1.07 to 9.3 where the catalogue has one; null for every GMP row. */

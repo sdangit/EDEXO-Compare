@@ -14,7 +14,7 @@ import { resolveOrganicSampleSessionPath } from "../src/server/paths.js";
 import { loadSpeciesDatabase, getCachedSpeciesDatabase } from "../src/server/snapshot.js";
 import type { JournalLine } from "../src/shared/types.js";
 
-const SA = 685719759473;
+const SA = 668539890289;
 const BODY = 22;
 
 const scan = (scanType: string, species = "Tubus Compagibus", genus = "Tubus") =>
@@ -36,7 +36,7 @@ function store(tracker: unknown = null) {
 
 function restored(lines: JournalLine[], tracker: unknown = null) {
   const s = store(tracker);
-  const ok = restoreOrganicSessionFromJournal(s, lines, process.cwd(), getCachedSpeciesDatabase());
+  const ok = restoreOrganicSessionFromJournal(s, lines, getCachedSpeciesDatabase());
   return { ok, t: (s as unknown as { exoOrganicTracker: Record<string, unknown> | null }).exoOrganicTracker };
 }
 

@@ -5,14 +5,15 @@
  *
  * What EDEXO-API keeps per body (its lookup file): type, landable, gravity (g), temperature, pressure (atm),
  * atmosphere and volcanism in Spansh's words, terraforming, mass (Earth masses; stars solar), radius (km), ring count,
- * biological / geological counts, genera, distance, main star. Not kept (the lookup file's layout, plan-1.4.6 §96):
- * orbits and parents, rotation, tilt, compositions, materials, spectral class, luminosity. Parents are read from the
- * names ("A 1 a" orbits "A 1", "A 1" orbits star "A", a lone star's "1" orbits it): enough for the System map's tree.
- * Predictions run without the gas shares and the ice content.
+ * biological / geological counts, genera, distance, main star. Where a
+ * Scan reached it also orbits, compositions, materials, spectral class and luminosity (`deepFieldsOf`). Without a
+ * Scan's own parents they are read from the names ("A 1 a" orbits "A 1", "A 1" orbits star "A", a lone star's "1"
+ * orbits it): enough for the System map's tree. A body no Scan reached is predicted without the gas shares and the ice.
  */
 import { sharedEdexoApi, type EdexoApiClient } from "./edexoApiClient.js";
 import { journalSymbolKey, lastGameEnglishNames, type GameEnglishNames } from "./journalEnglish.js";
 import { genusNameOfSpecies } from "../shared/codexGenusNames.js";
+import { BIOLOGICAL_SIGNAL } from "./eddn/eddnFields.js";
 
 type Obj = Record<string, unknown>;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -107,7 +108,6 @@ export function parentsFromNames(bodies: ApiBody[]): Map<number, Array<Record<st
   return out;
 }
 
-/** /v1/system/<id64>'s answer as a Spansh dump; null when it has no bodies. */
 /**
  * EDEXO-API's species per body (other commanders' codex entries and organic scans, owner 2026-12-10) as a Spansh
  * system record's landmarks, so loggedSpeciesFromSystem reads them like Spansh's ("logged by others"). Symbols to the
@@ -178,6 +178,7 @@ function deepFieldsOf(b: Obj, isStar: boolean): Obj {
   return out;
 }
 
+/** /v1/system/<id64>'s answer as a Spansh dump; null when it has no bodies. */
 export function edexoApiSystemAsSpanshDump(answer: unknown): Obj | null {
   const root = answer && typeof answer === "object" ? (answer as Obj) : null;
   const sys = root?.system && typeof root.system === "object" ? (root.system as Obj) : null;
@@ -200,7 +201,7 @@ export function edexoApiSystemAsSpanshDump(answer: unknown): Obj | null {
     const geo = num(b.geo);
     const genuses = genusTokensOf(b.genera as string | null);
     const counts: Obj = {};
-    if (bio != null && bio > 0) counts["$SAA_SignalType_Biological;"] = bio;
+    if (bio != null && bio > 0) counts[BIOLOGICAL_SIGNAL] = bio;
     if (geo != null && geo > 0) counts["$SAA_SignalType_Geological;"] = geo;
     const rings = num(b.rings);
     const terraform = num(b.terraform);
@@ -265,6 +266,26 @@ export async function edexoApiSystemDump(address: number, api: EdexoApiClient = 
 
 const answers = new Map<number, { at: number; p: Promise<Obj | null | undefined> }>();
 const ANSWER_TTL_MS = 60_000;
+/** How many answers (and ETags) are kept: the oldest go first. */
+const ANSWERS_KEPT = 200;
+const ETAGS_KEPT = 1000;
+
+/** An answer kept, the oldest dropped past ANSWERS_KEPT. */
+function keepAnswer(id: number, entry: { at: number; p: Promise<Obj | null | undefined> }): void {
+  answers.delete(id);
+  answers.set(id, entry);
+  while (answers.size > ANSWERS_KEPT) answers.delete(answers.keys().next().value!);
+}
+/**
+ * An ETag kept, with a bound of its own (Fable review 2026-12-15 §2: it was trimmed only with the answers, so the ones
+ * set by a revalidation or left after a failed answer stayed for the whole run).
+ */
+function keepEtag(id: number, tag: string | null | undefined): void {
+  etags.delete(id);
+  if (!tag) return;
+  etags.set(id, tag);
+  while (etags.size > ETAGS_KEPT) etags.delete(etags.keys().next().value!);
+}
 /**
  * /v1/system/<id64>'s answer, asked once a minute per system at most (review 2026-12-11 A8 / 2b.2: each jump asked it
  * for the look-up, the System card and the HUD dice's facts; three requests where one does). A question asked while
@@ -280,16 +301,10 @@ export function edexoApiSystemAnswer(address: number, api: EdexoApiClient = shar
       answers.delete(id);
       return undefined;
     }
-    if (r.etag) etags.set(id, r.etag);
-    else etags.delete(id);
+    keepEtag(id, r.etag);
     return r.value;
   });
-  answers.set(id, { at: now, p });
-  if (answers.size > 200) {
-    const old = answers.keys().next().value!;
-    answers.delete(old);
-    etags.delete(old);
-  }
+  keepAnswer(id, { at: now, p });
   return p;
 }
 
@@ -315,8 +330,8 @@ export async function edexoApiSystemRevalidate(
   if (r === undefined) return undefined;
   if (r.notModified) return "same";
   if (r.value === null) return undefined;
-  answers.set(id, { at: now, p: Promise.resolve(r.value) });
-  if (r.etag) etags.set(id, r.etag);
+  keepAnswer(id, { at: now, p: Promise.resolve(r.value) });
+  keepEtag(id, r.etag);
   return "changed";
 }
 

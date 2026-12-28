@@ -7,10 +7,13 @@
  * (`{ type: "hello", channel }`) and gets a payload cut to that. The app keeps the full state, less
  * each candidate's detail, which it fetches when it opens it (`slimMatchForApp`).
  */
+import { EMPTY_EXO_FILTER, bodyFootfallOf, exoFilterView, hiddenLeader, type ExoFilter } from "../shared/exoFilter.js";
+import { exoBodyLine } from "../shared/exoBodyLine.js";
 import { createHash } from "node:crypto";
 import { lazyDetailOf } from "./lazyMatchDetail.js";
 import type { AppSnapshot, BodyComputed, LazyFieldVersions } from "../shared/types.js";
-import { footfallCertainty, type FootfallCertainty } from "../shared/footfallValue.js";
+import { byChance } from "../shared/candidateOrder.js";
+import type { FootfallCertainty } from "../shared/footfallValue.js";
 
 /**
  * `colonize`: a Colonize window (1.3.0) — its own events, and only the few app fields its header shows.
@@ -74,6 +77,7 @@ const COLONIZE_KEYS = [
   "currentSystemAddress",
   "currentRegion",
   "lastJournalEventIso",
+  "ownerTools",
 ] as const satisfies readonly (keyof AppSnapshot)[];
 
 /** Everything the HUD (`src/client/hud/`) reads off the snapshot (`d.<key>`), plus the bodies it looks up. */
@@ -87,6 +91,8 @@ const HUD_KEYS = [
   // Not exoOrganicOverlay / exoMinimap: the radar has its own frame (statusTick.ts), sent once more to a new HUD
   // socket (wsHub.ts) and merged by the page (hud/main.tsx); /api/state?channel=hud adds them back for the poll.
   "statusDestination",
+  // …and whether that target is his last choice (a tab or F1 / F2 after it takes over).
+  "targetLeads",
   // The Scan route's distance reader: when to read (shipInSystem.ts hudReadDistance).
   "hudReadDistance",
   "jumpTarget",
@@ -138,16 +144,24 @@ const LAUNCHER_KEYS = [
 
 /** A body as the HUD's candidate list needs it: the journal state, the label, the rows' essentials. */
 function hudFootfall(b: BodyComputed): { footfall?: FootfallCertainty } {
-  if (!b.exoPayoutRange) return {};
-  const c = footfallCertainty({
-    journalWasFootfalled: b.exoPayoutRange.journalWasFootfalled,
-    commanderFirstFootfall: b.exoPayoutRange.commanderFirstFootfall,
-  });
+  const c = bodyFootfallOf(b);
   return c === "unknown" ? {} : { footfall: c };
 }
 
-export function slimBodyForHud(b: BodyComputed): Partial<BodyComputed> & { footfall?: FootfallCertainty } {
+/** The rows as the app lists them: by chance; those without one by the co-occurrence solver's genus order, then as delivered. */
+function hudRowOrder(b: BodyComputed, rows: BodyComputed["matches"]): BodyComputed["matches"] {
+  const solver = new Map((b.genusLikelihoods ?? []).map((l, i) => [l.genus, i]));
+  const rank = (m: Match) => solver.get(m.entry.genusDataDir) ?? solver.size;
+  return [...rows].sort((x, y) => byChance(x, y) || rank(x) - rank(y));
+}
+
+export function slimBodyForHud(
+  b: BodyComputed,
+  filter: ExoFilter = EMPTY_EXO_FILTER,
+): Partial<BodyComputed> & { footfall?: FootfallCertainty; listPrices?: true; filtered?: HudFilteredOut } {
   const st = b.state;
+  const view = exoFilterView(b, filter);
+  const leader = hiddenLeader(view);
   return {
     // The five state fields the candidate list reads (HUD review 2026-12-10): not the planet's whole journal scan.
     state: {
@@ -165,23 +179,26 @@ export function slimBodyForHud(b: BodyComputed): Partial<BodyComputed> & { footf
       Left out while unknown, the common case; the HUD reads a missing one as unknown.
     */
     ...hudFootfall(b),
+    // His ×5 tick in the filter window is out: list prices.
+    ...(filter.footfallPrices ? {} : { listPrices: true as const }),
     // The "Unknown plant" rows (shared/unknownPlants.ts), as the app lists them.
     ...(b.unknownPlants?.length ? { unknownPlants: b.unknownPlants } : {}),
-    // The co-occurrence solver's genus order, most likely first: the HUD lists rows in it, as the app
-    // does. The order only; the HUD draws no number from it.
-    ...(b.genusLikelihoods?.length
+    // What his filter leaves out of the rows below, for the line that says so.
+    ...(view.hidden.length || !view.match
       ? {
-          genusLikelihoods: b.genusLikelihoods.map((l) => ({
-            genus: l.genus,
-          })) as BodyComputed["genusLikelihoods"],
+          filtered: {
+            count: view.hidden.length,
+            ...(leader ? { leader } : {}),
+            ...(view.match ? {} : { noMatch: true as const }),
+            ...(view.bodyReason ? { reason: view.bodyReason } : {}),
+          },
         }
       : {}),
-    matches: b.matches.map((m) => ({
+    matches: hudRowOrder(b, view.shown).map((m) => ({
       entry: {
         id: m.entry.id,
         displayName: m.entry.displayName,
         genus: m.entry.genus,
-        genusDataDir: m.entry.genusDataDir,
         // Rarity and new-codex marks for the candidate rows (guild tester, 2026-09-30): the tier only.
         ...(m.entry.rarity ? { rarity: { tier: m.entry.rarity.tier } } : {}),
       },
@@ -190,6 +207,12 @@ export function slimBodyForHud(b: BodyComputed): Partial<BodyComputed> & { footf
         : {}),
       ...(m.codexNew ? { codexNew: true } : {}),
       ...(m.codexFirst ? { codexFirst: true } : {}),
+      // The owner's build only: this plant still needs a photograph.
+      ...(m.photoWanted ? { photoWanted: m.photoWanted } : {}),
+      // Whole percents, as the app prints them.
+      ...(typeof m.presenceProbabilityPercent === "number" && Number.isFinite(m.presenceProbabilityPercent)
+        ? { presenceProbabilityPercent: Math.round(m.presenceProbabilityPercent) }
+        : {}),
       priceCredits: m.priceCredits,
       unlikely: m.unlikely,
       organicAnalysisComplete: m.organicAnalysisComplete,
@@ -197,6 +220,18 @@ export function slimBodyForHud(b: BodyComputed): Partial<BodyComputed> & { footf
       ...(m.sampledHere ? { sampledHere: true } : {}),
     })) as unknown as BodyComputed["matches"],
   };
+}
+
+/** What the filter hides on a body, as the HUD's candidate list says it. */
+export interface HudFilteredOut {
+  /** Likely candidates left out. */
+  count: number;
+  /** The likeliest of them, "Bacterium Aurasus 95 %". */
+  leader?: string;
+  /** Nothing here matches the filter. */
+  noMatch?: true;
+  /** The body rule that leaves the whole body out. */
+  reason?: string;
 }
 
 type Match = BodyComputed["matches"][number];
@@ -345,8 +380,12 @@ export function slimSnapshotForChannel(snap: AppSnapshot, channel: WsChannel): P
     const dest = snap.statusDestination;
     const destKey = dest && dest.bodyId > 0 && dest.name ? `${dest.systemAddress}:${dest.bodyId}` : null;
     const focusKey = snap.exoOverlayFocusBodyKey ?? null;
-    out.bodies = (snap.bodies ?? []).filter((b) => b.state.key === destKey || b.state.key === focusKey).map(slimBodyForHud);
-    if (snap.exoOverlayFocusBody) out.exoOverlayFocusBody = slimBodyForHud(snap.exoOverlayFocusBody);
+    const filter = snap.exoFilter ?? EMPTY_EXO_FILTER;
+    // The body the HUD's list is about: the target while it leads, else the focus.
+    const onShow = destKey && snap.targetLeads !== false ? destKey : focusKey;
+    out.exoBodyLine = exoBodyLine(snap.bodies ?? [], filter, snap.uiBodyOrder ?? [], onShow);
+    out.bodies = (snap.bodies ?? []).filter((b) => b.state.key === destKey || b.state.key === focusKey).map((b) => slimBodyForHud(b, filter));
+    if (snap.exoOverlayFocusBody) out.exoOverlayFocusBody = slimBodyForHud(snap.exoOverlayFocusBody, filter);
     // The HUD shows the newest few and a count; the whole unread list and the chime settings stay with the app.
     if (snap.notices) {
       const unread = snap.notices.items.filter((n) => !n.read);

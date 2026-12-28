@@ -18,6 +18,80 @@ interface EdexoHudOpenResult {
 /** `cb` with each message on a channel; the returned function stops it. */
 type EdexoListen = (cb: (value: BridgeAnswer) => void) => () => void;
 
+/** One HUD slot of the cockpit HUD (electron/hudCockpit.cjs CockpitSlot). */
+interface CockpitHudSlot {
+  /**
+   * EDEXO's own key (the DLL skips keys it does not know); slot 1 empty = the open overlays' sections, another slot
+   * empty = nothing to show
+   */
+  sections: string[];
+  /** which game panels it is placed through, by their surface's shape at 4K (2048x1280) */
+  surface: string;
+  /** the rect, in that surface's units (place = panel: may go past 0..1) */
+  x: number;
+  y: number;
+  width: number;
+  /** the cut: the HUD never reaches past it */
+  height: number;
+  /**
+   * the DLL's turn as the file has it (read only: written from `yaw` in 3D rotate, else 0; the plain DLL turn "works
+   * way worse than the 3D swing and slant", owner 2026-12-15)
+   */
+  turn: number;
+  /**
+   * swing / slant: the Electron HUD's angle, drawn by the page itself (Elite Style); rotate: 3D rotate, the DLL turns
+   * the picture in the cockpit (owner 2026-12-15), the page flat
+   */
+  tiltMode: "turn" | "slant" | "rotate";
+  /** swing, degrees, -35..35 (theme.ts --hud-tilt) */
+  tilt: number;
+  /** slant, degrees, -15..15 (theme.ts --hud-slant) */
+  slant: number;
+  /** 3D rotate: the top edge toward you (+), degrees, -80..80 */
+  pitch: number;
+  /** 3D rotate: the right edge away from you (+), degrees, -80..80 (the DLL's turn) */
+  yaw: number;
+  /** 3D rotate: clockwise in its own plane (+), degrees, -180..180 */
+  roll: number;
+  /**
+   * toward you (+) or back (-) along the panel's normal, in shares of the surface's width, -1..1 (owner 2026-12-15:
+   * "closer or further without zooming"; a real object: closer looks bigger), every mode
+   */
+  depth: number;
+  /** 0..2 */
+  brightness: number;
+  /** 0..1 */
+  opacity: number;
+  /**
+   * a dark see-through backing behind the HUD, 0 (none) .. 1 (owner 2026-12-18: bright backgrounds made the d3d11 HUD
+   * hard to read; "it's how the game does it"); on by default
+   */
+  shadow: number;
+  /** drawn behind the game's own HUD, not over it (its own panels only: `place` panel, or slots on); off by default */
+  behind: boolean;
+}
+/** The cockpit HUD's settings (electron/hudCockpit.cjs CockpitSettings). */
+interface CockpitHudSettings {
+  /** overlay = 1 and image = live */
+  enabled: boolean;
+  /** Slot 1 only; the other slots are always panels of their own. */
+  place: "panel" | "texture";
+  colour: "auto" | "linear" | "screen";
+  /** HUD slots on: every slot drawn; off: slot 1 only. */
+  slotMode: boolean;
+  /** The slot with a green dotted outline (being edited), 1-based; 0 none. */
+  edit: number;
+  /** The DLL's gas giant scanner (native/edexo-hud/src/giants.h); works with the cockpit HUD off. */
+  giants: boolean;
+  /** Faded out while the game shows a panel, a map or a menu (Status.json GuiFocus); on by default. */
+  hideFocus: boolean;
+  /** Each slot shows its sections in the order they are listed (since 1.4.10; before, all by the one card order). */
+  ownOrder: boolean;
+  slots: CockpitHudSlot[];
+  file?: string | null;
+  fileFound?: boolean;
+}
+
 interface EdexoBridge {
   /** The app window with EDEXO's own title bar (main.cjs: no Windows caption). */
   customTitleBar: boolean;
@@ -33,8 +107,6 @@ interface EdexoBridge {
     dragging(on: boolean): void;
     on(cb: (event: BridgeAnswer) => void): () => void;
   };
-  toggleFootOverlay(): Promise<EdexoHudOpenResult>;
-  openHudOverlay(opts: { pathname: string; width?: number; height?: number }): Promise<EdexoHudOpenResult>;
   toggleHudOverlay(opts: { pathname: string; width?: number; height?: number }): Promise<EdexoHudOpenResult>;
   setHudOverlay(opts: { pathname: string; width?: number; height?: number }): Promise<EdexoHudOpenResult>;
   closeHudOverlay(opts: { pathname: string }): Promise<{ closed: boolean; paths?: string[] }>;
@@ -53,6 +125,14 @@ interface EdexoBridge {
   onHudChainOffers: EdexoListen;
   /** Close to tray: `{ enabled, available, reason? }`. */
   getTrayPref(): Promise<BridgeAnswer>;
+  /** The cockpit HUD's settings (electron/hudCockpit.cjs; the launcher's Overlay > d3d11 tab). */
+  getCockpitHud?(): Promise<CockpitHudSettings & { unavailable?: boolean }>;
+  setCockpitHud?(patch: Record<string, unknown>): Promise<{
+    ok: boolean;
+    settings?: CockpitHudSettings;
+    error?: string;
+    unavailable?: boolean;
+  }>;
   /** Closing the app window (plan-1.4.5.md §4f): `{ choice: "ask" | "both" | "app" }`. */
   getCloseAppPref?(): Promise<{ choice: "ask" | "both" | "app" }>;
   setCloseAppPref?(opts: { choice: "ask" | "both" | "app" }): Promise<{ choice: "ask" | "both" | "app" }>;
@@ -75,11 +155,18 @@ interface EdexoBridge {
   onHudVisibility: EdexoListen;
   openAppWindow(): Promise<{ opened: boolean; focused?: boolean; error?: string }>;
   openColonizeWindow(): Promise<{ opened: boolean; focused?: boolean; error?: string }>;
-  getFootOverlayOpen(): Promise<{ opened: boolean; paths?: string[] }>;
+  /** EDEXO Trader's window (plan-1.4.8 item 21); from the launcher only. */
+  openTraderWindow(): Promise<{ opened: boolean; focused?: boolean; error?: string }>;
   getHudOverlayState(): Promise<{ paths: string[] }>;
   resizeHudOverlay(opts: { height: number; idle?: boolean; scale?: number }): Promise<{ ok: boolean }>;
   saveTextFile(opts: { defaultName: string; text: string }): Promise<{ saved: boolean; path?: string; error?: string }>;
   pickFolder(opts?: { defaultPath?: string }): Promise<{ path: string | null }>;
+  /** Screenshots (plan-1.4.8 item 14; electron/screenshots.cjs). Launcher only. */
+  setScreenshotPrefs(p: { highRes?: boolean; convertF10?: boolean; gameDir?: string }): Promise<{ highRes: boolean; convertF10: boolean; gameDir: string }>;
+  onScreenshotReady(cb: (shot: { path: string; name: string; bytes: number; mtimeMs: number; ours: boolean }) => void): () => void;
+  /** What went wrong with the screenshot key (no helper, the folder missing, no shot within 30 s). */
+  onScreenshotNote(cb: (text: string) => void): () => void;
+  trashFile(path: string): Promise<{ ok: boolean; error?: string }>;
   relaunch(): Promise<BridgeAnswer>;
   installUpdate(): Promise<BridgeAnswer>;
   pushHudPrefs(prefs: unknown): void;

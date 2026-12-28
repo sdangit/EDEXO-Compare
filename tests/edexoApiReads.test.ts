@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { EdexoApiClient, type EdexoApiReply } from "../src/server/edexoApiClient.js";
 import {
   edexoApiNameHits,
+  edexoApiSellers,
   edexoApiSystemFacts,
   edexoApiTritiumRings,
   edexoApiTritiumSellers,
@@ -39,7 +40,7 @@ describe("EDEXO-API reads", () => {
     expect(urls[0]).toBe("http://api.test/v1/names/prefix?q=eos%20a&limit=25");
   });
 
-  it("not asked while the service is off (coming soon): the caller goes on to Spansh", async () => {
+  it("not asked while the service is not answering: the caller goes on to Spansh", async () => {
     const { c, urls } = client(() => ok({}), false);
     expect(await edexoApiNameHits("Sol abc", 25, c)).toBeUndefined();
     expect(await edexoApiTritiumRings({ x: 0, y: 0, z: 0 }, 10, c)).toBeUndefined();
@@ -69,6 +70,19 @@ describe("EDEXO-API reads", () => {
       ["Abraham Lincoln", false, "L", 20, 51000, 0],
     ]);
     expect(urls[1]).toContain("/v1/commodity/tritium?mode=buy&x=0&y=0&z=0&r=500&limit=10&carriers=1&maxAgeDays=30&sort=distance");
+  });
+
+  it("sellers of several goods in one question, and whether the service knew it", async () => {
+    const station = { name: "Abraham Lincoln", system: "Sol", type: "Orbis", carrier: false, pads: [8, 12, 8], distLs: 498, stock: 20, buy: 5100, updated: null, x: 0, y: 0, z: 0, distanceLy: 0 };
+    const goods = [{ name: "steel", stock: 20, buy: 5100 }, { name: "titanium", stock: 7, buy: 900 }];
+    const now = client(() => ok({ commodity: "steel", also: ["titanium"], mode: "buy", stations: [{ ...station, goods }] }));
+    const want = { limit: 100, carriers: false, also: ["titanium", "gold"] };
+    expect(await edexoApiSellers("steel", { x: 0, y: 0, z: 0 }, want, now.c)).toMatchObject([{ supply: 20, price: 5100, also: [{ supply: 7, price: 900 }] }]);
+    expect(now.urls[0]).toMatch(/&sort=distance&also=titanium,gold$/);
+    const before = client(() => ok({ commodity: "steel", mode: "buy", stations: [station] }));
+    expect((await edexoApiSellers("steel", { x: 0, y: 0, z: 0 }, want, before.c))![0]).not.toHaveProperty("also");
+    await edexoApiSellers("steel", { x: 0, y: 0, z: 0 }, { ...want, also: [] }, before.c);
+    expect(before.urls[1]).not.toContain("also");
   });
 
   it("a system's facts: the main star's age and the honk count, kept a while; they come before Spansh's copy in the grid", async () => {

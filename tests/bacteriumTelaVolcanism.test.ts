@@ -2,7 +2,7 @@
  * Bacterium tela does not require volcanism, and the codex row said it did.
  *
  * Reported by the owner as an alert he could not explain: he had sampled Bacterium tela on
- * `Eorgh Prou OP-C c27-179 B 2` — High metal content, thin sulphur dioxide, 343.8 K, 0.460 g, **no
+ * `Dryae Flyoae OP-C c27-179 B 2` — High metal content, thin sulphur dioxide, 343.8 K, 0.460 g, **no
  * volcanism** — and the app raised "Confirmed on foot — not a candidate". It was right to. The row
  * carried `volcanism: ["Helium", "Iron", "Silicate", "Ammonia"]`, which the matcher reads as a hard
  * requirement, so on any body with no volcanism the species was never listed at all.
@@ -32,9 +32,9 @@ const tela = db.species.find((e) => e.displayName.toLowerCase() === "bacterium t
 
 /** The body the owner stood on, out of his journal. */
 const REPORTED: PlanetScan = {
-  BodyName: "Eorgh Prou OP-C c27-179 B 2",
+  BodyName: "Dryae Flyoae OP-C c27-179 B 2",
   BodyID: 18,
-  StarSystem: "Eorgh Prou OP-C c27-179",
+  StarSystem: "Dryae Flyoae OP-C c27-179",
   SystemAddress: 1,
   PlanetClass: "High metal content body",
   AtmosphereType: "SulphurDioxide",
@@ -108,7 +108,7 @@ describe("Bacterium tela on a body with no volcanism", () => {
     The row above says volcanism is not a *requirement*; these say what replaced the gap it left.
     Tela is on a body with volcanism, or on a body at 300 K or more, and on nothing else: 687 of 687
     corpus bodies, 33 of 33 in an independent EDDN sample, 0 of 10,630 cold non-volcanic Bacterium
-    bodies. Each case below is one of those bodies. See docs/tela-decision-20092026.md.
+    bodies. Each case below is one of those bodies. See tela-decision-20092026.
   */
   const ICY_NEON_COLD: PlanetScan = {
     BodyName: "cold icy neon, from the relay sample",

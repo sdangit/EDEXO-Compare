@@ -1,6 +1,7 @@
 /**
  * Pieces of the species card: the foot-scan match card, the star-colour badge, the exomastery similarity content. Split out of SpeciesCard.tsx (code review D, 2026-09-27).
  */
+import { chanceTone } from "@shared/chanceTone";
 import {
   FootScanHitBlock,
   ThinSampleNote,
@@ -11,7 +12,7 @@ import {
 import { EXO_PRESENCE_HELP } from "./speciesMatchHelpers";
 import { formatGenusStarColorSoftOneLine } from "@shared/genusStarColorSoft";
 import type { BodyComputed, FootScanMatchPayload } from "@shared/types";
-import { CSSProperties, useState } from "react";
+import { useState } from "react";
 
 export function FootScanMatchCard({ payload }: { payload: FootScanMatchPayload }) {
   const [expanded, setExpanded] = useState(false);
@@ -58,11 +59,9 @@ export function FootScanMatchCard({ payload }: { payload: FootScanMatchPayload }
 export function SpeciesStarColourSoftBadge({
   entry,
   hostStarType,
-  compactLayout,
 }: {
   entry: BodyComputed["matches"][0]["entry"];
   hostStarType?: string;
-  compactLayout?: boolean;
 }) {
   const v = formatGenusStarColorSoftOneLine(entry, hostStarType);
   if (!v.show) return null;
@@ -73,7 +72,7 @@ export function SpeciesStarColourSoftBadge({
 
   return (
     <div
-      className={`species-spectral-fit species-spectral-fit--${v.tone}${compactLayout ? " species-spectral-fit--compact" : ""}`}
+      className={`species-spectral-fit species-spectral-fit--${v.tone}`}
       title={title}
     >
       <span className="visually-hidden">{title}</span>
@@ -125,33 +124,16 @@ export function SpeciesStarColourSoftBadge({
  * than what it is: an honest split across a lot of candidates.
  */
 export function SpeciesExomasterySimilarityContent({ m }: { m: BodyComputed["matches"][0] }) {
-  type SimCol = {
-    key: string;
-    shortLabel: string;
-    help: string;
-    pct: number;
-    barOpacity: number;
-    barExtraStyle?: CSSProperties;
-  };
-  const cols: SimCol[] = [];
   /**
    * The one number here that has been checked against reality.
    *
    * Habitat fit, deck match and the genus rank all say how close this body is to the species' own
    * average, on scales nothing has calibrated. This says how often the species turns out to be here
    * — measured, on complete-label bodies: the 90-100 % bin comes in at 97.8 %, the 0-10 % bin at
-   * 8.9 %. So it leads, and the rest keep their places behind it.
+   * 8.9 %. So it is the only one shown.
    */
   const presence = m.presenceProbabilityPercent;
-  if (presence != null && Number.isFinite(presence))
-    cols.push({
-      key: "presence",
-      shortLabel: "Chance here",
-      help: EXO_PRESENCE_HELP,
-      pct: Math.max(0, Math.min(100, presence)),
-      barOpacity: 1,
-    });
-  if (cols.length === 0) {
+  if (presence == null || !Number.isFinite(presence)) {
     return (
       <div className="species-similarity-index-empty dim" style={{ fontSize: "0.72rem" }}>
         No indexed metrics for this match.
@@ -159,6 +141,7 @@ export function SpeciesExomasterySimilarityContent({ m }: { m: BodyComputed["mat
     );
   }
 
+  const pct = Math.max(0, Math.min(100, presence));
   const unlikely = m.exomasteryHabitatUnlikely === true;
   const sampleN = m.exomasteryProfileSampleCount;
 
@@ -189,26 +172,20 @@ export function SpeciesExomasterySimilarityContent({ m }: { m: BodyComputed["mat
         </div>
       ) : null}
       <div className="species-similarity-index-cols">
-        {cols.map((c) => (
-          <div key={c.key} className="species-similarity-index-col" title={c.help}>
-            <div className="species-similarity-index-label">
-              {c.shortLabel}{" "}
-              <span className="species-similarity-index-pct">
-                <strong>{c.pct}%</strong>
-              </span>
-            </div>
-            <div className="species-similarity-index-bar" aria-hidden>
-              <div
-                className="species-similarity-index-fill species-similarity-index-fill--graded"
-                style={{
-                  width: `${c.pct}%`,
-                  opacity: c.barOpacity,
-                  ...c.barExtraStyle,
-                }}
-              />
-            </div>
+        <div className="species-similarity-index-col" title={EXO_PRESENCE_HELP}>
+          <div className="species-similarity-index-label">
+            Chance here{" "}
+            <span className={`species-similarity-index-pct chance--${chanceTone(pct) ?? "none"}`}>
+              <strong>{pct}%</strong>
+            </span>
           </div>
-        ))}
+          <div className="species-similarity-index-bar" aria-hidden>
+            <div
+              className="species-similarity-index-fill species-similarity-index-fill--graded"
+              style={{ width: `${pct}%`, opacity: 1 }}
+            />
+          </div>
+        </div>
       </div>
     </div>
   );

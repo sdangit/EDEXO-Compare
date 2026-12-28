@@ -1,11 +1,12 @@
 /**
  * The species card's identity block (SpeciesCard.tsx): the name with its marks (rarity, focus, codex, colour,
- * provenance, demotion), the value here on the full card, the notes, the exomastery similarity, Why this chance,
- * and the genus's species split. Moved out of the card unchanged (1.4.4 §4).
+ * provenance, demotion), the value here, the notes, the exomastery similarity, Why this chance,
+ * and the genus's species split.
  */
 import type { BodyComputed } from "@shared/types";
-import type { FootfallCertainty } from "@shared/footfallValue";
+import type { FootfallPrice } from "@shared/footfallValue";
 import { fmtCrShort } from "@shared/format";
+import { PHOTO_WANTED_TITLE } from "@shared/photoPlants";
 import { Flag } from "lucide-react";
 import { achievementMarkTitle, codexFirstTitle, codexMarkTitle, rareColourOf, rareColourTitle } from "../codexMark";
 import { matchHasDetail, type MatchDetail } from "../useMatchDetail";
@@ -22,11 +23,7 @@ type Match = BodyComputed["matches"][0];
 
 export function SpeciesIdentityNeon({
   m,
-  compact,
-  footfall,
-  priceTitle,
-  priceMult,
-  priceTag,
+  price,
   genusDisplay,
   epithetDisplay,
   morphColorRaw,
@@ -42,11 +39,7 @@ export function SpeciesIdentityNeon({
   genusOdds,
 }: {
   m: Match;
-  compact: boolean;
-  footfall: FootfallCertainty;
-  priceTitle: string;
-  priceMult: 1 | 5;
-  priceTag: string;
+  price: FootfallPrice & { title: string };
   genusDisplay: string;
   epithetDisplay: string;
   morphColorRaw: string;
@@ -96,6 +89,11 @@ export function SpeciesIdentityNeon({
             aria-label="Nobody has logged it in this region yet"
           >
             [CODEX FIRST]
+          </span>
+        ) : null}
+        {m.photoWanted ? (
+          <span className="species-codex-mark species-photo-mark" title={PHOTO_WANTED_TITLE[m.photoWanted]}>
+            [PHOTO]
           </span>
         ) : null}
         {rareColourOf(m).length ? (
@@ -186,22 +184,18 @@ export function SpeciesIdentityNeon({
             unlikely · {demotedFields.join(", ")}
           </span>
         ) : null}
-        {compact ? null : (
-          <>
-            <span className="species-identity-sep"> · </span>
-            <span className="species-identity-value-label">Value here:</span>{" "}
-            {m.priceCredits != null ? (
-              <span
-                className={`species-identity-value-amount${footfall === "unwalked" ? " is-unwalked" : ""}`}
-                title={priceTitle}
-              >
-                {fmtCrShort(m.priceCredits * priceMult)} CR
-                <span className={`price-tag price-tag--${footfall}`}>{priceTag}</span>
-              </span>
-            ) : (
-              <span className="dim">—</span>
-            )}
-          </>
+        <span className="species-identity-sep"> · </span>
+        <span className="species-identity-value-label">Value here:</span>{" "}
+        {m.priceCredits != null ? (
+          <span
+            className={`species-identity-value-amount${price.tone === "unwalked" ? " is-unwalked" : ""}`}
+            title={price.title}
+          >
+            {fmtCrShort(m.priceCredits * price.mult)} CR
+            <span className={`price-tag price-tag--${price.tone}`}>{price.tag}</span>
+          </span>
+        ) : (
+          <span className="dim">—</span>
         )}
       </div>
       {identityNote ? (

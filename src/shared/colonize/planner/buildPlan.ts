@@ -2,9 +2,9 @@ import { dedupeBuyStationHits } from "../buyStationMerge";
 import { finalizeMaterialBuyListings, ensureListingRowsForNeeds } from "../materialShopPurchases";
 import type { MaterialBuyListing } from "../materialBuyIndexTypes";
 import { mergeMaterialListings } from "../mergeCheckoutPlans";
-import type { BasketCheckoutResult, DepotSnapshot } from "../types";
+import type { BasketCheckoutResult, CheckoutRoutingMode, DepotSnapshot } from "../types";
 import type { WingMember } from "../wingManifest";
-import { hasBoughtFromStation, isRecentShopStation, type ShopHistoryEntry } from "../shopHistory";
+import { hasBoughtFromStation, type ShopHistoryEntry } from "../shopHistory";
 import { toLy } from "../systemDistanceLy";
 import {
   isConstructionDepotStation,
@@ -16,6 +16,7 @@ import {
   collectConstructionSystems,
   isLargePadStationType,
   normSystemName,
+  stationNamesMatch,
   type MinLandingPad,
   type StationKindFilter,
 } from "../stationFilter";
@@ -24,13 +25,12 @@ import { buildDepotNeedStates, collectPlannerNeeds, makeDeliverStops, seedTripAl
 import type { SystemCoordsByNorm } from "./legLy";
 import { packAtStation } from "./packing";
 import { orderBuyStopsForTrip, pickNextBuyStation, primaryDeliverSystem, pruneSurfaceStations, sumBuyRouteLy } from "./routing";
-import { buildBuyStationPreference, buildPreferredBuyStationByCommodity, hasPrimaryNeedAtStation, stationFillTons, stationLy } from "./stationFacts";
-import { stationKey, stationMatches, stationSellsCommodity } from "./stationKeys";
+import { buildBuyStationPreference, hasPrimaryNeedAtStation, rankSellersByCommodity, stationFillTons, stationLy } from "./stationFacts";
+import { stationKey, stationSellsCommodity } from "./stationKeys";
 import type { HaulTrip, LogisticsPlan, MaterialBuyStationFilter, MissingBuyIndexedItem, PackAllocCtx, PackLine, PackRouteContext, PickBuyStationArgs, PlannerStation, TripAllocationMap, TripBuyLine, TripStop } from "./types";
 
-/** The orchestrator: turn depot needs and a station catalog into a sequence of hauls. */
-
 /**
+ * The orchestrator: turn depot needs and a station catalog into a sequence of hauls.
  * Capacity-aware multi-trip haul planner.
  * Each trip: one or more buy stops (fill the hold) → deliver to construction → repeat.
  */
@@ -61,7 +61,13 @@ export function buildLogisticsPlan(args: {
   maxDistanceLy?: number | null;
   /** Index-backed listings from getDepotMaterialListings — same DB as Search. */
   buyListings?: MaterialBuyListing[];
+  /**
+   * What the trips put first: the biggest batches (fewest_stops), the least flying for each ton (nearest), or the
+   * lowest price (cheapest). The first two buy each commodity at its closest seller, cheapest at its cheapest one.
+   */
+  order?: CheckoutRoutingMode;
 }): LogisticsPlan {
+  const order = args.order ?? "fewest_stops";
   const minLandingPad: MinLandingPad = args.minLandingPad ?? (args.largePadOnly ? "L" : "any");
   const stationKind: StationKindFilter = args.stationKind ?? "any";
   const excludeFleetCarriers = args.excludeFleetCarriers === true;
@@ -121,7 +127,7 @@ export function buildLogisticsPlan(args: {
         distanceMap,
       });
   const buyPreference = buildBuyStationPreference(materialListings);
-  const { catalog, proof } = buildStationCatalog(args.checkouts, constructionSystems, needs, materialListings);
+  const { catalog, proof } = buildStationCatalog(args.checkouts, materialListings);
   if (!useIndexListings) {
     injectShopHistoryIntoCatalog(
       catalog,
@@ -191,14 +197,16 @@ export function buildLogisticsPlan(args: {
     includeAllPlanetaryAndGround: args.includeAllPlanetaryAndGround === true,
     shopHistory,
   };
-  const preferredBuyStationByCommodity = buildPreferredBuyStationByCommodity(
+  const sellersByCommodity = rankSellersByCommodity(
     materialListings,
     catalog,
     proof,
     stationFilterArgs,
     constructionSite,
     distanceMap,
+    order === "cheapest",
   );
+  const preferredBuyStationByCommodity = new Map([...sellersByCommodity].map(([id, keys]) => [id, keys[0]!]));
   const listingById = new Map(materialListings.map((m) => [m.id, m]));
   for (const [id, need] of needs) {
     if (need.tons <= 0) continue;
@@ -251,6 +259,8 @@ export function buildLogisticsPlan(args: {
   // What the plan has bought off each shelf, and whose preferred seller ran dry: across every trip (packing.ts).
   const supplyLeft = new Map<string, number>();
   const exhausted = new Set<string>();
+  // The primary seller as shelves empty; the first one stays in preferredBuyStationByCommodity for the seller lists.
+  const primaryPreferred = new Map(preferredBuyStationByCommodity);
 
   let tripNumber = 0;
   /** Hard stop so a pathological plan cannot loop; hitting it is reported, not silent. */
@@ -288,7 +298,8 @@ export function buildLogisticsPlan(args: {
 
     const committedSystems = new Set<string>();
     const routeCtx: PackRouteContext = {
-      primaryPreferred: preferredBuyStationByCommodity,
+      primaryPreferred,
+      sellersByPrice: order === "cheapest" ? sellersByCommodity : undefined,
       committedSystems,
       supplyLeft,
       exhausted,
@@ -315,6 +326,7 @@ export function buildLogisticsPlan(args: {
       excludeFleetCarriers,
       maxDistanceLy: args.maxDistanceLy,
       buyPreference,
+      order,
       routeCtx,
     };
 
@@ -339,7 +351,7 @@ export function buildLogisticsPlan(args: {
     const ensureActiveStop = (station: PlannerStation) => {
       if (active.stop && active.station?.key === station.key) return;
       flushActiveStop();
-      if (hasPrimaryNeedAtStation(station, needs, preferredBuyStationByCommodity, exhausted)) {
+      if (hasPrimaryNeedAtStation(station, needs, primaryPreferred, exhausted)) {
         committedSystems.add(normSystemName(station.systemName));
       }
       const constructionLy = toLy(station.distanceLy);
@@ -357,7 +369,6 @@ export function buildLogisticsPlan(args: {
         pad: station.pad ?? null,
         arrivalLs: station.arrivalLs ?? null,
         bodyName: station.bodyName ?? null,
-        recentShop: isRecentShopStation(shopHistory, station.systemName, station.stationName),
         boughtBefore: hasBoughtFromStation(shopHistory, station.systemName, station.stationName),
         buys: [],
         deliverTo: [],
@@ -459,7 +470,7 @@ export function buildLogisticsPlan(args: {
       for (const stop of trip.stops) {
         if (stop.kind !== "buy") continue;
         if (stationKey(stop.systemName, stop.stationName) !== dockKey) continue;
-        if (!stationMatches(stop.stationName, args.dockedStation.stationName)) continue;
+        if (!stationNamesMatch(stop.stationName, args.dockedStation.stationName)) continue;
         dockBuys = stop.buys.map((b) => ({
           ...b,
           buyTons: Math.min(b.buyTons, cargoFree > 0 ? cargoFree : 0),
@@ -471,7 +482,7 @@ export function buildLogisticsPlan(args: {
 
     if (!dockBuys.length && cargoFree > 0) {
       const st = catalog.get(dockKey) ?? [...catalog.values()].find((s) =>
-        stationMatches(s.stationName, args.dockedStation!.stationName),
+        stationNamesMatch(s.stationName, args.dockedStation!.stationName),
       );
       if (st) {
         const needsCopy = collectPlannerNeeds(args.activeDepots, args.cargoByKey, args.wing);
@@ -487,8 +498,6 @@ export function buildLogisticsPlan(args: {
   /**
    * S-18: the loop stops at MAX_TRIPS whether or not the list is finished. Saying so
    * beats showing a plan that quietly covers only part of what is outstanding.
-   */
-  /**
    * A material can have a preferred seller and still never be bought: the preferred station
    * is chosen from the listing's own distance, while trip eligibility uses the catalog's,
    * and when those disagree the station is filtered out of every trip. The check before the

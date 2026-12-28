@@ -3,7 +3,7 @@
   hydration on jump, the EDSM upload catch-up and its live loop, and the Canonn and EDDN senders fed from the live
   journal tail.
 */
-import { edexoApiFirst, otherLookupsAllowed } from "./lookupPolicy.js";
+import { EDSM_OFF, edexoApiFirst, edsmAllowed } from "./lookupPolicy.js";
 import { edexoApiSystemDump } from "./edexoApiRemoteSystem.js";
 import { remoteFromEdexoApiDump, writeRemoteSystemToCache } from "./remoteSystems.js";
 import path from "node:path";
@@ -15,7 +15,10 @@ import { readEdsmCredentials } from "./edsmCredentials.js";
 import { EdsmAutoFetcher } from "./edsmAutoFetch.js";
 import { CANONN_CLIENT_VERSION, CanonnUploader } from "./canonnUpload.js";
 import { EddnUploader } from "./eddnUploader.js";
-import { edexoApiCanSend, EdexoApiUploader, onEdexoApiBack } from "./edexoApiUploader.js";
+import { EdexoApiInstall } from "./edexoApiInstall.js";
+import { EdexoApiUploader } from "./edexoApiUploader.js";
+import { createGiantScanUploader, type GiantScanUploadDeps } from "./giantScanUploader.js";
+import { edexoApiAvailable, onEdexoApiBack } from "./edexoApiAddress.js";
 import { fetchEdsmBodiesAsExplorationRecords } from "./edsmSystemHydration.js";
 import { runEdsmCatchUp, type EdsmCatchUpScope } from "./edsmCatchUp.js";
 
@@ -24,10 +27,12 @@ export type CommunityUploadsDeps = {
   push: () => void;
   getJournalDir: () => string;
   getJournalPath: () => string | null;
+  /** The scanned gas giants (giantScans.ts), and what is known of each. */
+  giants: Pick<GiantScanUploadDeps, "scans" | "scanOf" | "verdictOf">;
 };
 
-export function createCommunityUploads({ store, push, getJournalDir, getJournalPath }: CommunityUploadsDeps) {
-  /** A file the game writes beside the journal (Market.json), parsed; null when it cannot be read. */
+export function createCommunityUploads({ store, push, getJournalDir, getJournalPath, giants }: CommunityUploadsDeps) {
+  /** A file the game writes beside the journal (Status, NavRoute, Market), parsed; null when it cannot be read. */
   const readJournalSidecar = (file: string): unknown => {
     try {
       return JSON.parse(readFileSync(path.join(getJournalDir(), file), "utf8")) as unknown;
@@ -37,10 +42,11 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
   };
   /**
    * Auto-hydration on jump (§50). Enabled only when the toggle is on **and** the commander has
-   * stored their own EDSM key — the key is the consent, the toggle is the switch.
+   * stored their own EDSM key — the key is the consent, the toggle is the switch. With EDSM's Receive box empty
+   * EDEXO-API is still asked, while it can be.
    */
   const edsmAutoFetcher = new EdsmAutoFetcher({
-    isEnabled: () => store.edsmAutoFetchEnabled && readEdsmCredentials() !== null,
+    isEnabled: () => store.edsmAutoFetchEnabled && (edsmAllowed() || edexoApiFirst("bodies")) && readEdsmCredentials() !== null,
     needsHydration: (systemAddress, arrived) =>
       /*
        * On arrival the system is in the journal, so not knowing it means something is off and we
@@ -72,8 +78,8 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
         }
         // Its "no record" is the answer (owner 2026-12-10): EDSM only when it could not be asked.
         if (own === null) return { ok: false, error: "EDEXO-API has no bodies of this system." };
-        if (!otherLookupsAllowed("bodies")) return { ok: false, error: "EDEXO-API could not be asked; EDSM is off as its backup (Options)." };
       }
+      if (!edsmAllowed()) return { ok: false, error: EDSM_OFF };
       const edsm = await fetchEdsmBodiesAsExplorationRecords(
         systemName,
         systemAddress,
@@ -95,6 +101,9 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
    */
   let edsmCatchUpRunning = false;
   let edsmCatchUpCancelled = false;
+  /** The credentials EDSM refused last: the live timer waits an hour or until they change, the button always asks. */
+  let edsmRefused: { key: string; at: number } | null = null;
+  const credentialsKey = (c: { commanderName: string; apiKey: string }) => `${c.commanderName}\n${c.apiKey}`;
 
   /**
    * How often the live upload looks for new journal lines, and how far back it reaches.
@@ -109,6 +118,8 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
    */
   const EDSM_LIVE_INTERVAL_MS = 3 * 60 * 1000;
   const EDSM_LIVE_SCOPE = "week" as const;
+  /** Asked again after this: a refusal can also be a proxy's or a maintenance page's, not the key's. */
+  const EDSM_REFUSED_MS = 60 * 60 * 1000;
 
   /**
    * One catch-up, whoever asked for it.
@@ -121,6 +132,8 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
     const credentials = readEdsmCredentials();
     if (!credentials) return { ok: false, error: "Store your EDSM commander name and API key first." };
     if (edsmCatchUpRunning) return { ok: false, error: "A catch-up is already running." };
+    if (silent && edsmRefused?.key === credentialsKey(credentials) && Date.now() - edsmRefused.at < EDSM_REFUSED_MS)
+      return { ok: false, error: "EDSM refused this key." };
     edsmCatchUpRunning = true;
     edsmCatchUpCancelled = false;
     void runEdsmCatchUp({
@@ -140,6 +153,9 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
         push();
       },
     })
+      .then((p) => {
+        edsmRefused = p.fatal ? { key: credentialsKey(credentials), at: Date.now() } : null;
+      })
       .catch((e: unknown) => {
         // `runEdsmCatchUp` does not throw, so this is belt and braces — but a rejected promise that
         // left the flag set would make the button dead until a restart.
@@ -203,23 +219,8 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
     cmdrName: () => store.commanderName,
     onResult: (ok) => store.recordEddnUploadResult(ok),
     testMode: process.env.EDEXO_EDDN_TEST === "1",
-    readStatus: () => {
-      try {
-        return JSON.parse(readFileSync(path.join(getJournalDir(), "Status.json"), "utf8")) as Record<
-          string,
-          unknown
-        >;
-      } catch {
-        return null;
-      }
-    },
-    readNavRoute: () => {
-      try {
-        return JSON.parse(readFileSync(path.join(getJournalDir(), "NavRoute.json"), "utf8")) as unknown;
-      } catch {
-        return null;
-      }
-    },
+    readStatus: () => readJournalSidecar("Status.json") as Record<string, unknown> | null,
+    readNavRoute: () => readJournalSidecar("NavRoute.json"),
     readMarket: () => readJournalSidecar("Market.json"),
   });
 
@@ -227,30 +228,29 @@ export function createCommunityUploads({ store, push, getJournalDir, getJournalP
    * The same live events to EDEXO-API, EDEXO's own galaxy service (owner 2026-12-06), when the commander has asked
    * for it: batched, without the commander's name (edexoApiUploader.ts).
    */
+  const install = new EdexoApiInstall();
   const edexoApiUploader = new EdexoApiUploader({
-    // Nothing goes out while it is "coming soon"; once released, the switch alone decides (edexoApiCanSend): an outage
-    // keeps the events waiting instead of dropping them (owner 2026-12-12).
-    isEnabled: () => store.edexoApiUploadEnabled && edexoApiCanSend(),
+    install,
+    // The switch alone decides: while the service is not answering the events wait and the uploader's backoff tries
+    // again (1 to 30 min), so an outage drops none.
+    isEnabled: () => store.edexoApiUploadEnabled,
     onResult: (ok, count) => store.recordEdexoApiUploadResult(ok, count),
-    readStatus: () => {
-      try {
-        return JSON.parse(readFileSync(path.join(getJournalDir(), "Status.json"), "utf8")) as Record<string, unknown>;
-      } catch {
-        return null;
-      }
-    },
-    readNavRoute: () => {
-      try {
-        return JSON.parse(readFileSync(path.join(getJournalDir(), "NavRoute.json"), "utf8")) as unknown;
-      } catch {
-        return null;
-      }
-    },
+    readStatus: () => readJournalSidecar("Status.json") as Record<string, unknown> | null,
+    readNavRoute: () => readJournalSidecar("NavRoute.json"),
     readMarket: () => readJournalSidecar("Market.json"),
   });
   store.edexoApiPending = () => edexoApiUploader.pending;
   // Back after an outage: the events that waited go at once (owner 2026-12-12: "Sending data - Everywhere").
   onEdexoApiBack(() => edexoApiUploader.retryNow());
+
+  /** The scanned gas giants, under the same switch and token. */
+  const giantScanUploader = createGiantScanUploader({
+    ...giants,
+    install,
+    isEnabled: () => store.edexoApiUploadEnabled && edexoApiAvailable(),
+    onResult: (ok, count) => store.recordEdexoApiUploadResult(ok, count),
+  });
+  onEdexoApiBack(() => giantScanUploader.retryNow());
 
   /** Re-learn the session from the newest log without sending anything. */
   async function primeEddnFromNewestJournal(): Promise<void> {

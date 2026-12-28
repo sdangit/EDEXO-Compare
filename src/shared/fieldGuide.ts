@@ -12,6 +12,8 @@
  * list to draw and to place the current body on each chart.
  */
 
+import type { SpeciesColourCount } from "./rareColour.js";
+
 /** A measured parameter: equal-width bins over min..max, and the profile's mode. */
 export interface GuideHist {
   min: number;
@@ -68,6 +70,8 @@ export interface GuideSpecies {
   measured: GuideMeasured | null;
   /** Where most of its bodies lie, by atmosphere, and its share of its genus (plan 1.8); null when too few. */
   bands?: GuideBands | null;
+  /** Each colour by the systems it was logged in, its share of the species' finds and its rarity (1.4.8). */
+  colourCounts?: SpeciesColourCount[];
 }
 
 /** 5 / 25 / 50 / 75 / 95 % of a parameter over the bodies it was confirmed on. */
@@ -166,6 +170,8 @@ export interface GuideGenus {
 
 export interface FieldGuideDTO {
   genera: GuideGenus[];
+  /** Where each species' colour counts come from and how fresh they are (absent: no counts file). */
+  colourCounts?: { asOf: string | null; source: string | null };
 }
 
 export interface GuideParam {
@@ -256,7 +262,7 @@ function tempText(t: unknown): string {
   return "";
 }
 
-function colourTable(raw: unknown): GuideColours | null {
+function colourTable(raw: unknown, by?: GuideColours["by"]): GuideColours | null {
   const mapping = isObj(raw) ? (isObj(raw.mapping) ? raw.mapping : null) : null;
   if (!mapping) return null;
   const map = Object.entries(mapping)
@@ -264,8 +270,10 @@ function colourTable(raw: unknown): GuideColours | null {
     .map(([k, c]) => [k, c.trim()] as [string, string]);
   if (map.length === 0) return null;
   const keys = map.map(([k]) => k);
-  const by = keys.every((k) => STAR_KEYS.has(k)) ? "star" : keys.every((k) => MATERIALS.has(k)) ? "material" : "geology";
-  return { by, map };
+  return {
+    by: by ?? (keys.every((k) => STAR_KEYS.has(k)) ? "star" : keys.every((k) => MATERIALS.has(k)) ? "material" : "geology"),
+    map,
+  };
 }
 
 /** The published conditions of a species (or the genus-wide ones), as readable lines. */
@@ -447,15 +455,34 @@ function measuredWithBands(
   };
 }
 
+/** A colour rule as the predictor reads it (server/eddsnColourVariants.ts `colourVariantRuleFor`): the field guide's tables. */
+export interface GuideColourRule {
+  source: string;
+  map: Record<string, string>;
+}
+
+/** A predictor's colour rule as the guide's table; null when it names no colour. */
+export function guideColoursFromRule(rule: GuideColourRule | null | undefined): GuideColours | null {
+  if (!rule || typeof rule.map !== "object" || !rule.map) return null;
+  // The rule says what it follows (review 2026-12-18: ED-DSN's "AEBE", "AE/BE" and "H" keys read as geology).
+  const by = rule.source === "star" ? "star" : rule.source === "material" ? "material" : undefined;
+  return colourTable({ mapping: rule.map }, by);
+}
+
 /**
  * One genus file (`<genus>_new.json`, parsed) and a profile per species, slimmed. `profileFor` gets
- * the species id and display name and returns the parsed profile or null.
+ * the species id and display name and returns the parsed profile or null. `coloursFor` gives a species' colour
+ * rule as the predictor reads it (ED-DSN's table per species, the corpus fills under it): the guide's colours are
+ * the same ones the candidate list shows (owner 2026-12-16: Aleoida + Indigo found nothing, because the genus file's
+ * own table leaves the white dwarf out while every Aleoida species' table has it). Without it, or with no rule, the
+ * file's own `color_rules`.
  */
 export function buildGuideGenus(
   dir: string,
   genusJson: unknown,
   profileFor: (id: string, name: string) => unknown,
   bandsFor: (id: string) => GuideBands | null = () => null,
+  coloursFor: (name: string) => GuideColourRule | null = () => null,
 ): GuideGenus {
   const j = isObj(genusJson) ? genusJson : {};
   const meta = isObj(j.meta) ? j.meta : {};
@@ -478,7 +505,7 @@ export function buildGuideGenus(
       name,
       sampleDistanceM: own != null && own >= 10 && own !== genusDist ? own : null,
       requires: requirements(c),
-      colours: colourTable(s.color_rules),
+      colours: guideColoursFromRule(coloursFor(name)) ?? colourTable(s.color_rules),
       ...measuredWithBands(guideMeasured(profileFor(id, name)), bandsFor(id)),
     };
   });

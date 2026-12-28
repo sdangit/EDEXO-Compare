@@ -6,7 +6,7 @@
  * shows *a* Bacterium vesicula, which is a different plant from the one waiting on the surface.
  */
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, readdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getProjectRoot } from "../src/server/paths.js";
@@ -22,6 +22,12 @@ const find = (n: string): SpeciesEntry => {
   if (!e) throw new Error(`no species entry for ${n}`);
   return e;
 };
+
+/** The contributed photographs by file name, read off the manifest: every other one is ED-DSN's. */
+const contributed = new Set(
+  Object.keys((JSON.parse(readFileSync(join(root, "data", "species", "photo-credits.json"), "utf8")) as { byFile: object }).byFile),
+);
+const fileOf = (url: string) => decodeURIComponent(url.split("?")[0]!.split("/").pop()!);
 
 describe("colour-variant photographs", () => {
   it("finds every Bacterium vesicula variant the owner has photographed", () => {
@@ -57,8 +63,11 @@ describe("colour-variant photographs", () => {
   });
 
   it("says nothing about a species nobody has photographed by variant", () => {
-    // Osseus cornibus: still ED-DSN's one photograph (Concha biconcavis was until the owner's Orange, 2026-12-14).
-    expect(resolveSpeciesPhoto(find("Osseus cornibus"), root).photoVariants).toEqual([]);
+    // Whichever species still show ED-DSN's photograph: each batch leaves fewer of them.
+    for (const e of db.species) {
+      const p = resolveSpeciesPhoto(e, root);
+      if (p.photoUrl && !contributed.has(fileOf(p.photoUrl))) expect(p.photoVariants, e.displayName).toEqual([]);
+    }
   });
 
   it("does not read a number or a stray suffix as a colour", () => {
@@ -80,14 +89,18 @@ describe("who took the photograph", () => {
 
   it("leaves the shipped images on the standing ED-DSN credit", () => {
     /*
-      Absent, not "ED-DSN": the default lives in one place and only the exceptions travel.
-
-      Checked on a species the owner has *not* photographed, since one he has no longer shows an
-      ED-DSN image to credit.
+      Absent, not "ED-DSN": the default lives in one place and only the exceptions travel. Every photograph shown is
+      looked at, so no species has to be named that may have a contributed one tomorrow.
     */
-    const p = resolveSpeciesPhoto(find("Osseus cornibus"), root);
-    expect(p.photoUrl).toContain("Osseus-cornibus");
-    expect(p.photoCreditByUrl?.[p.photoUrl]).toBeUndefined();
+    let shown = 0;
+    for (const e of db.species) {
+      const p = resolveSpeciesPhoto(e, root);
+      for (const u of p.photoUrls) {
+        shown++;
+        expect(p.photoCreditByUrl?.[u] != null, `${e.displayName}: ${fileOf(u)}`).toBe(contributed.has(fileOf(u)));
+      }
+    }
+    expect(shown).toBeGreaterThan(200);
     expect(photoContributorFor(root, "Bacterium-vesicula.png")).toBeNull();
   });
 
@@ -202,11 +215,11 @@ describe("a photograph contributed by somebody else", () => {
 
 describe("a group's photographs", () => {
   it("carry the group's own name (By Stellar Exobiologists Guild)", () => {
-    expect(photoContributorFor(root, "Bark-Mounds-2.jpg")?.name).toBe("Stellar Exobiologists Guild");
+    expect(photoContributorFor(root, "Bark-Mounds-2.jpg")?.name).toBe("The Stellar Exobiologists Guild");
     const p = resolveSpeciesPhoto(find("Bacterium nebulus"), root);
     // Orange is the owner's (2026-12-04): a variant beside the guild's two keeps its own credit.
     expect(p.photoVariants.map((v) => v.colour)).toEqual(["Cobalt", "Magenta", "Orange"]);
-    expect(p.photoCreditByUrl?.[p.photoUrl]?.name).toBe("Stellar Exobiologists Guild");
+    expect(p.photoCreditByUrl?.[p.photoUrl]?.name).toBe("The Stellar Exobiologists Guild");
     expect(photoContributorFor(root, "Bacterium-nebulus-Orange.jpg")?.name).toBe("Bahuckel — CMDR FALrenica");
   });
 });

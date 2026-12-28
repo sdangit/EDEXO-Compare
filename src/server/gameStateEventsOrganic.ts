@@ -139,7 +139,6 @@ export function onScanOrganic(store: GameStateStore, written: JournalLine, ts: s
           scan: baseScan,
           lock,
           ts,
-          includeBacterium: store.includeBacteriumInSearch,
           confirmationSource:
             scanType === "Analyse" ? "analyse" : scanType === "Sample" ? "sample" : "log",
         });
@@ -167,6 +166,7 @@ export function onScanOrganic(store: GameStateStore, written: JournalLine, ts: s
 
   if (genusLoc || genusSym) {
     upsertFootOrganicLock(b.organicGenusLocks, lock, scanType ?? "", ts);
+    store.organicLocksRevision += 1;
   }
 
   if (variant && !b.confirmedVariants.includes(variant)) {
@@ -174,11 +174,6 @@ export function onScanOrganic(store: GameStateStore, written: JournalLine, ts: s
     store.confirmedVariantsRevision += 1;
   }
   explorationMerge.propagateExoAmongSimilarMoons(store, bodyId, systemAddress, ts, "organic");
-  return;
-}
-
-/** `Embark` / `Embarked` — one of apply()'s event handlers. */
-export function onEmbarkEtc(_store: GameStateStore): void {
   return;
 }
 
@@ -230,7 +225,7 @@ export function noteAboard(store: GameStateStore, event: string, line: JournalLi
   const l = line as Record<string, unknown>;
   if (event === "LaunchSRV") {
     if (l.PlayerControlled !== false) store.aboard = "srv";
-  } else if (event === "DockSRV") store.aboard = "ship";
+  } else if (event === "DockSRV" || event === "SRVDestroyed") store.aboard = "ship";
   else if (event === "Disembark") store.aboard = "foot";
   else if (event === "Embark") store.aboard = l.SRV === true ? "srv" : l.Taxi === true || l.Multicrew === true ? "other" : "ship";
   else if (event === "Location")
@@ -249,6 +244,8 @@ export function onDied(store: GameStateStore): void {
   if (shipLost)
     explorationSales.clearExplorationDataForSystems(store, new Set([...store.explorationScans.values()].map((r) => r.systemAddress)), false);
   store.organicAnalyseByKey.clear();
+  // A run begun before the death is over: the next plant of that species there is a new one, timed from its own start.
+  store.organicRunStartedAt.clear();
   store.pendingOrganicSales = [];
   store.exoOrganicLastFix = null;
   wipeOrganicSampleSession(store, getProjectRoot());

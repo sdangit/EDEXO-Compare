@@ -12,6 +12,7 @@ import {
   type EddnScoreRowDTO,
 } from "@shared/eddnCollect";
 import { isGiantStarType, starTypeLabel } from "@shared/starTypeNames";
+import { lyFrom, type Place } from "../commanderPosition";
 
 export interface EddnBodyDetail extends EddnBodyRowDTO {
   codex: { token: string; name: string; biology: boolean; region: string | null; newInRegion: boolean; at: string }[];
@@ -89,6 +90,12 @@ export const eddnCollect = {
   scoreboard: (days: number) => getJson<EddnScoreboard>(`/api/eddn/collect/scoreboard${qs({ days })}`),
 };
 
+/** "1,234 ly" from where the commander is now; empty when that is not known. */
+export function eddnAwayText(here: Place | null | undefined, r: { pos?: Place | null; distanceLy: number | null }): string {
+  const ly = lyFrom(here, r.pos, r.distanceLy);
+  return ly == null ? "" : `${Math.round(ly).toLocaleString("en-US")} ly`;
+}
+
 const FIELD = new Map(EDDN_FIELDS.map((f) => [f.key, f]));
 
 /** A field's value in words: "41.2 M cr", "0.31 g", "yes", "Stratum, Bacterium", "—" when unknown. */
@@ -127,3 +134,15 @@ export function eddnBodySummary(v: EddnBodyRowDTO["values"]): string {
   if (v.codexNewInRegion === true) parts.push("codex entry new in region");
   return parts.join(" · ") || "body";
 }
+
+/** What the fields of a kept body are grouped under. */
+export const EDDN_GROUPS: readonly [string, string][] = [
+  ["life", "Life"],
+  ["finds", "Finds"],
+  ["signals", "Signals"],
+  ["planet", "Planet"],
+  ["atmosphere", "Atmosphere"],
+  ["star", "Stars"],
+  ["place", "Place"],
+  ["meta", "Upload"],
+];

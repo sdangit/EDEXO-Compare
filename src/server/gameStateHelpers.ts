@@ -14,6 +14,7 @@ import type {
   SystemLife,
 } from "../shared/types.js";
 import { bodyKey } from "../shared/bodyKey.js";
+import type { PackedBodies } from "./packedBodies.js";
 import type { GameStateStore } from "./gameState.js";
 import { moonPairBarycentreId } from "./orbitUtils.js";
 
@@ -40,7 +41,7 @@ export function journalLineBodyDisplayName(line: JournalLine): string | null {
 const PLACEHOLDER_BODY_NAME = /^Body \d+$/;
 
 export function ensureBody(
-  map: Map<string, BodyExoState>,
+  map: PackedBodies,
   systemAddress: number,
   bodyId: number,
   bodyName: string,
@@ -48,7 +49,7 @@ export function ensureBody(
   ts: string,
 ): BodyExoState {
   const key = bodyKey(systemAddress, bodyId);
-  let b = map.get(key);
+  let b = map.edit(key);
   if (!b) {
     b = {
       key,
@@ -70,7 +71,7 @@ export function ensureBody(
     /*
       A placeholder never replaces a real name. ScanOrganic and CodexEntry carry no body name, and
       they come after the Scan that named the body — landing follows scanning — so "Body 2" used to
-      win on 282 of his bio bodies (Tegnae HT-Z d13-1 1 a among them).
+      win on 282 bio bodies of one commander's.
     */
     if (bodyName && !(PLACEHOLDER_BODY_NAME.test(bodyName) && !PLACEHOLDER_BODY_NAME.test(b.bodyName))) {
       b.bodyName = bodyName;

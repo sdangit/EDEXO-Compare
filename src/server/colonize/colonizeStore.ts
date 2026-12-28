@@ -166,8 +166,6 @@ export class ColonizeStore {
     this.scheduleNotify();
   }
 
-  /** Cheap depot refs for construction-depot exclusion — no resource/history copies. */
-
   /** All depot snapshots — cached per mutation generation (deep copies are expensive). */
   private allDepotSnapshots(): DepotSnapshot[] {
     if (this.depotSnapCacheGen !== this.journal.mutationGen) {
@@ -179,10 +177,6 @@ export class ColonizeStore {
 
   migrateDepot(raw: unknown): DepotInternal {
     return stateFns.migrateDepot(raw);
-  }
-
-  backfillContributionProgressHistory(d: DepotInternal): void {
-    stateFns.backfillContributionProgressHistory(d);
   }
 
   /** Older versions only set `engaged` from Docked or Contribution (colonizeStoreState.ts). */
@@ -272,8 +266,6 @@ export class ColonizeStore {
     return {
       ownColonies: this.deps.ownColonies?.() ?? [],
       journalDir,
-      journalDirConfigured: true,
-      edsmApiKeyPresent: Boolean(this.deps.edsmApiKey()),
       liveJournalPath: livePath,
       activeDepots,
       completedDepots,

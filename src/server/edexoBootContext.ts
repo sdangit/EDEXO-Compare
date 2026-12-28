@@ -4,6 +4,7 @@
   closure that ran later read a local defined further down, so the same closures read `ctx.<name>` when they run,
   never earlier. `journalDir`, `broadcast` and `warmUpTimer` are the ones that change after they are set.
 */
+import type { LanLink } from "../shared/lanLinks.js";
 import type { AppSnapshot, ExoLiveDTO } from "../shared/types.js";
 import type { CliOptions } from "./cliOptions.js";
 import type { GameStateStore } from "./gameState.js";
@@ -20,7 +21,6 @@ import type { createEddnWatchNotices } from "./eddn/eddnWatchNotices.js";
 import type { createEddnWatch } from "./eddn/eddnWatch.js";
 import type { EddnCollector } from "./eddn/collector.js";
 import type { createProcgenChecks, knownStarsIndex } from "./procgenChecks.js";
-import type { createGggResearch } from "./gggResearch.js";
 import type { createSavedBoxels } from "./savedBoxels.js";
 import type { createBoxelRun } from "./boxelRun.js";
 import type { createNeutronLive } from "./neutronLive.js";
@@ -30,6 +30,7 @@ import type { createNeutronFuelWatch } from "./neutronFuelWatch.js";
 import type { createJumpGuard } from "./neutronJumpGuard.js";
 import type { createBookmarksService } from "./bookmarks.js";
 import type { createGreenGiantMarks } from "./greenGiants.js";
+import type { GiantScans } from "./giantScans.js";
 import type { createNoticesWiring } from "./noticesWiring.js";
 import type { createImportDumpJob } from "./importDumpJob.js";
 import type { createRemoteSystemView } from "./remoteSystemView.js";
@@ -41,9 +42,10 @@ import type { createJournalPipeline } from "./journalPipeline.js";
 import type { createStatusReader } from "./appStatus.js";
 import type { createSpeciesDataWatcher } from "./speciesDataWatcher.js";
 import type { createGamePresence } from "./gamePresence.js";
+import type { HudDllAutoUpdate } from "./hudDllAutoUpdate.js";
 import type { createBackupService } from "./backupService.js";
 import type { createHttpServer } from "./httpServer.js";
-import type { scanJournalsForStatistics } from "./statisticsScan.js";
+import type { StatisticsDTO } from "../shared/statisticsWindows.js";
 import type { buildCodexExport, buildExomasteryExport } from "./sharedExomastery.js";
 
 type SideFiles = ReturnType<typeof createJournalSideFiles>;
@@ -71,7 +73,8 @@ export type BootContext = ReturnType<typeof createPlatformUpdates> & {
   portMovedFrom: number | null;
   lanExposed: boolean;
   lanKey: ReturnType<typeof loadOrCreateLanKey> | null;
-  lanUrlsWithKey: () => string[];
+  /** This PC's networks with their links, the access key in them (lanNetworks.ts). */
+  lanLinks: () => LanLink[];
 
   // Notices, the EDDN watch and the procgen checks (edexoBootNotices.ts).
   sessionLog: SessionLog;
@@ -85,11 +88,14 @@ export type BootContext = ReturnType<typeof createPlatformUpdates> & {
   eddnWatch: ReturnType<typeof createEddnWatch>;
   eddnTick: ReturnType<typeof setInterval>;
   eddnCollector: EddnCollector;
-  gggResearch: ReturnType<typeof createGggResearch>;
+  /** Stops the owner's extra module (ownerExtra.ts), where there is one. */
+  stopOwnerExtra: Promise<() => void>;
 
   // Boxels and the neutron route (edexoBootBoxels.ts).
   savedBoxels: ReturnType<typeof createSavedBoxels>;
   boxelNextListeners: Set<(name: string) => void>;
+  guiFocusListeners: Set<(focus: number) => void>;
+  rhinoListeners: Set<(inside: boolean) => void>;
   boxelRun: ReturnType<typeof createBoxelRun>;
   neutronLive: ReturnType<typeof createNeutronLive>;
   shipHere: () => { name: string | null; pos: { x: number; y: number; z: number } | null };
@@ -102,6 +108,7 @@ export type BootContext = ReturnType<typeof createPlatformUpdates> & {
   // The snapshot and its push (edexoBootSnapshot.ts).
   bookmarks: ReturnType<typeof createBookmarksService>;
   greenMarks: ReturnType<typeof createGreenGiantMarks>;
+  giantScans: GiantScans;
   greenExtras: NoticesWiring["greenExtras"];
   greenSources: NoticesWiring["greenSources"];
   scanOf: NoticesWiring["scanOf"];
@@ -110,7 +117,6 @@ export type BootContext = ReturnType<typeof createPlatformUpdates> & {
   getSnapshot: () => AppSnapshot;
   importDump: ReturnType<typeof createImportDumpJob>;
   ensureRemoteSystem: RemoteSystemView["ensureRemoteSystem"];
-  hydrateGate: RemoteSystemView["hydrateGate"];
   /** A no-op until the HTTP server exists (edexoBootServer.ts). */
   broadcast: (s: AppSnapshot) => void;
   push: () => void;
@@ -131,16 +137,17 @@ export type BootContext = ReturnType<typeof createPlatformUpdates> & {
   dataAutoRefresh: ReturnType<typeof startDataAutoRefresh>;
   journal: ReturnType<typeof createJournalPipeline>;
   getStatus: ReturnType<typeof createStatusReader>;
-  applyNewJournalDirectory: (nextRaw: string) => Promise<{ ok: boolean; error?: string }>;
+  applyNewJournalDirectory: (nextRaw: string) => Promise<{ ok: boolean; error?: string; commander?: { fid: string; name: string } }>;
   speciesWatch: ReturnType<typeof createSpeciesDataWatcher>;
   exportOwn: (kind: "exomastery" | "codex") => {
     fileName: string;
     body: ReturnType<typeof buildCodexExport> | ReturnType<typeof buildExomasteryExport>;
   };
-  getStatisticsScan: () => ReturnType<typeof scanJournalsForStatistics>;
+  getStatistics: () => Promise<StatisticsDTO>;
   warmUpTimer: ReturnType<typeof setTimeout> | null;
   scheduleWarmUp: () => void;
   gamePresence: ReturnType<typeof createGamePresence>;
+  hudDllAuto: HudDllAutoUpdate;
   backupService: ReturnType<typeof createBackupService>;
 
   // The HTTP server (edexoBootServer.ts).

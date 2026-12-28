@@ -1,10 +1,13 @@
+import { exoFilterView } from "../shared/exoFilter.js";
 import { getColonizeHud } from "./colonize/hudSummary";
 import { commanderIdHash, setOwnCommander } from "./sharedExomastery.js";
+import type { LanLink } from "../shared/lanLinks.js";
 import type { SessionLogDTO } from "../shared/types.js";
 import { existsSync, statSync } from "node:fs";
 import { loadSpatialCatalogue } from "./spatialCatalogue.js";
 import type { AppSnapshot, BodyComputed, JournalBootProgressDTO } from "../shared/types.js";
 import { getProjectRoot } from "./paths.js";
+import { ownerToolsOn } from "./ownerTools.js";
 import { perfTime } from "./perf.js";
 import { buildShipProximity } from "./shipProximity.js";
 import { regionForSystem, regionIndexForSystem } from "./regionMapData.js";
@@ -15,11 +18,11 @@ import {
   buildPrimaryStarsHeader,
   buildSystemMapSnapshot,
   explorationRecordsForSystem,
-  bodyHasExoMarkers,
-  loadStarRolesConfig,
+  bodyHasJournalExoEvidence,
   type ExoMatchRun,
 } from "./systemMap.js";
-import { ownFootEntriesNewestFirst } from "./footScannedCatalog.js";
+import { starRoles } from "./systemMapParts.js";
+import { ownFindsNewestFirst } from "./ownFinds.js";
 import { buildExoMinimapDto, buildExoOrganicOverlayDto } from "./exoOrganicTracker.js";
 import { timingFromSamples } from "../shared/systemTriage.js";
 import { exoOutlierTally } from "./exoOutlierLog.js";
@@ -37,7 +40,7 @@ import {
 } from "./snapshotSystemInfo.js";
 import { bodyKey } from "../shared/bodyKey.js";
 import { hudReadDistance } from "./shipInSystem.js";
-import { edexoApiAvailable, edexoApiLive, ownerLocalEdexoApiUp } from "./edexoApiUploader.js";
+import { edexoApiAvailable, ownerLocalEdexoApiUp } from "./edexoApiAddress.js";
 import { contributePromptDue } from "./uploadSettingsOptions.js";
 import { currentFronts } from "./edexoApiFronts.js";
 import { edexoApiFirst } from "./lookupPolicy.js";
@@ -51,18 +54,13 @@ import {
   organicDataValuation,
   OWN_FLEET_CARRIER_SALE_FACTOR,
 } from "./organicValue.js";
-// One body's candidates moved to bodyCompute.ts (item 30); what others import is still importable from here.
-export * from "./bodyCompute.js";
-import {
-  buildSharedExomasterySummary,
-  computeAutoScanOnlyBody,
-  computeBody,
-  sweepColourOutliers,
-  syncRarity,
-  trackedAchievementForSnapshot,
-} from "./bodyCompute.js";
+// One body's candidates live in bodyComputeCore.ts and bodyDecorations.ts (item 30); what others ask for here stays importable.
+export { sharedExomasterySummary } from "./bodyComputeCore.js";
+export { explainLowChanceCodexFirst, setCodexFirstLowChanceKept } from "./bodyDecorations.js";
+import { buildSharedExomasterySummary, computeAutoScanOnlyBody, computeBody } from "./bodyComputeCore.js";
+import { sweepColourOutliers, syncRarity, trackedAchievementForSnapshot } from "./bodyDecorations.js";
 // The species database moved to speciesDb.ts (item 30); still importable from here.
-export { loadSpeciesDatabase, getCachedPrices, getCachedSpeciesDatabase, getCachedPriceIndex, clearEncyclopediaPayloadCache, buildEncyclopediaPayload, findSpeciesEntryForEncyclopedia } from "./speciesDb.js";
+export { loadSpeciesDatabase, getCachedPrices, getCachedSpeciesDatabase, clearEncyclopediaPayloadCache, buildEncyclopediaPayload, findSpeciesEntryForEncyclopedia } from "./speciesDb.js";
 import { getCachedPrices, getCachedSpeciesDatabase, loadSpeciesDatabase } from "./speciesDb.js";
 export { PRESENCE_FLOOR_PCT, demoteBelowPresenceFloor, GENUS_SHARE_FLOOR_PCT } from "./presenceFloors.js";
 
@@ -91,8 +89,6 @@ function withFirstFootfall(
   };
 }
 
-let cachedStarRoles: ReturnType<typeof loadStarRolesConfig> | null = null;
-
 /**
  * The region under the system being looked at.
  *
@@ -120,7 +116,7 @@ export function buildSnapshot(
   journalDir: string,
   bindHost: string,
   port: number,
-  lanUrls: string[],
+  lanLinks: LanLink[],
   journalFileCount: number,
   journalBoot: JournalBootProgressDTO | null = null,
   sessionLog: SessionLogDTO | null = null,
@@ -170,18 +166,19 @@ export function buildSnapshot(
 
   /*
     The map's species for a body are the tab's (buildSystemMapSnapshot `tabRuns`): only where the map would have run
-    the chain itself — a body with exo markers whose scan names a planet class — and before the AutoScan-only rows
+    the chain itself — a body with life whose scan names a planet class — and before the AutoScan-only rows
     below, which the map does not list.
   */
   const tabRuns = new Map<string, ExoMatchRun>();
   for (const c of bodies) {
     const scan = c.mergedScan;
-    if (!scan?.PlanetClass?.trim() || !bodyHasExoMarkers(c.state)) continue;
+    if (!scan?.PlanetClass?.trim() || !bodyHasJournalExoEvidence(c.state)) continue;
     tabRuns.set(bodyKey(c.state.systemAddress, c.state.bodyId), {
       exo: c.state,
       scan,
       matches: c.matches,
       shown: shownSpeciesMatches(c.matches),
+      listed: shownSpeciesMatches(exoFilterView(c, store.exoFilter).shown),
       approximateMatchingUsed: c.approximateMatchingUsed,
     });
   }
@@ -193,8 +190,7 @@ export function buildSnapshot(
   // Landable bodies the ship only AutoScanned: their biology is unknown until the FSS (autoScanOnly.ts).
   if (!bootLoading && focusAddr != null && !store.isShowingRemoteSystem(focusAddr)) {
     for (const b of autoScanOnlyBodies(store, focusAddr)) {
-      const c = computeAutoScanOnlyBody(b, store, db, getCachedPrices());
-      if (c) bodies.push(c);
+      bodies.push(computeAutoScanOnlyBody(b, store, db));
     }
   }
 
@@ -204,19 +200,6 @@ export function buildSnapshot(
     bootLoading || focusAddr == null ? null : resolveViewingSystemName(store, focusAddr);
 
   const projectRoot = getProjectRoot();
-  if (!cachedStarRoles) {
-    try {
-      cachedStarRoles = loadStarRolesConfig(projectRoot);
-    } catch {
-      cachedStarRoles = {
-        fuelPrefixes: ["O", "B", "A", "F", "G", "K", "M"],
-        neutronExact: ["N"],
-        blackHoleExact: ["H"],
-        whiteDwarfPrefix: "D",
-      };
-    }
-  }
-
   const systemMap =
     bootLoading || focusAddr == null
       ? null
@@ -225,7 +208,7 @@ export function buildSnapshot(
             store,
             focusAddr,
             db,
-            cachedStarRoles!,
+            starRoles(),
             getCachedPrices(),
             loadSpatialCatalogue(projectRoot),
             tabRuns,
@@ -241,7 +224,7 @@ export function buildSnapshot(
     !bootLoading && focusAddr != null ? explorationRecordsForSystem(store, focusAddr, { fill: true }) : [];
   const primaryStarsHeader =
     !bootLoading && recsForPrimary.length > 0
-      ? buildPrimaryStarsHeader(recsForPrimary, cachedStarRoles)
+      ? buildPrimaryStarsHeader(recsForPrimary, starRoles())
       : null;
 
   const edsmMapSupplementForViewingSystem =
@@ -252,7 +235,7 @@ export function buildSnapshot(
 
   const footScannedEntries = bootLoading
     ? []
-    : perfTime("snap.footCatalog", () => ownFootEntriesNewestFirst(projectRoot));
+    : perfTime("snap.footCatalog", () => ownFindsNewestFirst(store, projectRoot));
 
   const notableBodies = bootLoading
     ? []
@@ -290,7 +273,7 @@ export function buildSnapshot(
     mode: bindHost === "0.0.0.0" ? "server" : "client",
     bindHost,
     port,
-    lanUrls,
+    lanLinks,
     commanderName: store.commanderName,
     currentSystem: store.currentSystem,
     currentSystemAddress: store.currentSystemAddress,
@@ -318,7 +301,7 @@ export function buildSnapshot(
     organicPendingSampleCount,
     organicPendingLines,
     fssAllBodiesFoundNoBio,
-    includeBacteriumInSearch: store.includeBacteriumInSearch,
+    exoFilter: store.exoFilter,
     hudPrefs: store.hudPrefs,
     trackedAchievement: bootLoading ? null : trackedAchievementForSnapshot(store, bodies),
     sessionLog,
@@ -332,12 +315,10 @@ export function buildSnapshot(
       sent: store.eddnUploadSent,
       failed: store.eddnUploadFailed,
     },
-    // Greyed out while the service can't be used (edexoApiAvailable): "coming soon" before it was live, "not answering"
-    // since (live); shown off, the stored switch kept.
+    // Greyed out while the service is not answering (edexoApiAvailable): shown off, the stored switch kept.
     edexoApiUpload: {
       enabled: store.edexoApiUploadEnabled && edexoApiAvailable(),
-      comingSoon: !edexoApiAvailable(),
-      live: edexoApiLive(),
+      down: !edexoApiAvailable(),
       switchOn: store.edexoApiUploadEnabled,
       sent: store.edexoApiUploadSent,
       failed: store.edexoApiUploadFailed,
@@ -346,9 +327,9 @@ export function buildSnapshot(
     // Where look-ups go now (owner 2026-12-10: "Lookups should show EDEXO-API"; lookupPolicy.ts).
     lookups: {
       primary: edexoApiFirst() ? "edexo-api" : "spansh",
-      backup: store.lookupBackupEnabled,
       local: ownerLocalEdexoApiUp(),
       mode: store.lookupMode,
+      edsm: store.edsmLookupsEnabled,
       ...(edexoApiAvailable() ? { fronts: { ...currentFronts() } } : {}),
     },
     // Once per update, only while both sendings are off (owner 2026-12-10).
@@ -379,7 +360,6 @@ export function buildSnapshot(
     ),
     explorationDssScanCount: exploreBreakdown.dssScanCount,
     explorationDssValueCredits: exploreBreakdown.dssValueCredits,
-    dssMappedPlanetaryBodyCount: exploreBreakdown.dssScanCount,
     notableBodies,
     exoMapTierPlusMinCr: store.exoMapTierPlusMinCr,
     exoMapTierPlusPlusMinCr: store.exoMapTierPlusPlusMinCr,
@@ -388,25 +368,26 @@ export function buildSnapshot(
     systemMap,
     footScannedEntries,
     uiAutoSelectBodyKey,
+    uiAutoSelectByHand: uiAutoSelectBodyKey != null && store.pendingUiAutoSelectByHand,
+    uiBodyOrder: bootLoading ? [] : store.uiBodyOrder,
     uiSelectedBodyKey: bootLoading ? null : store.uiSelectedBodyKey,
     exoOverlayFocusBodyKey,
     exoOverlayFocusBody,
     statusDestination: bootLoading ? null : store.statusDestination,
+    targetLeads: store.targetLeads,
     hudReadDistance: !bootLoading && hudReadDistance(store),
     jumpTarget: bootLoading ? null : withFirstFootfall(store.nextJumpTarget(), store),
     hyperspaceJump: bootLoading ? null : hyperspaceJumpView(store),
     boxelCopied: store.boxelCopied,
     boxelsRevision: store.boxelsRevision,
+    ...(ownerToolsOn(getProjectRoot()) ? { ownerTools: true as const, photoMode: store.photoMode } : {}),
     focusedSystemUndiscovered:
       !bootLoading && focusAddr != null && store.commanderDiscoveredSystem(focusAddr) === true,
     remainingJumpsInRoute: bootLoading ? null : store.remainingJumpsInRoute,
     navRouteUnsaved: !bootLoading && store.navRouteUnsaved,
-    liveShipFuelRange: bootLoading ? null : buildLiveShipFuelRangeDTO(store, cachedStarRoles!),
-    footTravelOdometerEnabled: store.footTravelOdometerEnabled,
+    liveShipFuelRange: bootLoading ? null : buildLiveShipFuelRangeDTO(store, starRoles()),
     photoStamp: store.photoStamp,
     systemCardChips: store.systemCardChips,
-    footTravelOdometerTracking: bootLoading ? false : store.footTravelOdometerTracking,
-    footTravelDistanceMeters: bootLoading ? 0 : store.footTravelDistanceMeters,
     exoOrganicOverlay: bootLoading ? null : buildExoOrganicOverlayDto(store, getCachedPrices()),
     /*
       The radar rides on the snapshot separately from the sample session.

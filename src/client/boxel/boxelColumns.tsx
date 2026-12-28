@@ -7,9 +7,11 @@ import type { BoxelTableRowDTO, SavedBoxelDTO } from "@shared/boxel";
 import { AGE_PATH_TEXT } from "@shared/systemDice";
 import { scoopMark } from "@shared/predictedStarWords";
 import { planetOddsWords } from "@shared/planetOdds";
+import { biologyTitle, HOLDS_LIKELIER, holdsBand, holdsOdds, holdsPct, TECTONICAS_NAMED, worldsTitle, type HoldKey, type SystemHolds } from "@shared/systemHolds";
 import { ageClassLine } from "@shared/systemAgeClass";
 import { heliumRichWords } from "@shared/heliumRich";
 import { CopySystemButton } from "../CopySystemButton";
+import { ShowOnMapButton } from "../ShowOnMapButton";
 import { Tooltip } from "../ui/Tooltip";
 import type { Column } from "../ui/DataTable";
 import { NOTABLE_SHORT } from "../boxelFilter";
@@ -20,6 +22,7 @@ import {
   NOTABLE_LABEL,
   oddsText,
   OTHER_STARS_SHOWN,
+  predictedClassText,
   predictedStarLabel,
 } from "./boxelLabels";
 import { Done } from "../ui/glyphs";
@@ -30,18 +33,23 @@ const BOXEL_ROWS = 100_000;
 
 export function boxelColumns({
   byId,
+  orders,
   order,
   knownMax,
   openRow,
   patch,
   setCutAsk,
+  closePopup,
 }: {
   byId: Map<string, SavedBoxelDTO>;
+  /** The stops of the boxels flown in the shortest order, as the table answered them. */
+  orders: ReadonlyMap<string, NonNullable<SavedBoxelDTO["order"]>>;
   order: Map<string, number>;
   knownMax: Map<string, number>;
   openRow: (r: BoxelTableRowDTO) => void;
   patch: (id: string, body: Record<string, unknown>) => Promise<unknown>;
   setCutAsk: (ask: { id: string; n: number }) => void;
+  closePopup?: () => void;
 }): Column<BoxelTableRowDTO>[] {
   /*
     A boxel flown in the shortest order (owner, 2026-12-04: "instead of printing the order under the filter, it should
@@ -50,8 +58,9 @@ export function boxelColumns({
   */
   const stops = new Map<string, Map<number, { rank: number; ly: number | null; predicted: boolean }>>();
   for (const b of byId.values()) {
-    if (!b.shortest || !b.order?.length) continue;
-    stops.set(b.id, new Map(b.order.map((o, rank) => [o.n, { rank, ly: o.ly, predicted: !!o.predicted }])));
+    const left = b.shortest ? orders.get(b.id) : undefined;
+    if (!left?.length) continue;
+    stops.set(b.id, new Map(left.map((o, rank) => [o.n, { rank, ly: o.ly, predicted: !!o.predicted }])));
   }
   return [
     {
@@ -106,6 +115,7 @@ export function boxelColumns({
               </span>
             ) : null}
             <CopySystemButton system={r.name} />
+            <ShowOnMapButton system={r.name} source="From your boxels" closePopup={closePopup} />
           </span>
         ),
     },
@@ -170,12 +180,12 @@ export function boxelColumns({
       key: "main",
       label: "Main star",
       title:
-        "Flown: the arrival star as you scanned it. Not flown: its class in the galaxy index (no luminosity). ≈: recorded nowhere, the class the system's address predicts (mass code a: no class, “not scoopable” where the address says so; mass codes f to h: the likeliest type with its share — Wolf-Rayet, Herbig, black hole, O, B — and a rare one that is not the likeliest). The dot after a predicted star: green scoopable (90 % and more of such stars), a green ring likely scoopable (half and more), a purple ring likely not, purple not scoopable (under 10 %)",
+        "Flown: the arrival star as you scanned it. Not flown: its class in the galaxy index (no luminosity). ≈: recorded nowhere, the class the system's address predicts, with its digit where that is sure (F3: 0 the hottest, 9 the coolest; mass code a: no class, “not scoopable” where the address says so; mass codes f to h: the likeliest type with its share — Wolf-Rayet, Herbig, black hole, O, B — and a rare one that is not the likeliest). The dot after a predicted star: green scoopable (90 % and more of such stars), a green ring likely scoopable (half and more), a purple ring likely not, purple not scoopable (under 10 %)",
       // The CSV: a prediction with odds lists them ("≈ Wolf-Rayet (WO) 61 %, B 20 %, …").
       value: (r) =>
         r.mainStar ??
         (r.predictedStar
-          ? `≈ ${r.predictedStar.noScoop ? "not scoopable" : r.predictedStar.odds?.length ? oddsText(r.predictedStar) : (r.predictedStar.stage ?? r.predictedStar.cls)}${r.predictedStar.noScoop || !scoopMark(r.predictedStar) ? "" : ` · ${scoopMark(r.predictedStar)!.text}`}`
+          ? `≈ ${r.predictedStar.noScoop ? "not scoopable" : r.predictedStar.odds?.length ? oddsText(r.predictedStar) : (r.predictedStar.stage ?? predictedClassText(r.predictedStar))}${r.predictedStar.noScoop || !scoopMark(r.predictedStar) ? "" : ` · ${scoopMark(r.predictedStar)!.text}`}`
           : null),
       sortValue: mainStarSortKey,
       render: (r) => {
@@ -273,7 +283,7 @@ export function boxelColumns({
         r.bodies?.total ??
         r.bodies?.scanned ??
         (r.planetOdds || r.heliumRich
-          ? [r.planetOdds ? planetOddsWords(r.planetOdds).csv : null, r.heliumRich ? heliumRichWords(r.heliumRich).csv : null]
+          ? [r.planetOdds ? planetOddsWords(r.planetOdds, r.holds).csv : null, r.heliumRich ? heliumRichWords(r.heliumRich).csv : null]
               .filter(Boolean)
               .join(" · ")
           : null),
@@ -281,7 +291,7 @@ export function boxelColumns({
       render: (r) =>
         !r.bodies ? (
           <>
-            {r.planetOdds ? <PlanetOddsCell odds={r.planetOdds} /> : r.heliumRich ? null : <span className="dim">—</span>}
+            {r.planetOdds ? <PlanetOddsCell odds={r.planetOdds} holds={r.holds} /> : r.heliumRich ? null : <span className="dim">—</span>}
             {r.heliumRich ? <HeliumRichMark h={r.heliumRich} /> : null}
           </>
         ) : r.bodies.scanned == null ? (
@@ -299,8 +309,8 @@ export function boxelColumns({
       key: "notable",
       label: "Notable",
       title:
-        "Earth-like, water and ammonia worlds, other terraformables, Helium gas giants (the exact class) and green gas giants. Green and Helium gas giants only from your journals: the galaxy index has no gas giants of those classes",
-      value: (r) => (r.notables.length ? r.notables.reduce((t, x) => t + (x.n ?? 1), 0) : null),
+        "Earth-like, water and ammonia worlds, other terraformables, Helium gas giants (the exact class) and green gas giants. Green and Helium gas giants only from your journals: the galaxy index has no gas giants of those classes. ≈: nobody has scanned it, how often a system like it holds an Earth-like, water or ammonia world",
+      value: (r) => (r.notables.length ? r.notables.reduce((t, x) => t + (x.n ?? 1), 0) : worldsShown(r) ? r.holds!.valuable : null),
       render: (r) =>
         r.notables.length ? (
           <span
@@ -313,6 +323,8 @@ export function boxelColumns({
               </span>
             ))}
           </span>
+        ) : worldsShown(r) ? (
+          <HoldsCell holds={r.holds!} k="valuable" title={worldsTitle(r.holds!)} />
         ) : (
           <span className="dim">—</span>
         ),
@@ -321,7 +333,7 @@ export function boxelColumns({
       key: "bio",
       label: "Biology",
       title:
-        "Flown: biology signals you saw and the species you logged, with what EDSM and Spansh recorded. Not flown: the galaxy index's records. ≈: nothing recorded, how often a system on the same age path (its address says which) holds biology",
+        "Flown: biology signals you saw and the species you logged, with what EDSM and Spansh recorded. Not flown: the galaxy index's records. ≈: nothing recorded, how often a system like it holds biology: by its main star, the boxel's metallicity and its dice, with Stratum Tectonicas (Tec) named where one such system in ten or more holds it",
       value: (r) =>
         r.bio?.seen || r.bio?.species.length
           ? r.bio.species.length * 1000 + (r.bio.signals ?? 1)
@@ -331,7 +343,7 @@ export function boxelColumns({
               ? 0
               : null,
       render: (r) => {
-        if (r.bioOdds && !r.bio?.seen && !r.bio?.species.length) return <BioOddsCell odds={r.bioOdds} />;
+        if (r.bioOdds && !r.bio?.seen && !r.bio?.species.length) return <BioOddsCell odds={r.bioOdds} holds={r.holds} />;
         if (!r.bio) return <span className="dim">—</span>;
         const signals = r.bio.signals ? `${r.bio.signals} signal${r.bio.signals === 1 ? "" : "s"}` : "";
         if (r.bio.species.length)
@@ -407,15 +419,15 @@ const THIRD_LABEL: Record<NonNullable<NonNullable<BoxelTableRowDTO["bioOdds"]>["
   heavy: "heaviest third",
 };
 
-const PATH_LABEL: Record<NonNullable<BoxelTableRowDTO["bioOdds"]>["path"], string> = {
+const PATH_LABEL: Record<NonNullable<NonNullable<BoxelTableRowDTO["bioOdds"]>["path"]>, string> = {
   A: "a system whose age comes from the boxel's window",
   young: "a young system",
   old: "an old system",
 };
 
 /** "≈ 10 · GG 38 %" for a system nobody has scanned: what systems with its dice hold (shared/planetOdds.ts). */
-function PlanetOddsCell({ odds }: { odds: NonNullable<BoxelTableRowDTO["planetOdds"]> }) {
-  const w = planetOddsWords(odds);
+function PlanetOddsCell({ odds, holds }: { odds: NonNullable<BoxelTableRowDTO["planetOdds"]>; holds?: BoxelTableRowDTO["holds"] }) {
+  const w = planetOddsWords(odds, holds);
   return (
     <span className="boxel-from-index boxel-planet-odds" title={w.title}>
       {w.bodies}{" "}
@@ -434,21 +446,33 @@ function HeliumRichMark({ h }: { h: NonNullable<BoxelTableRowDTO["heliumRich"]> 
   );
 }
 
-/** "≈ 5 %" for a system nobody has recorded biology in: the share of systems on its age path that hold some. */
-function BioOddsCell({ odds }: { odds: NonNullable<BoxelTableRowDTO["bioOdds"]> }) {
-  const pct = (x: number) => `${(x * 100).toFixed(x < 0.1 ? 1 : 0)} %`;
-  const ratio = odds.average > 0 ? odds.chance / odds.average : 1;
-  const star = odds.third ? `, its arrival star born among the ${THIRD_LABEL[odds.third]} of its mass code` : "";
-  const title =
-    `Nothing recorded here. By its address it is ${PATH_LABEL[odds.path]}${star}: ${pct(odds.chance)} of such systems hold a body with biology, ` +
-    `against ${pct(odds.average)} for every system of this mass code (Spansh's galaxy dump).` +
-    (odds.boxel
-      ? ` Sharpened by ${odds.boxel.systems} system${odds.boxel.systems === 1 ? "" : "s"} of this boxel you scanned whole: boxels hold biology alike (${odds.boxel.change >= 0 ? "+" : "−"}${(Math.abs(odds.boxel.change) * 100).toFixed(1)} points).`
-      : "") +
-    (odds.age ? ` ${ageClassLine(odds.age)}` : "");
+/** Nobody has scanned it: the chance of a valuable world stands in the Notable column. */
+const worldsShown = (r: BoxelTableRowDTO) => !!r.holds && !r.flown && !r.bodies;
+
+/** "≈ 14 %": how often a system like it holds such a world, marked where it is likelier than the mass code's average. */
+function HoldsCell({ holds, k, title }: { holds: SystemHolds; k: HoldKey; title: string }) {
   return (
-    <span className={`boxel-from-index${ratio >= 1.3 ? " boxel-bio-likelier" : ""}`} title={title}>
-      ≈ {pct(odds.chance)}
+    <span className={`boxel-from-index${holdsBand(holds, k) === "high" ? " boxel-bio-likelier" : ""}`} title={`${title}${holds.age ? `\n${ageClassLine(holds.age)}` : ""}`}>
+      {holdsOdds(holds[k])}
+    </span>
+  );
+}
+
+/** "≈ 32 %" for a system nobody has recorded biology in: the share of systems like it that hold some, and Stratum Tectonicas where that is likely. */
+function BioOddsCell({ odds, holds }: { odds: NonNullable<BoxelTableRowDTO["bioOdds"]>; holds?: SystemHolds }) {
+  const ratio = odds.average > 0 ? odds.chance / odds.average : 1;
+  const star = odds.third ? `, its star born among the ${THIRD_LABEL[odds.third]} of its mass code` : "";
+  const title =
+    `Nothing recorded here. ${holds ? biologyTitle({ ...holds, bio: odds.chance }) : `${holdsPct(odds.chance)} of systems like it hold a body with biology.`}` +
+    (odds.path ? `\nIts dice: ${PATH_LABEL[odds.path]}${star}.` : "") +
+    (odds.boxel
+      ? `\nSharpened by ${odds.boxel.systems} system${odds.boxel.systems === 1 ? "" : "s"} of this boxel you scanned whole: boxels hold biology alike (${odds.boxel.change >= 0 ? "+" : "−"}${(Math.abs(odds.boxel.change) * 100).toFixed(1)} points).`
+      : "") +
+    (odds.age ? `\n${ageClassLine(odds.age)}` : "");
+  return (
+    <span className={`boxel-from-index${ratio >= HOLDS_LIKELIER ? " boxel-bio-likelier" : ""}`} title={title}>
+      {holdsOdds(odds.chance)}
+      {holds && holds.tectonicas >= TECTONICAS_NAMED ? <span className="boxel-tectonicas"> Tec {holdsPct(holds.tectonicas)}</span> : null}
     </span>
   );
 }

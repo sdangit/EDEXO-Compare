@@ -9,11 +9,10 @@ import { ExomasteryHabitatDetailInner } from "./exomasteryHabitatDetailInner";
 import { formatPressurePill } from "./planetDisplayUtils";
 import { TemperatureLabel } from "./TemperatureLabel";
 import { Dialog } from "./ui/Dialog";
-import type { EncyclopediaExomasteryPlanetsResponseDTO, FootScannedEntry, SpeciesEntry } from "@shared/types";
+import type { EncyclopediaExomasteryPlanetsResponseDTO, OwnFindEntry, SpeciesEntry } from "@shared/types";
 import { useState } from "react";
 
 export function ExomasteryPlanetsBody({ data }: { data: EncyclopediaExomasteryPlanetsResponseDTO }) {
-  const isProfile = data.source === "profile";
   const fb = data.focusBody;
   const [distKey, setDistKey] = useState<string | null>(null);
   return (
@@ -66,18 +65,9 @@ export function ExomasteryPlanetsBody({ data }: { data: EncyclopediaExomasteryPl
         </section>
       ) : null}
       <p className="dim tiny" style={{ margin: "0 0 0.5rem" }}>
-        {isProfile ? (
-          <>
-            Each card: field name, then <strong>Typical</strong> (μ), <strong>Mode</strong>, and{" "}
-            <strong>Deviation</strong> (mode vs mean). Click <strong>Mode</strong> for chart: feeder min–max
-            and mode only; dashed line = this BODY when in range. Hover card for sample counts.
-          </>
-        ) : (
-          <>
-            Each card: profile field vs feeder sample dispersion. Click <strong>Mode</strong> for cohort
-            min–max chart when numeric. Full tooltip on hover.
-          </>
-        )}
+        Each card: field name, then <strong>Typical</strong> (μ), <strong>Mode</strong>, and{" "}
+        <strong>Deviation</strong> (mode vs mean). Click <strong>Mode</strong> for chart: feeder min–max and mode
+        only; dashed line = this BODY when in range. Hover card for sample counts.
       </p>
       <div className="encyclopedia-exomastery-scroll">
         {data.planets.map((p) => {
@@ -160,7 +150,7 @@ export function FoundSpeciesPopup({
   onClose,
 }: {
   entry: SpeciesEntry;
-  hits: FootScannedEntry[];
+  hits: OwnFindEntry[];
   onClose: () => void;
 }) {
   return (
@@ -175,7 +165,7 @@ export function FoundSpeciesPopup({
     >
       <div className="modal-body encyclopedia-found-body">
         {hits.length === 0 ? (
-          <p className="dim">No matching rows in your foot catalog yet.</p>
+          <p className="dim">You have not found it yet, on foot or with the composition scanner.</p>
         ) : (
           <ul className="encyclopedia-found-list">
             {hits.map((f) => (
@@ -191,7 +181,7 @@ export function FoundSpeciesPopup({
                 <dl className="encyclopedia-found-facts">
                   <div>
                     <dt>Planet class</dt>
-                    <dd>{f.planetClass}</dd>
+                    <dd>{f.planetClass || "—"}</dd>
                   </div>
                   <div>
                     <dt>Atmosphere</dt>
@@ -202,7 +192,7 @@ export function FoundSpeciesPopup({
                     <dd title="The journal's surface temperature when recorded, the catalogue's estimated band dimmed beside it. Same as the body tab (Kelvin here).">
                       <TemperatureLabel
                         journalK={f.surfaceTemperatureK != null ? f.surfaceTemperatureK : null}
-                        est={{ minK: f.tempBandMinK, maxK: f.tempBandMaxK, midK: f.tempMidK }}
+                        est={f.tempBandMinK != null && f.tempBandMaxK != null && f.tempMidK != null ? { minK: f.tempBandMinK, maxK: f.tempBandMaxK, midK: f.tempMidK } : null}
                         unit="K"
                       />
                     </dd>
@@ -212,7 +202,7 @@ export function FoundSpeciesPopup({
                     <dd
                       title={
                         f.surfacePressure != null
-                          ? "Journal SurfacePressure from foot catalog: large values treated as pascals when showing atm (same rule as main UI)."
+                          ? "Journal SurfacePressure: large values treated as pascals when showing atm (same rule as main UI)."
                           : undefined
                       }
                     >

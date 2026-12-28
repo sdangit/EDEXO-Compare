@@ -12,6 +12,10 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
+const { HUD_PATH_BY_SECTION, HUD_SECTION_BY_PATH } = require("../electron/hudGeometry.cjs") as {
+  HUD_PATH_BY_SECTION: Record<string, string>;
+  HUD_SECTION_BY_PATH: Record<string, string>;
+};
 const hw = require("../electron/hudWindows.cjs") as {
   createHudWindows: (deps: unknown) => Huds;
   hudPathFrom: (o: unknown, fallback?: string) => string;
@@ -296,6 +300,21 @@ describe("the stack", () => {
     expect(huds.paths()[0]).toBe("/p1.html");
   });
 
+  it("has room for every HUD at once, and brings them all back (the 10th closed the oldest without a word)", async () => {
+    const all = Object.keys(HUD_SECTION_BY_PATH);
+    const huds = make();
+    for (const p of all) await huds.request(p, 404, 100, null, "open");
+    expect(huds.paths()).toEqual(all);
+    // The merged page beside them takes nobody's place either.
+    await huds.request("/hud-overlay.html", 404, 100, null, "open");
+    expect(huds.paths()).toEqual([...all, "/hud-overlay.html"]);
+    expect(JSON.parse(readFileSync(layoutFile, "utf8")).open).toHaveLength(all.length + 1);
+    const next = make();
+    next.loadLayout();
+    await next.restore(null);
+    expect(next.count()).toBe(all.length + 1);
+  });
+
   it("answers 'not ready' before the server is up, and drops a page that will not load", async () => {
     runtime = null;
     const huds = make();
@@ -414,6 +433,16 @@ describe("hiding and showing (the hotkey)", () => {
     huds.toggleVisibility(true);
   });
 
+  it("opens only the HUD picked when all were closed while the game is away, not the last set with it", async () => {
+    const huds = make();
+    await huds.request("/fss-scan-overlay.html", 404, 330, null, "open");
+    huds.close("/fss-scan-overlay.html");
+    huds.setGameAway(true);
+    await huds.request("/jump-overlay.html", 404, 330, null, "toggle");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(huds.paths()).toEqual(["/jump-overlay.html"]);
+  });
+
   it("un-hides when the commander asks for a HUD from the picker", async () => {
     const huds = make();
     huds.toggleVisibility(true);
@@ -449,6 +478,32 @@ describe("back on top when the game comes to the front (plan 2.1, Fable C10)", (
     const hidden = [a!.raised, b!.raised];
     huds.raiseVisible();
     expect([a!.raised, b!.raised]).toEqual(hidden);
+  });
+
+  it("asks for the top again every 15 s while a HUD shows: a game coming to the front pushes it down unsaid", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const huds = make();
+      await huds.request("/fss-scan-overlay.html", 404, 120, null, "open");
+      await huds.request("/distance-overlay.html", 404, 330, null, "open");
+      const [a, b] = live();
+      for (const w of [a, b]) w!.paint();
+      const before = [a!.raised, b!.raised];
+      vi.advanceTimersByTime(30_000);
+      expect([a!.raised - before[0]!, b!.raised - before[1]!]).toEqual([2, 2]);
+      huds.toggleVisibility(true);
+      const hidden = [a!.raised, b!.raised];
+      vi.advanceTimersByTime(60_000);
+      expect([a!.raised, b!.raised]).toEqual(hidden);
+      expect(a!.visible).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      huds.toggleVisibility(false);
+      const shown = a!.raised;
+      vi.advanceTimersByTime(15_000);
+      expect(a!.raised).toBe(shown + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -1006,6 +1061,23 @@ describe("chaining HUDs while placing", () => {
     expect(huds.paths().some((p) => p.includes("g="))).toBe(false);
     huds.setMoveMode(false);
     void mid;
+  });
+
+  it("joins HUDs the saved order does not name in the HUD's own order", async () => {
+    const own = Object.keys(HUD_PATH_BY_SECTION).filter((s) => s === "jump" || s === "fss");
+    // Whichever of the two stands on top.
+    for (const paths of [own, [...own].reverse()].map((l) => l.map((s) => HUD_PATH_BY_SECTION[s]!))) {
+      const huds = make();
+      for (const p of paths) await huds.request(p, 404, 200, null, "open");
+      huds.setLayout({ freeOn: true, order: [] });
+      huds.setMoveMode(true);
+      await settle();
+      huds.relayout();
+      const [top] = live().filter((w) => w.visible).sort((x, y) => x.bounds.y - y.bounds.y);
+      expect((await huds.chainFromPage(top, "below")).path).toBe(`/hud-overlay.html?s=${own.join(",")}&g=1`);
+      huds.setMoveMode(false);
+      huds.destroyAll();
+    }
   });
 
   it("offers nothing outside placing, nor for HUDs far apart", async () => {

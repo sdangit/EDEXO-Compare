@@ -13,12 +13,11 @@ import {
   syncTripLineCompletions,
   type TripPlanSnapshot,
 } from "../../../../shared/colonize/tripPlanProgress";
-import type { DepotSnapshot, LiveDockedInfo } from "../../../../shared/colonize/types";
+import type { CheckoutRoutingMode, DepotSnapshot, LiveDockedInfo } from "../../../../shared/colonize/types";
 import type { WingMember } from "../../../../shared/colonize/wingManifest";
 import type { PlannerInputs } from "./useDeferredPlannerInputs";
 
 export type LogisticsPlanArgs = {
-  isActive: boolean;
   /** Already deferred — see useDeferredPlannerInputs. */
   deferred: PlannerInputs;
   listingsReady: boolean;
@@ -38,6 +37,8 @@ export type LogisticsPlanArgs = {
   stationKind: StationKindFilter;
   excludeFleetCarriers: boolean;
   maxDistanceLy: number | null;
+  /** The Haul plan's Order list. */
+  order: CheckoutRoutingMode;
   constructionSiteSystems: string[];
   /** Bump to re-read the pinned trip snapshot after Spansh / buy-index writes. */
   buyIndexRefreshToken: number;
@@ -49,8 +50,6 @@ export type LogisticsPlanState = {
   /** What the trips render from: the live plan, or the pinned snapshot when the live one is empty. */
   displayPlan: LogisticsPlan | null;
   completedLineIds: Set<string>;
-  /** Commodity ids the current trips already buy — used to mark buy cards as planned. */
-  tripMaterialIds: Set<string>;
 };
 
 /*
@@ -66,10 +65,9 @@ export function adoptSavedPlanOnNextMount(): void {
 
 /**
  * Builds the haul plan, keeps the pinned snapshot that survives a momentarily empty rebuild, and
- * owns the per-line "done" ticks.
+ * owns the per-line "done" marks.
  */
 export function useLogisticsPlan({
-  isActive,
   deferred,
   listingsReady,
   systemCoords,
@@ -87,6 +85,7 @@ export function useLogisticsPlan({
   stationKind,
   excludeFleetCarriers,
   maxDistanceLy,
+  order,
   constructionSiteSystems,
   buyIndexRefreshToken,
 }: LogisticsPlanArgs): LogisticsPlanState {
@@ -147,6 +146,8 @@ export function useLogisticsPlan({
           .flatMap((m) => m.claims.map((c) => `${c.commodityId}:${c.tons}:${c.targetDepotMarketId ?? ""}`))
           .sort()
           .join(",")}`,
+        // Only when it is not the usual one: a plan saved before the order counted keeps its key, and its ticks.
+        ...(order === "fewest_stops" ? [] : [`order:${order}`]),
       ].join("|"),
     [
       minLandingPad,
@@ -156,6 +157,7 @@ export function useLogisticsPlan({
       maxDistanceLy,
       bannedStations,
       wing,
+      order,
     ],
   );
 
@@ -165,7 +167,7 @@ export function useLogisticsPlan({
   }, [activeDepots, effectiveCapacity, checkoutsSig, planConstraintsSig]);
 
   const plan = useMemo(() => {
-    if (!isActive || !activeDepots?.length || !coordsReady) return null;
+    if (!activeDepots?.length || !coordsReady) return null;
     return buildLogisticsPlan({
       checkouts: deferred.checkouts,
       buyListings: listingsReady ? deferred.buyListings : undefined,
@@ -185,12 +187,12 @@ export function useLogisticsPlan({
       stationKind,
       excludeFleetCarriers,
       maxDistanceLy,
+      order,
       systemDistanceLy: deferred.systemDistanceLy,
       constructionDistanceSystems: constructionSiteSystems,
       systemCoords,
     });
   }, [
-    isActive,
     coordsReady,
     systemCoords,
     activeDepots,
@@ -209,6 +211,7 @@ export function useLogisticsPlan({
     stationKind,
     excludeFleetCarriers,
     maxDistanceLy,
+    order,
   ]);
 
   const displayPlan = useMemo(
@@ -229,7 +232,6 @@ export function useLogisticsPlan({
         { ...tripSnapshot, plan: displayPlan },
         activeDepots,
         deferred.cargoByKey,
-        tripSnapshot.manualCompletedLineIds,
       ),
     );
   }, [tripSnapshot, activeDepots, deferred.cargoByKey, displayPlan]);
@@ -264,17 +266,5 @@ export function useLogisticsPlan({
   }, [planRefreshKey, plan, activeDepots]);
 
 
-  const tripMaterialIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!displayPlan?.trips.length) return ids;
-    for (const trip of displayPlan.trips) {
-      for (const stop of trip.stops) {
-        if (stop.kind !== "buy") continue;
-        for (const b of stop.buys) ids.add(b.commodityId);
-      }
-    }
-    return ids;
-  }, [displayPlan]);
-
-  return { plan, displayPlan, completedLineIds, tripMaterialIds };
+  return { plan, displayPlan, completedLineIds };
 }

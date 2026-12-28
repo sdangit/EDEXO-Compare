@@ -23,7 +23,7 @@
 import { createHash } from "node:crypto";
 import type { BioIndex, BioIndexSystem } from "./bioIndex.js";
 import { loadBioIndex } from "./bioIndex.js";
-import { getCachedPriceIndex, getCachedSpeciesDatabase } from "./snapshot.js";
+import { getCachedPrices, getCachedSpeciesDatabase } from "./speciesDb.js";
 import { lookupPrice } from "./priceList.js";
 import { sectorCellFromCoords, sectorCellKey } from "../shared/sectorName.js";
 import type {
@@ -32,9 +32,7 @@ import type {
   GalaxyValueQueryDTO,
   GalaxyValueSearchDTO,
 } from "../shared/types.js";
-
-/** First-footfall multiplier, for display beside the base price. */
-const FIRST_FOOTFALL = 5;
+import { FIRST_FOOTFALL_FACTOR } from "../shared/gameLimits.js";
 
 export interface GalaxyValueQuery extends GalaxyValueQueryDTO {
   /** Measure distance from here; without it, results are ordered by value. */
@@ -48,7 +46,7 @@ function pricedSpecies(
   index: BioIndex,
 ): Map<string, { price: number; displayName: string; genusDir: string }> {
   const db = getCachedSpeciesDatabase();
-  const prices = getCachedPriceIndex();
+  const prices = getCachedPrices();
   const byId = new Map(db.species.map((e) => [e.id, e]));
   const out = new Map<string, { price: number; displayName: string; genusDir: string }>();
   for (const id of index.species) {
@@ -127,7 +125,7 @@ const SPREAD_CELLS = 500;
  * **12 x 6 pixels** on a 1,441-pixel-wide galaxy. He saw them and asked what the line of diamonds
  * was, which is the correct reaction to a distribution collapsed onto one point.
  *
- * So the map gets a second, spatial sample: the dearest system in each sector cell that matched,
+ * So the map gets a second, spatial sample: the system with the most species in each sector cell that matched,
  * over the whole galaxy. One per cell rather than the top N overall, because the top N overall
  * would cluster in whichever corner happens to be richest and tell the same kind of lie in a
  * different place.
@@ -238,7 +236,7 @@ export function galaxyValueSearch(query: GalaxyValueQuery): GalaxyValueSearchDTO
               speciesId: id,
               displayName: p.displayName,
               baseCr: p.price,
-              firstFootfallCr: p.price * FIRST_FOOTFALL,
+              firstFootfallCr: p.price * FIRST_FOOTFALL_FACTOR,
             }
           : null;
       })
@@ -255,10 +253,9 @@ export function galaxyValueSearch(query: GalaxyValueQuery): GalaxyValueSearchDTO
       regionId: s.regionId,
       distanceLy: d,
       species: matched,
-      bestCr: matched[0]!.baseCr,
       totalKnownSpecies: s.species.length,
       systemCr: total,
-      systemFirstFootfallCr: total * FIRST_FOOTFALL,
+      systemFirstFootfallCr: total * FIRST_FOOTFALL_FACTOR,
       tiers: s.tiers,
       bodyCount: s.bodyCount,
     };
@@ -344,7 +341,6 @@ export function galaxySpeciesCatalogue(): GalaxySpeciesCatalogueDTO {
   return catalogue;
 }
 
-/** Test seam. */
 /**
  * Every system's recorded value at 1× (owner 2026-09-28: the index is other commanders' records, so
  * first footfall is mostly gone there), in units of 100,000 CR, saturating at 65,535 (6.5 bn).
@@ -397,7 +393,7 @@ export function galaxySystemSpecies(
 const priceSignatures = new WeakMap<object, WeakMap<object, string>>();
 export function galaxyPriceSignature(): string {
   const db = getCachedSpeciesDatabase();
-  const prices = getCachedPriceIndex();
+  const prices = getCachedPrices();
   let byPrices = priceSignatures.get(db);
   if (!byPrices) priceSignatures.set(db, (byPrices = new WeakMap()));
   let sig = byPrices.get(prices);

@@ -1,16 +1,18 @@
+import { chanceTone } from "@shared/chanceTone";
 import { achievementMarkTitle, codexFirstTitle, codexMarkTitle, rareColourOf, rareColourTitle } from "./codexMark";
 import { useState, type ReactNode } from "react";
 import { Flag } from "lucide-react";
 import type { BodyComputed, PlanetScan } from "@shared/types";
-import { settledMultiplier } from "@shared/footfallValue";
+import { byChance } from "@shared/candidateOrder";
 import {
   candidateMorphColorShortLabel,
   candidateMorphColorShortLabelForHosts,
   speciesHasColourVariants,
 } from "@shared/candidateSpawnHints";
 import { infoGatherReasons } from "@shared/infoGather";
-import { fmtCrExact, fmtCrShort } from "@shared/format";
-import { useFootfallCertainty } from "./footfallContext";
+import { PHOTO_WANTED_TITLE } from "@shared/photoPlants";
+import { fmtCrShort } from "@shared/format";
+import { useFootfallPrice } from "./footfallContext";
 import { useRowContext, type LiveRun, type RowContextValue } from "./rowContext";
 import { speciesPhotoVariant } from "./speciesPhotoVariant";
 import { heroPhotoUrlFor, predictedColourCause, titleCaseSpeciesWords } from "./speciesMatchHelpers";
@@ -54,13 +56,7 @@ export function orderRows(items: readonly Match[], ctx: RowContextValue): Match[
       const ra = a.p ? a.p.rank : 9;
       const rb = b.p ? b.p.rank : 9;
       if (ra !== rb) return ra - rb;
-      const ca = a.m.presenceProbabilityPercent ?? -1;
-      const cb = b.m.presenceProbabilityPercent ?? -1;
-      if (ca !== cb) return cb - ca;
-      const ba = a.m.chanceBeforeRecal ?? ca;
-      const bb = b.m.chanceBeforeRecal ?? cb;
-      if (ba !== bb) return bb - ba;
-      return a.i - b.i;
+      return byChance(a.m, b.m) || a.i - b.i;
     })
     .map((x) => x.m);
 }
@@ -99,10 +95,9 @@ export function SpeciesRow({
   children: ReactNode;
 }) {
   const card = usePresence(open);
-  const footfall = useFootfallCertainty();
+  const price = useFootfallPrice(m.priceCredits);
   const ctx = useRowContext();
   const prog = rowProgress(m, ctx);
-  const mult: 1 | 5 = settledMultiplier(footfall) ?? 1;
   const { genus, epithet } = splitName(m);
   // What was actually logged here beats any prediction (bug report 2026-09-26: scanning did not fix it).
   const colourRaw =
@@ -161,15 +156,6 @@ export function SpeciesRow({
   const dist = m.entry.genusMinSampleDistanceM;
   // Which photo failed, not whether one did: a later colour's photo is tried again (1.2.19 review).
   const [failedThumb, setFailedThumb] = useState<string | null>(null);
-  const priceTag = footfall === "unwalked" ? "×5" : footfall === "walked" ? "×1" : "×1 ?";
-  const priceTitle =
-    m.priceCredits == null
-      ? ""
-      : footfall === "unwalked"
-        ? `${fmtCrExact(m.priceCredits * 5)} — first footfall ×5 (list ${fmtCrExact(m.priceCredits)})`
-        : footfall === "walked"
-          ? `${fmtCrExact(m.priceCredits)} — list price; this body has been walked`
-          : `${fmtCrExact(m.priceCredits)} list; ${fmtCrExact(m.priceCredits * 5)} if you take first footfall here`;
 
   const cls = [
     "srow",
@@ -177,7 +163,7 @@ export function SpeciesRow({
     prog ? `srow--${prog.cls}` : "",
     m.unlikely ? "srow--unlikely" : "",
     m.lowChanceWhy ? "srow--low-first" : "",
-    footfall === "unwalked" ? "srow--unwalked" : "",
+    price.tone === "unwalked" ? "srow--unwalked" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -226,6 +212,11 @@ export function SpeciesRow({
           {m.codexNew && m.codexFirst ? (
             <span className="srow-tag srow-tag--codex srow-tag--codex-first" title={codexFirstTitle(m)}>
               [CODEX FIRST]
+            </span>
+          ) : null}
+          {m.photoWanted ? (
+            <span className="srow-tag srow-tag--photo" title={PHOTO_WANTED_TITLE[m.photoWanted]}>
+              [PHOTO]
             </span>
           ) : null}
           {rareColourOf(m).length ? (
@@ -362,16 +353,16 @@ export function SpeciesRow({
           ) : null}
         </span>
         <span
-          className="srow-chance"
+          className={`srow-chance chance--${chanceTone(chancePct) ?? "none"}`}
           title="Chance here: the probability this species is one of the ones actually on this body"
         >
           {chancePct != null ? `${Math.round(chancePct)}%` : "—"}
         </span>
-        <span className="srow-price" title={priceTitle}>
+        <span className="srow-price" title={price.title}>
           {m.priceCredits != null ? (
             <>
-              {fmtCrShort(m.priceCredits * mult)}
-              <span className={`price-tag price-tag--${footfall}`}>{priceTag}</span>
+              {fmtCrShort(m.priceCredits * price.mult)}
+              <span className={`price-tag price-tag--${price.tone}`}>{price.tag}</span>
             </>
           ) : (
             "—"

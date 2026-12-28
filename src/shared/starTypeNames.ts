@@ -73,18 +73,21 @@ export function starTypeLabel(t: string, subclass?: number | null): string {
 
 /**
  * A StarType short enough for a pill or a table cell: a giant as "M giant" / "A supergiant" (the Boxels screen's
- * spelling for Spansh's stars, server/boxelLookup.ts starLabel), every other type as the game writes it.
+ * spelling for Spansh's stars, server/boxelLookup.ts starLabel), Sagittarius A*'s `SupermassiveBlackHole` as "SMBH",
+ * every other type as the game writes it. (Owner 2026-12-19: a route to Sagittarius A* ended one hop short on the HUD's
+ * route strip: the 21-letter class did not fit the row, and the strip drops hops off its end until it fits.)
  */
 export function starTypeShort(t: string | null | undefined): string {
   const s = (t ?? "").trim();
+  if (/^SupermassiveBlackHole$/i.test(s)) return "SMBH";
   const g = giantParts(s);
   if (!g) return s;
   return `${g.cls} ${/supergiant/i.test(g.code) ? "supergiant" : "giant"}`;
 }
 
-/** A Stars table's class cell: "M4" for a plain star, "M4 red giant" for a giant, the type itself otherwise. */
+/** A table's star class: "M4" for a plain star, "M4 red giant" for a giant, Sagittarius A* in words, else the type itself. */
 export function starClassCell(t: string, subclass?: number | null): string {
-  if (giantParts(t)) return starTypeLabel(t, subclass);
+  if (giantParts(t) || t === "SupermassiveBlackHole") return starTypeLabel(t, subclass);
   return `${t}${subclass != null ? subclass : ""}`;
 }
 

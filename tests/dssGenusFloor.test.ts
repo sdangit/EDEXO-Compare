@@ -6,7 +6,7 @@
  * and a genus with every row demoted is the app contradicting the scanner with nothing on screen to
  * say so.
  *
- * The body here is real: Myiesue CH-L d8-10 body 45, 2026-09-22. Seven signals, seven genera named,
+ * The body here is real: Myiesai CH-L d8-10 body 45, 2026-09-22. Seven signals, seven genera named,
  * five shown. Concha and Tubus were demoted by a 190 K ceiling on a 193 K body — 1.6 % over — and
  * the commander then landed and found Concha labiata exactly where the scanner said it was.
  */
@@ -21,12 +21,12 @@ import { ownDssEvidence } from "../src/shared/genusEvidence.js";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const db = loadSpeciesDatabaseFromTree(root);
 
-/** Myiesue CH-L d8-10 body 45, straight off the commander's own scan. */
+/** Myiesai CH-L d8-10 body 45, straight off the commander's own scan. */
 const BODY = {
-  BodyName: "Myiesue CH-L d8-10 7 a",
+  BodyName: "Myiesai CH-L d8-10 7 a",
   BodyID: 45,
-  StarSystem: "Myiesue CH-L d8-10",
-  SystemAddress: 357899802443,
+  StarSystem: "Myiesai CH-L d8-10",
+  SystemAddress: 358168237899,
   PlanetClass: "Rocky body",
   Atmosphere: "thin carbon dioxide atmosphere",
   AtmosphereType: "CarbonDioxide",
@@ -46,7 +46,7 @@ const shownGenera = (scan: PlanetScan, genera: string[], signals: number | null)
     scan,
     ownDssEvidence(genera.map((g) => ({ Genus_Localised: g }) as unknown as GenusHint)),
     null,
-    { includeBacterium: true, biologicalSignals: signals },
+    { biologicalSignals: signals },
   );
   return new Set(shownSpeciesMatches(run.matches).map((m) => m.entry.displayName.split(" ")[0]!));
 };
@@ -77,7 +77,6 @@ describe("every genus the scan named", () => {
       genus for a list that argues with itself.
     */
     const run = matchDatabaseToScan(db, BODY, ownDssEvidence(hints), null, {
-      includeBacterium: true,
       biologicalSignals: 7,
     });
     const shown = shownSpeciesMatches(run.matches).filter((m) => m.entry.displayName.startsWith("Tubus "));

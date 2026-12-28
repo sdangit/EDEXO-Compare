@@ -29,12 +29,14 @@ import { journalHostObservationFromSpeciesContext } from "./journalHostObservati
 import { matchDatabaseToScan, type MatchDatabaseRun } from "./matchSpecies.js";
 import { loadSpatialCatalogue } from "./spatialCatalogue.js";
 import type { SpatialCatalogue } from "../shared/spatialGates.js";
-import { attachPresenceProbability, demoteBelowPresenceFloor, markSampledDespiteUnlikely } from "./presenceFloors.js";
+import { attachPresenceProbability, demoteBelowPresenceFloor, markSampledDespiteUnlikely, settleSampledChances } from "./presenceFloors.js";
 import { applyGenusBodySplit } from "./genusBodySplit.js";
 import { applyGenusPrior, rescueByGenusPrior, vetoUnseenGenera } from "./genusPrior.js";
 import { applyMeasuredOdds } from "./measuredOdds.js";
 import { orderConchaPair } from "./conchaOrder.js";
-import { recalibrateChances } from "./chanceRecalibration.js";
+import { recalBodyFacts, recalibrateChances } from "./chanceRecalibration.js";
+import { applyTakeoverPower } from "./takeoverPower.js";
+import { genusModelFacts } from "./genusModel.js";
 import { collectResolvedOrganicLockSpeciesIds } from "./organicLocks.js";
 import { ownGenusEvidence } from "../shared/genusEvidence.js";
 
@@ -61,7 +63,6 @@ export function candidateInputs(b: BodyExoState, store: GameStateStore): Candida
 }
 
 export interface CandidateOptions {
-  includeBacterium: boolean;
   /** The position rules' catalogue; loaded from the project when not given. */
   spatialCatalogue?: SpatialCatalogue | null;
 }
@@ -72,21 +73,18 @@ export function matchCandidates(
   inputs: CandidateInputs & { scan: PlanetScan },
   db: SpeciesDatabase,
   root: string,
-  opts: CandidateOptions,
+  opts: CandidateOptions = {},
 ): MatchDatabaseRun {
   return matchDatabaseToScan(db, inputs.scan, ownGenusEvidence(b), b.organicGenusLocks, {
-    includeBacterium: opts.includeBacterium,
     matchContext: inputs.ctx,
     spatialCatalogue: opts.spatialCatalogue === undefined ? loadSpatialCatalogue(root) : opts.spatialCatalogue,
     biologicalSignals: b.biologicalSignals,
-    signalCountAssumed: b.autoScanOnly === true,
   });
 }
 
-/**
- * Everything after the matcher that decides which rows are shown and at what chance, in order.
- * Mutates `matches` (flags and percentages) as each pass always has.
- */
+const systemCoords = (b: BodyExoState, store: GameStateStore) =>
+  store.systemPositions.get(b.systemAddress) ?? store.remoteSystems.get(b.systemAddress)?.coords ?? null;
+
 /** The fitted tables' inputs for a body (speciesSplit.ts): its scan and record, the system's stars, where it is. */
 export function splitInputsFor(
   b: BodyExoState,
@@ -98,15 +96,34 @@ export function splitInputsFor(
     scan: inputs.scan,
     rec: inputs.rec,
     stars: splitStarsFrom(systemExplorationScanIndex(store, b.systemAddress)),
-    coords: store.systemPositions.get(b.systemAddress) ?? store.remoteSystems.get(b.systemAddress)?.coords ?? null,
+    coords: systemCoords(b, store),
     signals: b.biologicalSignals ?? null,
     catalogue: loadSpatialCatalogue(root),
     root,
   };
 }
 
-/** Returns the genera the fitted tables re-split (for the rows' "why this chance"). */
-export function rankCandidates(
+/** The facts the genus model reads (genusModel.ts); null after a DSS and without a signal count, where it has no say. */
+export function genusFactsFor(
+  b: BodyExoState,
+  inputs: CandidateInputs,
+  store: GameStateStore,
+  root: string,
+): Record<string, number> | null {
+  const signals = b.biologicalSignals;
+  if (!inputs.scan || b.genusHints?.length || signals == null || !Number.isFinite(signals) || signals < 1) return null;
+  return genusModelFacts({
+    scan: inputs.scan,
+    rec: inputs.rec,
+    byId: systemExplorationScanIndex(store, b.systemAddress),
+    coords: systemCoords(b, store),
+    signals,
+    root,
+  });
+}
+
+/** The ranking model, the floors and every pass that decides which rows are shown; see {@link rankCandidates}. */
+function rankAndFloor(
   matches: SpeciesMatch[],
   b: BodyExoState,
   inputs: CandidateInputs,
@@ -116,7 +133,7 @@ export function rankCandidates(
 ): Set<string> {
   const { scan, rec, ctx, journalHost } = inputs;
   const locked = () => new Set(collectResolvedOrganicLockSpeciesIds(b.organicGenusLocks, db));
-  attachPresenceProbability(matches, b, scan, rec, journalHost, root, store, ctx.systemMainStarClass ?? null, ctx);
+  attachPresenceProbability(matches, b, scan, rec, journalHost, root, store, ctx.systemMainStarClass ?? null);
   // Which species of a genus, where the ranking model cannot tell them apart (Phase A.6).
   applyGenusBodySplit(matches, scan, ctx.regionName ?? null, root, locked());
   // After the ranking, because the floor is a rule about the ranking's own output.
@@ -150,14 +167,38 @@ export function rankCandidates(
   // Order only, after every floor: Concha labiata or renibus leads by gravity (conchaOrder.ts), unless
   // the tables have ordered Concha already.
   if (!split.has("Concha")) orderConchaPair(matches, scan);
+  return split;
+}
+
+/**
+ * Everything after the matcher that decides which rows are shown and at what chance, in order.
+ * Mutates `matches` (flags and percentages) as each pass always has.
+ * Returns the genera the fitted tables re-split (for the rows' "why this chance").
+ *
+ * Always over every species: what the commander's filter leaves out (shared/exoFilter.ts) goes after this, so it
+ * still competes for the signals and no chance depends on the filter.
+ */
+export function rankCandidates(
+  matches: SpeciesMatch[],
+  b: BodyExoState,
+  inputs: CandidateInputs,
+  store: GameStateStore,
+  db: SpeciesDatabase,
+  root: string,
+): Set<string> {
+  const { scan } = inputs;
+  const split = rankAndFloor(matches, b, inputs, store, db, root);
   markSampledDespiteUnlikely(matches, b, db);
-  // Last, on the chances as shown: the maps were fitted on them (chanceRecalibration.ts; owner, 2026-11-02 and 2026-11-26).
-  recalibrateChances(matches, !!b.genusHints?.length, root);
+  // On the chances as shown: the maps were fitted on them (chanceRecalibration.ts; owner, 2026-11-02 and 2026-11-26).
+  recalibrateChances(matches, !!b.genusHints?.length, root, recalBodyFacts(scan, b.biologicalSignals));
   /*
     Before a DSS too, one genus's species add up to at most 100 % (review 2026-11-10 A6: Tussock read 174.7 % on a
     7-signal body). After the map, so the floors and the fitted map see the numbers they were measured on.
   */
   if (!b.genusHints?.length) capGenusTotals(matches);
+  // Each genus's chance on this body, against the other candidates for its signals (genusModel.ts, takeoverPower.ts).
+  applyTakeoverPower(matches, b, genusFactsFor(b, inputs, store, root), db, root);
+  settleSampledChances(matches, b, db);
   return split;
 }
 
@@ -202,7 +243,7 @@ export function runCandidatePipeline(
   store: GameStateStore,
   db: SpeciesDatabase,
   root: string,
-  opts: CandidateOptions,
+  opts: CandidateOptions = {},
 ): CandidateRun | null {
   const inputs = candidateInputs(b, store);
   if (!inputs.scan?.PlanetClass?.trim()) return null;

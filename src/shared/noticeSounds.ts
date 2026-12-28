@@ -1,5 +1,5 @@
 /**
- * The notice chime's sounds (docs/plan-1.4.5.md §4k; owner 2026-12-05: "a re-make of the sounds for the notifications
+ * The notice chime's sounds (plan-1.4.5 §4k; owner 2026-12-05: "a re-make of the sounds for the notifications
  * + a few variants with a preview in the options. Current one stays as "Loud Chime" … some more subtle, not longer
  * than 1.5s. Keep it Elite themed if possible").
  *
@@ -109,11 +109,6 @@ export function chimeVoices(key: string | null | undefined): readonly ChimeVoice
   return (CHIME_SOUNDS.find((s) => s.key === key) ?? CHIME_SOUNDS[0]!).voices;
 }
 
-/** How long a sound rings, seconds: its last voice's end. */
-export function chimeLength(key: ChimeSound): number {
-  return Math.max(...chimeVoices(key).map((v) => v.at + v.length));
-}
-
 /*
   When the chime rings (owner 2026-12-05: "add a volume slider, ring on custom occasions, records, GGGs, notices bar,
   everything you can think of but structured in drawers"): every notice the mail icon can get, by what raised it,
@@ -158,7 +153,7 @@ export const CHIME_OCCASIONS: readonly {
   on: boolean;
 }[] = [
   { key: "record", group: "progress", label: "Personal records", prefixes: ["record:"], on: true },
-  { key: "ggg", group: "scans", label: "Green gas giants and K10 anomalies", prefixes: ["ggg:", "ggg-research:", "k10:", "photo:"], on: true },
+  { key: "ggg", group: "scans", label: "Green gas giants and K10 anomalies", prefixes: ["ggg:", "ggg-", "k10:"], on: true },
   { key: "rareStar", group: "scans", label: "Rare stars", prefixes: ["rarestar:"], on: true },
   { key: "notable", group: "scans", label: "Notable bodies (Earth-like, water, ammonia, terraformable, Helium)", prefixes: ["notable:"], on: true },
   { key: "rule", group: "scans", label: "Your own rules", prefixes: ["rule:"], on: true },
@@ -172,7 +167,7 @@ export const CHIME_OCCASIONS: readonly {
   { key: "poi", group: "around", label: "Points of interest nearby", prefixes: ["poi:"], on: false },
   { key: "carrier", group: "around", label: "Carriers nearby", prefixes: ["carrier:"], on: false },
   { key: "eddn", group: "eddn", label: "Other commanders' finds", prefixes: ["eddn:", "eddn-held:"], on: false },
-  { key: "other", group: "other", label: "Any other notice in the mail icon", prefixes: [], on: false },
+  { key: "other", group: "other", label: "Any other notice in the bell", prefixes: [], on: false },
 ];
 
 export const DEFAULT_CHIME_FOR: Readonly<Record<ChimeOccasion, ChimeChoice>> = Object.fromEntries(

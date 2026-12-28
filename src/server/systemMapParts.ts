@@ -1,5 +1,5 @@
 /**
- * The system map's parts (split out of server/systemMap.ts, docs/plan-1.4.5.md §3): the star roles (fuel, neutron),
+ * The system map's parts (split out of server/systemMap.ts): the star roles (fuel, neutron),
  * the short labels and empty details of a body, the header's primary stars, the body count and the records of a system.
  */
 import { readFileSync } from "node:fs";
@@ -15,9 +15,11 @@ import type {
 import { shortBodyLabel } from "../shared/systemMapLabels.js";
 import { formatFullSpectralNotation } from "../shared/spectralNotation.js";
 import type { GameStateStore } from "./gameState.js";
+import { getProjectRoot } from "./paths.js";
 import { isTerraformableState } from "../shared/terraformState.js";
 import { isStarOnSystemMap, canonicalStarSystemNameForMap } from "./systemMapOrbitGraph.js";
 import { isGiantStarType, starTypeLabel } from "../shared/starTypeNames.js";
+import { planetClassLabel } from "../shared/planetClassLabel.js";
 
 export type StarRolesConfig = {
   fuelPrefixes: string[];
@@ -25,6 +27,23 @@ export type StarRolesConfig = {
   blackHoleExact: string[];
   whiteDwarfPrefix: string;
 };
+
+/** Kept for the session; the built-in ones when the file cannot be read. */
+let keptStarRoles: StarRolesConfig | null = null;
+export function starRoles(): StarRolesConfig {
+  if (keptStarRoles) return keptStarRoles;
+  try {
+    keptStarRoles = loadStarRolesConfig(getProjectRoot());
+  } catch {
+    keptStarRoles = {
+      fuelPrefixes: ["O", "B", "A", "F", "G", "K", "M"],
+      neutronExact: ["N"],
+      blackHoleExact: ["H"],
+      whiteDwarfPrefix: "D",
+    };
+  }
+  return keptStarRoles;
+}
 
 export function loadStarRolesConfig(projectRoot: string): StarRolesConfig {
   const p = join(projectRoot, "data", "system-map", "star-roles.json");
@@ -136,21 +155,7 @@ export function shortLabel(r: ExplorationScanRecord, starSystemName: string): st
     return "?";
   }
   const pc = r.planetClass ?? "?";
-  if (pc === "High metal content body") return "HMC";
-  if (pc === "Earthlike body") return "ELW";
-  if (pc === "Water world") return "WW";
-  if (pc === "Ammonia world") return "AW";
-  if (pc === "Metal rich body") return "MR";
-  if (pc === "Rocky body") return "R";
-  if (pc === "Rocky ice body") return "RI";
-  if (pc === "Icy body") return "I";
-  if (/Sudarsky class I gas giant/i.test(pc)) return "GG1";
-  if (/Sudarsky class II gas giant/i.test(pc)) return "GG2";
-  if (/Sudarsky class III gas giant/i.test(pc)) return "GG3";
-  if (/Sudarsky class IV gas giant/i.test(pc)) return "GG4";
-  if (/Sudarsky class V gas giant/i.test(pc)) return "GG5";
-  if (/gas giant/i.test(pc)) return "GG";
-  return acronymFromWords(pc, 5);
+  return planetClassLabel(pc) ?? acronymFromWords(pc, 5);
 }
 
 /**
@@ -183,7 +188,6 @@ export function emptyBodyDetail(bodyId: number, bodyName: string, bodyKey: strin
     exoValueTier: 0,
     exoPayoutRange: null,
     parentBodyId: null,
-    parentStarIds: [],
   };
 }
 
@@ -267,7 +271,7 @@ export function countPhysicalBodiesInSystemMapTree(nodes: SystemMapNodeDTO[]): n
  * `explorationScans`. So a commander who cashed in their data lost the orbital view of their own
  * home system: the map button disappears with the star header it hangs off, and nothing says why.
  *
- * Measured on the owner's logs: replaying up to 2026-05-15 leaves 42 Swoilz KI-E b4-9 records and a
+ * Measured on real logs: replaying up to one day leaves 42 records of the home system and a
  * working map. Adding the next file — which carries a `MultiSellExplorationData` for 38 of its
  * bodies — leaves **zero**, and `buildSystemMapSnapshot` returns null from then on.
  *

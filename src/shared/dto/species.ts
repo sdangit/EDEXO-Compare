@@ -1,5 +1,6 @@
 import type { ExomasteryDetailDTO, ExomasteryVarietyItemDTO, OtherMatchDetailCardDTO } from "./exomastery.js";
 import type { FootCatalogConfirmation, FootScanMatchPayload } from "./footCatalog.js";
+import type { PhotoWanted } from "../photoPlants.js";
 // The match context types stay importable from here, as before the split.
 export type { JournalHostStarObservation, SpeciesMatchContext } from "./speciesMatchContext.js";
 
@@ -12,7 +13,7 @@ export interface SpeciesCriterion {
    * is **volcanism, or a surface at 300 K or more**, and on neither condition alone. The cold branch
    * is a hard requirement and the hot branch makes volcanism irrelevant, which is why both earlier
    * readings of the codex row — "requires volcanism" and "volcanism is never required" — were each
-   * half right. See `docs/tela-decision-20092026.md`.
+   * half right. See tela-decision-20092026.
    *
    * Each branch is a full criterion object, parsed by the same loader, and evaluated with **plain
    * comparisons**: no observation rescue and no numeric tolerance. Both matter. The corpus has seen
@@ -48,7 +49,7 @@ export interface SpeciesCriterion {
    * dioxide" are 21 rows about something else.
    *
    * It is checked against `AtmosphereComposition`, not `AtmosphereType`, because the type names only
-   * the dominant gas. Blu Thua EM-D d12-25 A 1 a is 99.01 % CO₂ with 0.99 % SO₂, and both Recepta
+   * the dominant gas. One body is 99.01 % CO₂ with 0.99 % SO₂, and both Recepta
    * species were offered there: the gas is present, but a trace is not a habitat. Five per cent is
    * the floor — see `REQUIRED_GAS_MIN_SHARE_PCT`.
    *
@@ -298,8 +299,6 @@ export interface SpeciesEntry {
    * From the genus file's `meta.dssOnly`.
    */
   dssOnly?: boolean;
-  /** Genus `meta.color_variants.rule` when present. */
-  genusColorVariantRule?: string;
   /** Spectral class key (normalised) → codex colour label for star-driven morph tables. */
   genusColorStellarMapping?: Record<string, string>;
   /** True when colour map includes material / composition keys (not only host spectral class). */
@@ -401,6 +400,8 @@ export interface SpeciesMatch {
    * somebody else is the one mistake this area of the project has been careful about.
    */
   photoCreditByUrl?: Record<string, { name: string; url?: string; licence?: string }>;
+  /** The owner's build only (server/ownerTools.ts): this plant still needs a photograph. Never sent by a public build. */
+  photoWanted?: PhotoWanted;
 
   /** From `data/price-list.json` when this species is listed. */
   priceCredits: number | null;
@@ -487,10 +488,6 @@ export interface SpeciesMatch {
    */
   exomasterySimilarityPercent?: number | null;
   /**
-   * 0–100 when multiple same-genus exomastery candidates on this body: max deck = 100, min = 0. Null when only one.
-   */
-  exomasteryGenusRelativePercent?: number | null;
-  /**
    * Chance this species is one of the ones actually on this body, 0-100.
    *
    * The Bayes posterior over the body's candidates (`speciesLikelihood.ts`), multiplied by the
@@ -505,6 +502,11 @@ export interface SpeciesMatch {
   presenceProbabilityPercent?: number | null;
   /** The chance before the correction to how often such rows came true (chanceRecalibration.ts): per row before a DSS, per genus after. */
   chanceBeforeRecal?: number;
+  /**
+   * A species sampled on this body is shown at 100 %; this is the chance the app gave it (null: none). What the
+   * outlier log and the prediction audit judge, and what its [?] says.
+   */
+  chanceBeforeSample?: number | null;
   /**
    * Share of its own genus this species holds, 0-100 — P(this species | this genus is here).
    *

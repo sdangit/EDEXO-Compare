@@ -3,7 +3,9 @@ import { TabHost, TabSlot, useScreenOpen } from "./tabs/TabHost";
 import { tabStore } from "./tabs/tabStore";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { NotableBodyInfo } from "@shared/types";
-import { isBool, usePersistedState } from "./usePersistedState";
+import { isBool, oneOf, usePersistedState } from "./usePersistedState";
+import { LookSwitch, SimpleLook, type CompareLook } from "./SimpleLook";
+import { useWindowKey } from "./windowKeys";
 import { NOTABLE_HOVER_EVENT, NOTABLE_QUICK_EVENT } from "./HeaderBar";
 import { UI_COMMAND_EVENT, useLiveSnapshot } from "./useLiveSnapshot";
 import { ContributePrompt } from "./ContributePrompt";
@@ -13,12 +15,13 @@ import { useCallback, Suspense, useEffect, useMemo, useRef, useState } from "rea
 import { JournalBootScreen, useBootTick } from "./JournalBootScreen";
 import type { EncyclopediaSpawnCompare } from "./EncyclopediaModal";
 import { EliteTipRotator } from "./EliteTipRotator";
-import type { AppSnapshot, BodyComputed, FootScannedEntry, UiCommand } from "@shared/types";
+import type { AppSnapshot, BodyComputed, OwnFindEntry, UiCommand } from "@shared/types";
 import { buildBodyOrbitGroups, groupTabBodiesIntoHostCards } from "./bodyTabGroups";
 import { useStableBioTabOrder } from "./useStableBioTabOrder";
 import {
   pickBodyTab,
   readBodySortPref,
+  stepBodyTab,
   useSortedBodies,
   writeBodySortPref,
   type BodySortMode,
@@ -26,47 +29,22 @@ import {
 import { BodyTabStrip, TabSection } from "./BodyTabStrip";
 import { BodyJumpPalette, bodyJumpItems } from "./BodyJumpPalette";
 import { BodyPane } from "./BodyPane";
+import { EMPTY_EXO_FILTER, exoFilterView, matchesFirst, type ExoFilter } from "@shared/exoFilter";
+import { ExoFilterButton } from "./ExoFilterButton";
 import { HeaderBar } from "./HeaderBar";
 import { loadHeaderSnapshot, saveHeaderSnapshot } from "./headerCache";
 import { CopySystemButton } from "./CopySystemButton";
 import { LifelessEmblem } from "./LifelessEmblem";
 import { setSnapshotStamp } from "./panelSnapshot";
-import { ModalLoading, SystemMapModal } from "./SharedModals";
+import { ExoFilterDialog, ModalLoading, SystemMapModal } from "./SharedModals";
 import { AppLegalFooter } from "./AppLegalFooter";
 import { STREAMER_MODE } from "./streamerMode";
 import { sendJson } from "./http";
 import { starTypeShort } from "@shared/starTypeNames";
-
-/*
- * React first, above the `lazy()` calls below.
- *
- * Vite's dev server pre-bundles React as CJS and rewrites this import into a `const` at the import's
- * own position; with the import further down the file, the `lazy()` calls ran first and the client
- * died on "Cannot access 'lazy' before initialization" — a blank page in `npm run dev`, though the
- * production build hoists correctly and was fine.
- */
-
-/**
- * Modal-only code, split out of the initial bundle.
- *
- * These four never render on first paint but were downloaded, parsed and executed before it:
- * the system map (plus its 40 KB geometry module, which nothing else imports), the encyclopedia
- * (plus its filter bar and exomastery panels), the habitat match modal, and the quick-facts popup.
- */
+import { sendOrToast } from "./options/postSetting";
 
 const BRAND_AUTHOR = "FALrenica";
 
-
-/**
- * Idle state: nothing to sample yet.
- *
- * Both art panels used to carry their guidance only in `aria-label` — the one place a sighted user
- * never looks — so the app showed a picture and no instruction. The caption is real text now.
- *
- * This is also the only surface that still shows the brand lockup and the gameplay tip. They used
- * to sit in the header on every screen, costing ~84 px of viewport during play, when the moment
- * they are actually worth reading is the moment there is nothing else on screen.
- */
 /**
  * What to say for a system looked up on Spansh that shows no bio bodies (owner's test, 2026-09-26:
  * "Spansh system bodies are still not present"). The bodies are there — the system map draws them —
@@ -103,6 +81,16 @@ function remoteEmptyText(snap: AppSnapshot): { hed: string; sub: string } | null
   };
 }
 
+/**
+ * Idle state: nothing to sample yet.
+ *
+ * Both art panels used to carry their guidance only in `aria-label` — the one place a sighted user
+ * never looks — so the app showed a picture and no instruction. The caption is real text now.
+ *
+ * This is also the only surface that still shows the brand lockup and the gameplay tip. They used
+ * to sit in the header on every screen, costing ~84 px of viewport during play, when the moment
+ * they are actually worth reading is the moment there is nothing else on screen.
+ */
 function BioEmptyState({ snap }: { snap: AppSnapshot }) {
   const dead = snap.fssAllBodiesFoundNoBio === true;
   const remote = remoteEmptyText(snap);
@@ -177,6 +165,11 @@ function BioEmptyState({ snap }: { snap: AppSnapshot }) {
 /** How long a load waits for the live state before it draws the kept header instead (headerCache.ts). */
 const CACHED_HEADER_AFTER_MS = 150;
 
+/** The body tab that is open, for the HUD. The streamer view follows the streamer's tab and never sets it. */
+function tellBodyTab(bodyKey: string | null, auto = false): void {
+  if (!STREAMER_MODE) void sendJson("/api/ui/selected-body", auto ? { bodyKey, auto } : { bodyKey }).catch(() => {});
+}
+
 /** One empty list for every render that has no snapshot yet, so its identity holds still. */
 const NO_BODIES: BodyComputed[] = [];
 
@@ -220,13 +213,40 @@ export function App() {
     setBodySortState(m);
     writeBodySortPref(m);
   }, []);
-  const orderedBodies = useSortedBodies(stableBodies, bodySort, snapshot?.shipProximity, systemFocusKey);
+  const sortedBodies = useSortedBodies(stableBodies, bodySort, snapshot?.shipProximity, systemFocusKey);
+  /*
+    The exobiology filter (shared/exoFilter.ts; owner, 2026-12-23): bodies without a match go behind the others in
+    whichever order he picked, are never opened by themselves, and the body keys skip them.
+  */
+  const exoFilter = snapshot?.exoFilter ?? EMPTY_EXO_FILTER;
+  const orderedBodies = useMemo(() => matchesFirst(sortedBodies, exoFilter), [sortedBodies, exoFilter]);
+  const matchingKeys = useMemo(
+    () => new Set(orderedBodies.filter((b) => exoFilterView(b, exoFilter).match).map((b) => b.state.key)),
+    [orderedBodies, exoFilter],
+  );
+  const [filterOpen, setFilterOpen] = useState(false);
+  const openFilter = useCallback(() => setFilterOpen(true), []);
+  const closeFilter = useCallback(() => setFilterOpen(false), []);
   const bodyGroups = useMemo(
     () => buildBodyOrbitGroups(orderedBodies, snapshot?.systemMap),
     [orderedBodies, snapshot?.systemMap],
   );
   const multiOrbit = bodySort === "system" && bodyGroups.length > 1;
   const [selectedBodyKey, setSelectedBodyKey] = useState<string | null>(null);
+  /** The body he opened himself: his filter does not close it. */
+  const byHand = useRef<string | null>(null);
+  const selectByHand = useCallback((key: string) => {
+    byHand.current = key;
+    setSelectedBodyKey(key);
+  }, []);
+  /** His click: told at once, also when that tab is open already, for on the HUD it takes over from the game's target. */
+  const openByHand = useCallback(
+    (key: string) => {
+      selectByHand(key);
+      tellBodyTab(key);
+    },
+    [selectByHand],
+  );
   // A tab in tab view (owner, 2026-10-09), the pop-up it was with tab view off.
   const [systemMapOpen, setSystemMapOpen] = useScreenOpen("systemMap");
   const [jumpOpen, setJumpOpen] = useState(false);
@@ -261,15 +281,23 @@ export function App() {
     () =>
       bodySort !== "system"
         ? [{ key: "sorted", label: null, hostCards: orderedBodies.map((b) => [b]) }]
-        : bodyGroups.map((g) => ({
-            key: g.key,
-            label: null,
-            hostCards: groupTabBodiesIntoHostCards(
-              orderedBodies.filter((b) => g.bodyKeys.has(b.state.key)),
-              snapshot?.systemMap,
-            ),
-          })),
-    [bodySort, bodyGroups, orderedBodies, snapshot?.systemMap],
+        : [
+            ...bodyGroups.map((g) => ({
+              key: g.key,
+              label: null,
+              hostCards: groupTabBodiesIntoHostCards(
+                orderedBodies.filter((b) => g.bodyKeys.has(b.state.key) && matchingKeys.has(b.state.key)),
+                snapshot?.systemMap,
+              ),
+            })),
+            // Out of their orbit groups, at the back of the strip.
+            {
+              key: "no-match",
+              label: null,
+              hostCards: orderedBodies.filter((b) => !matchingKeys.has(b.state.key)).map((b) => [b]),
+            },
+          ].filter((s) => s.hostCards.length > 0),
+    [bodySort, bodyGroups, orderedBodies, matchingKeys, snapshot?.systemMap],
   );
 
   const jumpItems = useMemo(() => {
@@ -290,20 +318,27 @@ export function App() {
   /*
    * Where a fresh page (or a new system) opens: the body the ship is at, then the targeted one,
    * then the first in the sort. The tab-follow on landing / targeting is a one-shot the next
-   * broadcast clears, so a reload after landing opened on whatever sorted first (owner,
-   * 2026-09-26: landed on Tegnae ZK-Z c28-3 BC 1, reloaded, and read BC 4's Acies colour as BC 1's).
+   * broadcast clears, so a reload after landing opened on whatever sorted first (landed on
+   * BC 1, reloaded, and read BC 4's Acies colour as BC 1's).
    */
   const shipBodyKey = snapshot?.shipProximity?.originBodyKey ?? null;
   const dest = snapshot?.statusDestination;
   const destBodyKey = dest ? `${dest.systemAddress}:${dest.bodyId}` : null;
+  /** The target is his last choice: no tab or body key was used since. */
+  const targetLeads = snapshot?.targetLeads === true;
   useEffect(() => {
     if (!orderedBodies.length) {
       setSelectedBodyKey((k) => (k === null ? k : null));
       return;
     }
     const keys = orderedBodies.map((b) => b.state.key);
-    setSelectedBodyKey((k) => pickBodyTab(keys, k, shipBodyKey, destBodyKey));
-  }, [orderedBodies, shipBodyKey, destBodyKey]);
+    setSelectedBodyKey((k) =>
+      pickBodyTab(keys, k, shipBodyKey, destBodyKey, {
+        matching: matchingKeys,
+        byHand: byHand.current ?? (targetLeads ? destBodyKey : null),
+      }),
+    );
+  }, [orderedBodies, matchingKeys, shipBodyKey, destBodyKey, targetLeads]);
 
   // What a panel snapshot stamps beside the EDEXO mark (Options > Snapshot images).
   const stampPrefs = snapshot?.photoStamp;
@@ -319,22 +354,25 @@ export function App() {
 
   /*
     Key binds (owner, 2026-10-02): previous / next body tab from inside the game, F1 / F2 by default,
-    set in the launcher. The same walk as the strip's own arrows: the whole tab order, wrapping.
+    set in the launcher. The whole tab order, wrapping, over the bodies that match his filter.
   */
-  const tabWalk = useRef<{ keys: string[]; at: string | null }>({ keys: [], at: null });
-  tabWalk.current = {
-    keys: tabSections.flatMap((s) => s.hostCards.flat().map((b) => b.state.key)),
-    at: selectedBodyKey,
-  };
+  const tabKeys = useMemo(() => tabSections.flatMap((s) => s.hostCards.flat().map((b) => b.state.key)), [tabSections]);
+  const tabWalk = useRef<{ keys: string[]; at: string | null; matching: ReadonlySet<string> }>({
+    keys: [],
+    at: null,
+    matching: matchingKeys,
+  });
+  tabWalk.current = { keys: tabKeys, at: selectedBodyKey, matching: matchingKeys };
   useEffect(() => {
     const onCommand = (ev: Event) => {
       const cmd = (ev as CustomEvent<UiCommand>).detail;
       if (!cmd || cmd.cmd !== "bodyTab") return;
-      const { keys, at } = tabWalk.current;
-      if (!keys.length) return;
-      const i = at ? keys.indexOf(at) : -1;
-      const next = i < 0 ? 0 : (i + cmd.dir + keys.length) % keys.length;
-      setSelectedBodyKey(keys[next]!);
+      const { keys, at, matching } = tabWalk.current;
+      const next = stepBodyTab(keys, at, cmd.dir, matching);
+      if (!next) return;
+      byHand.current = null;
+      setSelectedBodyKey(next);
+      tellBodyTab(next); // as with a click
     };
     window.addEventListener(UI_COMMAND_EVENT, onCommand);
     return () => window.removeEventListener(UI_COMMAND_EVENT, onCommand);
@@ -352,13 +390,9 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Whatever opened the tab. A click, a body key and a landing have said so themselves; the rest is the app's own pick.
   useEffect(() => {
-    // The streamer view shows the streamer's choice (below) and never sets it: its own pick moved the overlays.
-    if (STREAMER_MODE) return;
-    const key = selectedBodyKey;
-    const t = window.setTimeout(() => {
-      void sendJson("/api/ui/selected-body", { bodyKey: key }).catch(() => {});
-    }, 160);
+    const t = window.setTimeout(() => tellBodyTab(selectedBodyKey, true), 160);
     return () => window.clearTimeout(t);
   }, [selectedBodyKey]);
 
@@ -368,14 +402,30 @@ export function App() {
   */
   const streamerBodyKey = STREAMER_MODE ? (snapshot?.uiSelectedBodyKey ?? null) : null;
   useEffect(() => {
-    if (streamerBodyKey) setSelectedBodyKey(streamerBodyKey);
-  }, [streamerBodyKey]);
+    if (streamerBodyKey) selectByHand(streamerBodyKey);
+  }, [streamerBodyKey, selectByHand]);
 
   useEffect(() => {
     const key = snapshot?.uiAutoSelectBodyKey ?? null;
     if (!key) return;
-    setSelectedBodyKey(key);
-  }, [snapshot?.uiAutoSelectBodyKey]);
+    // Targeted in the game, or a notice's Show: his choice, match or not. A landing or a finished DSS is not.
+    if (snapshot?.uiAutoSelectByHand) selectByHand(key);
+    else if (tabWalk.current.matching.has(key) || tabWalk.current.matching.size === 0) {
+      setSelectedBodyKey(key);
+      tellBodyTab(key); // where he landed or what he mapped comes after the target he had set
+    }
+  }, [snapshot?.uiAutoSelectBodyKey, snapshot?.uiAutoSelectByHand, selectByHand]);
+
+  // The tabs' order for the HUD's body line; again when the server has none (it starts anew with a journal reload).
+  const tabKeySig = tabKeys.join(",");
+  const serverHasOrder = (snapshot?.uiBodyOrder?.length ?? 0) > 0;
+  useEffect(() => {
+    if (STREAMER_MODE || !tabKeySig) return;
+    const t = window.setTimeout(() => {
+      void sendJson("/api/ui/body-order", { keys: tabKeySig.split(",") }).catch(() => {});
+    }, 160);
+    return () => window.clearTimeout(t);
+  }, [tabKeySig, serverHasOrder]);
 
   const selected = orderedBodies.find((b) => b.state.key === selectedBodyKey) ?? orderedBodies[0] ?? null;
   /*
@@ -431,26 +481,26 @@ export function App() {
     [orderedBodies.length, selected],
   );
 
-  const bacteriumOnNow = snapshot?.includeBacteriumInSearch === true;
-  const bootingNow = !snapshot || !!snapshot.journalBoot;
-  const toggleIncludeBacteriumInSearch = useCallback(() => {
-    if (bootingNow) return;
-    const bacteriumOn = bacteriumOnNow;
-    void (async () => {
-      try {
-        const r = await sendJson("/api/settings/include-bacterium", { value: !bacteriumOn });
-        const j = (await r.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        if (!r.ok) throw new Error(j?.error || r.statusText);
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Could not update setting.");
-      }
-    })();
-    // The two fields it reads: on `[snapshot]` it was a new function every push and broke memo(BodyPane).
-  }, [bacteriumOnNow, bootingNow, toast]);
+  const changeFilter = useCallback(
+    (f: ExoFilter) => {
+      // A new filter picks the body anew: one he opened by hand under the old one is not held. The ×5 tick hides nothing.
+      if (JSON.stringify({ ...f, footfallPrices: exoFilter.footfallPrices }) !== JSON.stringify(exoFilter)) byHand.current = null;
+      void sendOrToast("/api/settings/exo-filter", f, toast);
+    },
+    [toast, exoFilter],
+  );
 
-  const focusBodyKey = useCallback((bk: string) => setSelectedBodyKey(bk), []);
+  const [compareLook, setCompareLook] = usePersistedState<CompareLook>("edexo.compareLook", "advanced", oneOf("advanced", "simple"));
+  const lookKey = useWindowKey("compareLook", "Shift+L", () => setCompareLook(compareLook === "simple" ? "advanced" : "simple"));
+  // Going to a body (the map, the header, My discoveries) shows it: from the Simple look that is the Advanced one
+  // (review 2026-12-18: it only changed the hidden tab's choice).
+  const focusBodyKey = useCallback(
+    (bk: string) => {
+      openByHand(bk);
+      setCompareLook("advanced");
+    },
+    [openByHand, setCompareLook],
+  );
 
   const openJump = useCallback(() => setJumpOpen(true), []);
   const closeJump = useCallback(() => setJumpOpen(false), []);
@@ -470,16 +520,8 @@ export function App() {
   );
 
   const footCatalogNavigate = useCallback(
-    (e: FootScannedEntry) => {
-      void (async () => {
-        try {
-          const r = await sendJson("/api/ui/view-system", { systemAddress: e.systemAddress });
-          const j = (await r.json().catch(() => null)) as { error?: string } | null;
-          if (!r.ok) throw new Error(j?.error || r.statusText);
-        } catch (err) {
-          toast.error(err instanceof Error ? err.message : "Could not switch system view.");
-        }
-      })();
+    (e: OwnFindEntry) => {
+      void sendOrToast("/api/ui/view-system", { systemAddress: e.systemAddress }, toast, "Could not switch system view.");
       focusBodyKey(`${e.systemAddress}:${e.bodyId}`);
     },
     [focusBodyKey, toast],
@@ -494,19 +536,16 @@ export function App() {
    */
   const discoveriesNavigate = useCallback(
     (systemAddress: number, bodyKey?: string) => {
-      void (async () => {
-        try {
-          const r = await sendJson("/api/ui/view-system", { systemAddress });
-          const j = (await r.json().catch(() => null)) as { error?: string } | null;
-          if (!r.ok) throw new Error(j?.error || r.statusText);
-        } catch (err) {
-          toast.error(err instanceof Error ? err.message : "Could not switch system view.");
-        }
-      })();
+      void sendOrToast("/api/ui/view-system", { systemAddress }, toast, "Could not switch system view.");
       if (bodyKey) focusBodyKey(bodyKey);
     },
     [focusBodyKey, toast],
   );
+  /*
+    Simple look / Advanced look (plan-1.4.8 item 18; SimpleLook.tsx): Advanced is the default and today's page; the
+    window key (Shift+L, Key binds) switches; a Simple card's name opens that body in Advanced.
+  */
+  const openInAdvanced = focusBodyKey;
   // The boot screen, held for the loaded tick (M6) once the journal is in.
   const bootScreen = useBootTick(snapshot?.journalBoot);
 
@@ -564,12 +603,22 @@ export function App() {
       />
       {orderedBodies.length === 0 ? (
         <BioEmptyState snap={snapshot} />
+      ) : compareLook === "simple" ? (
+        <div className="body-stage body-stage--simple">
+          <div className="look-row">
+            <LookSwitch look={compareLook} onChange={setCompareLook} keyBind={lookKey} />
+            <ExoFilterButton filter={exoFilter} onOpen={openFilter} />
+          </div>
+          <SimpleLook bodies={orderedBodies} filter={exoFilter} onOpenBody={openInAdvanced} />
+        </div>
       ) : (
         <div className="body-stage">
+          <LookSwitch look={compareLook} onChange={setCompareLook} keyBind={lookKey} />
           <BodyTabStrip
             sections={tabSections}
             selectedBodyKey={selectedBodyKey}
-            onSelect={setSelectedBodyKey}
+            filter={exoFilter}
+            onSelect={openByHand}
             onOpenJump={openJump}
             bodyCount={orderedBodies.length}
             sortMode={bodySort}
@@ -588,13 +637,18 @@ export function App() {
               body={selected}
               liveRun={liveRun}
               trip={trip}
-              includeBacteriumInSearch={snapshot.includeBacteriumInSearch === true}
-              onToggleIncludeBacterium={toggleIncludeBacteriumInSearch}
+              filter={exoFilter}
+              onOpenFilter={openFilter}
               jumponium={snapshot.jumponium ?? null}
             />
           ) : null}
         </div>
       )}
+      {filterOpen ? (
+        <Suspense fallback={null}>
+          <ExoFilterDialog filter={exoFilter} bodies={orderedBodies} onChange={changeFilter} onClose={closeFilter} />
+        </Suspense>
+      ) : null}
       {jumpOpen ? (
         <BodyJumpPalette
           items={jumpItems}

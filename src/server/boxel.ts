@@ -29,13 +29,17 @@ import { metalHeliumShare, withMetal, type BoxelMetal } from "../shared/metallic
 import {
   bodyCheckSummary,
   checkBoxelBodies,
-  planetMixOf,
+  knownBodiesOf,
+  planetOddsKnowing,
   predictedMixWeights,
   sharpenByBoxel,
+  withHolds,
   type BodyCheckSystem,
 } from "../shared/planetOdds.js";
 import { sharpenBioByBoxel } from "../shared/bioByAgePath.js";
-import { bioOddsByAge, planetOddsByAge } from "../shared/systemAgeClass.js";
+import { bioOddsByAge, holdsByAge } from "../shared/systemAgeClass.js";
+import type { HoldsAt } from "./systemHolds.js";
+import type { SystemHolds } from "../shared/systemHolds.js";
 import type { MassCode } from "../shared/boxelAdvice.js";
 import { starTypeShort } from "../shared/starTypeNames.js";
 import { loadMainGiants, mainGiantOf } from "./mainGiants.js";
@@ -120,7 +124,6 @@ export function boxelSystems(opts: {
     boxel: b.boxel,
     massCode: b.massCode,
     cubeLy: mass.cubeLy,
-    massHint: mass.hint,
     prefix: b.prefix,
     end,
     rows,
@@ -130,7 +133,6 @@ export function boxelSystems(opts: {
       .sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))
       .slice(0, 8)
       .map(([name, systems]) => ({ name, systems })),
-    nextUnvisited: rows.find((r) => !r.visited)?.name ?? null,
     noIndex: opts.index == null,
   };
 }
@@ -224,10 +226,10 @@ export function boxelTable(opts: {
     known: ReadonlyMap<number, string>,
   ) => Omit<BoxelStarCheckDTO, "boxelId"> | null;
   /**
-   * System number → how often a system on its age path holds biology (shared/bioByAgePath.ts), for a boxel whose
-   * addresses are known; null: not known. Shown on systems not flown with no biology recorded.
+   * System number and what is known of it → what such a system holds (server/systemHolds.ts), for a boxel whose
+   * addresses are known; null: not known. Shown on systems not flown with no bodies or no biology recorded.
    */
-  bioOdds?: (b: SavedBoxelDTO) => ((n: number) => NonNullable<BoxelTableRowDTO["bioOdds"]> | null) | null;
+  holds?: (b: SavedBoxelDTO) => ((n: number, at: HoldsAt) => SystemHolds | null) | null;
   /** What an unscanned system likely holds, by its dice (shared/planetOdds.ts); null for a boxel not placed. */
   planetOdds?: (b: SavedBoxelDTO) => ((n: number) => NonNullable<BoxelTableRowDTO["planetOdds"]> | null) | null;
   /**
@@ -295,32 +297,31 @@ export function boxelTable(opts: {
       if (check) starChecks.push({ boxelId: b.id, ...check });
     }
     const skipped = new Set(b.skipped);
-    const oddsOf = opts.bioOdds?.(b) ?? null;
+    const holdsOf = opts.holds?.(b) ?? null;
     const planetsOf = opts.planetOdds?.(b) ?? null;
     // The boxel's helium: what his gas giant scans in its systems read, else the file's (owner 2026-12-01).
     const heliumMine = [...mine.values()].flatMap((addr) => {
       const he = addr != null ? (opts.systemHelium?.(addr) ?? null) : null;
       return he != null ? [he] : [];
     });
-    const boxelCodeOf = parseBoxel(`${b.prefix}0`)?.massCode ?? null;
+    const boxelCode = parseBoxel(`${b.prefix}0`)?.massCode ?? null;
     if (!metal && !opts.stars) metal = opts.metal?.(b, new Map(), new Map()) ?? null;
     /*
       The boxel's helium: his gas giant scans, else the file's (owner 2026-12-01); with neither, its metallicity says it
-      for the very metal-rich boxels (docs/plan-1.4.5.md §1d: the top band's systems with a gas giant hold a helium-rich
+      for the very metal-rich boxels (plan-1.4.5 §1d: the top band's systems with a gas giant hold a helium-rich
       one 37-67 % of the time).
     */
     let helium = opts.boxelHelium?.(b, heliumMine) ?? null;
     let heliumGg = helium ? heliumRichShare(helium.helium, helium.systems) : null;
-    if (heliumGg == null && metal && boxelCodeOf) {
-      const share = metalHeliumShare(boxelCodeOf, metal.factor);
+    if (heliumGg == null && metal && boxelCode) {
+      const share = metalHeliumShare(boxelCode, metal.factor);
       if (share != null) {
         helium = { helium: helium?.helium ?? 0, systems: metal.witnesses, from: "metal" };
         heliumGg = share;
       }
     }
-    // Planet odds moved by the boxel's metallicity (shared/metallicity.ts), before the boxel's known systems sharpen.
-    const metalOf = <T extends NonNullable<BoxelTableRowDTO["planetOdds"]>>(o: T): T =>
-      metal && boxelCodeOf ? (withMetal(o, boxelCodeOf, metal) as T) : o;
+    // How young a system is (shared/systemAgeClass.ts), by its dice and the boxel's age window: mass codes d and e only.
+    const ageOf = (n: number) => predictedStars?.get(n)?.ageClass ?? null;
     const diceOf = opts.dice?.(b) ?? null;
     const catalogueNs = opts.catalogue?.(b) ?? null;
     const here = opts.here ?? null;
@@ -339,7 +340,6 @@ export function boxelTable(opts: {
       The highest system anything knows (owner, 2026-10-06, after SHBOXSEARCH's "gaps"): below it every
       number exists for mass codes a-g; h boxels have gaps, so nothing is inferred there.
     */
-    const boxelCode = parseBoxel(`${b.prefix}0`)?.massCode ?? null;
     const gapless = boxelCode !== "h";
     const highestKnown = Math.max(
       -1,
@@ -405,7 +405,8 @@ export function boxelTable(opts: {
           mainStar: l.mainStar,
           otherStars: l.otherStars,
           starClasses: l.starClasses,
-          bodies: { scanned: null, total: l.bodyCount },
+          // 0: the look-up has the system but none of its bodies (EDSM never does): not known, not a system of none.
+          bodies: l.bodyCount > 0 ? { scanned: null, total: l.bodyCount } : null,
           notables: l.notables,
           bodyTypes: l.bodyTypes,
           bio: {
@@ -457,10 +458,21 @@ export function boxelTable(opts: {
       if (pn) row.nebula = pn.label ?? "";
       const predictedStar = row.mainStar == null ? predictedStars?.get(n) : undefined;
       if (predictedStar) row.predictedStar = predictedStar;
-      // Nothing known of its biology: the chance its age path gives (owner 2026-11-28).
-      if (oddsOf && !flown && !row.bio?.seen && !row.bio?.species.length) {
-        const odds = oddsOf(n);
-        if (odds) row.bioOdds = odds;
+      // What such systems hold, by its star, the boxel's metallicity and its dice, where nobody recorded it.
+      const bioOpen = !row.bio?.seen && !row.bio?.species.length;
+      if (holdsOf && !flown && (bioOpen || !row.bodies)) {
+        const holds = holdsOf(n, {
+          star: row.mainStar,
+          predicted: row.predictedStar ? predictedMixWeights(row.predictedStar) : undefined,
+          metal,
+          // A body count only where it is surely a honk's: "bodies found so far" would make the system look bare.
+          bodies: row.from === "lookup" && looked?.systems[String(n)]?.honked ? (row.bodies?.total ?? null) : null,
+        });
+        if (holds) {
+          row.holds = holds;
+          if (bioOpen)
+            row.bioOdds = { chance: holds.bio, average: holds.average.bio, ...(holds.path ? { path: holds.path } : {}), ...(holds.third ? { third: holds.third } : {}) };
+        }
       }
       // Its dice, flown or not (the optional Birth mass and Age columns).
       if (diceOf) {
@@ -471,9 +483,10 @@ export function boxelTable(opts: {
       if (planetsOf && !flown && !row.bodies) {
         const planets = planetsOf(n);
         if (planets) {
-          // Planets or none, by the main star seen (index, route) or predicted (owner 2026-12-02).
-          const mix = boxelCode ? planetMixOf(boxelCode, row.mainStar, row.predictedStar ? predictedMixWeights(row.predictedStar) : undefined) : null;
-          row.planetOdds = metalOf(mix ? { ...planets, mix } : planets);
+          // Planets or none, by the main star seen (index, route) or predicted, the boxel's metallicity and its age.
+          const predicted = row.predictedStar ? predictedMixWeights(row.predictedStar) : undefined;
+          const own = boxelCode ? planetOddsKnowing(planets, boxelCode, { star: row.mainStar, predicted, metal, age: ageOf(n) }) : planets;
+          row.planetOdds = withHolds(own, row.holds);
         }
       }
       // A helium-rich boxel: how often such a system has a helium-rich gas giant, with its own gas giant chance.
@@ -490,29 +503,23 @@ export function boxelTable(opts: {
       for (const sp of new Set(indexSpecies)) tally.set(sp, (tally.get(sp) ?? 0) + 1);
     }
     /*
-      Boxels hold alike beyond their dice (docs/plan-01122026-queue.md item 6; shared/planetOdds.ts sharpenByBoxel):
-      his fully scanned systems and Spansh's look-up sharpen the odds of the systems nobody scanned. The galaxy index
-      alone is left out (its systems are the ones with biology, which hold more bodies).
-    */
-    /*
       Biology is partly a boxel's own too (shared/bioByAgePath.ts sharpenBioByBoxel): his systems scanned whole, whose
       biology signals are known, sharpen the chance of the ones nobody recorded. Spansh's look-up and the galaxy index
       are left out: a species they do not list is no sign of none (the index lists only systems with biology).
     */
-    if (oddsOf) {
+    if (holdsOf) {
       const known: { chance: number; hasBio: boolean }[] = [];
       for (let i = firstRow; i < rows.length; i++) {
         const r = rows[i]!;
         const total = r.bodies?.total;
         if (r.from !== "journal" || total == null || (r.bodies?.scanned ?? 0) < total || r.bio?.signals == null) continue;
-        const odds = oddsOf(r.n);
-        if (odds) known.push({ chance: odds.chance, hasBio: r.bio.signals > 0 || r.bio.species.length > 0 });
+        const odds = holdsOf(r.n, { star: r.mainStar, metal });
+        if (odds) known.push({ chance: odds.bio, hasBio: r.bio.signals > 0 || r.bio.species.length > 0 });
       }
-      const code = parseBoxel(`${b.prefix}0`)?.massCode as MassCode | undefined;
-      if (known.length && code)
+      if (known.length && boxelCode)
         for (let i = firstRow; i < rows.length; i++) {
           const r = rows[i]!;
-          if (r.bioOdds) r.bioOdds = sharpenBioByBoxel(code, r.bioOdds, known);
+          if (r.bioOdds) r.bioOdds = sharpenBioByBoxel(boxelCode as MassCode, r.bioOdds, known);
         }
     }
     if (planetsOf) {
@@ -522,7 +529,8 @@ export function boxelTable(opts: {
         const total = r.bodies?.total;
         if (total == null || !(r.from === "lookup" || (r.from === "journal" && (r.bodies?.scanned ?? 0) >= total))) continue;
         const own = planetsOf(r.n);
-        const odds = own ? metalOf(own) : null;
+        const moved = own && metal && boxelCode ? withMetal(own, boxelCode, metal) : own;
+        const odds = moved ? withHolds(moved, holdsOf?.(r.n, { star: r.mainStar, metal })) : null;
         if (odds)
           known.push({
             odds,
@@ -530,37 +538,37 @@ export function boxelTable(opts: {
             hasGasGiant: r.bodyTypes.some((t) => GAS_GIANT_TRAITS.has(t)),
             n: r.n,
             star: r.mainStar,
+            age: ageOf(r.n),
             judged: r.from === "journal",
           });
       }
-      // His whole scans, each judged from the boxel's other known systems (docs/plan-1.4.5.md §1).
-      const code = parseBoxel(`${b.prefix}0`)?.massCode;
-      const judged = code ? checkBoxelBodies(code, known, heliumGg == null, metal) : [];
+      // His whole scans, each judged from the boxel's other known systems (plan-1.4.5 §1).
+      const judged = boxelCode ? checkBoxelBodies(boxelCode, known, heliumGg == null, metal) : [];
       if (judged.length) bodyChecks.push(bodyCheckSummary(b.id, judged));
-      if (known.length)
+      if (known.length) {
+        const departures = known.map((k) => (boxelCode ? knownBodiesOf(boxelCode, k, { star: k.star, metal, age: k.age }) : k));
         for (let i = firstRow; i < rows.length; i++) {
           const r = rows[i]!;
           if (!r.planetOdds) continue;
-          r.planetOdds = sharpenByBoxel(r.planetOdds, known, heliumGg == null);
+          // Boxels hold alike beyond their dice: his fully scanned systems and the look-up sharpen the odds of the
+          // rest. The galaxy index alone is left out (its systems are the ones with biology, which hold more bodies).
+          r.planetOdds = sharpenByBoxel(r.planetOdds, departures, heliumGg == null, boxelCode ?? "");
           if (r.heliumRich) r.heliumRich.share = Math.round(r.heliumRich.ggShare * r.planetOdds.gasGiantShare * 100) / 100;
         }
+      }
     }
     /*
-      How young each unflown system is, by its dice and the boxel's age window (shared/systemAgeClass.ts, owner
-      2026-12-02): very young d and e systems hold far fewer planets and less biology. Last, on top of the boxel's
+      Very young d and e systems hold less biology and fewer worlds worth a visit too. Last, on top of the boxel's
       sharpening, which reads the dice odds alone.
     */
-    const ageCode = parseBoxel(`${b.prefix}0`)?.massCode as MassCode | undefined;
-    if (ageCode === "d" || ageCode === "e")
+    if (boxelCode === "d" || boxelCode === "e")
       for (let i = firstRow; i < rows.length; i++) {
         const r = rows[i]!;
-        const age = r.predictedStar?.ageClass;
+        const age = ageOf(r.n);
         if (!age) continue;
-        if (r.bioOdds) r.bioOdds = bioOddsByAge(r.bioOdds, ageCode, age);
-        if (r.planetOdds) {
-          r.planetOdds = planetOddsByAge(r.planetOdds, ageCode, age);
-          if (r.heliumRich) r.heliumRich.share = Math.round(r.heliumRich.ggShare * r.planetOdds.gasGiantShare * 100) / 100;
-        }
+        if (r.bioOdds && r.holds?.bodies == null) r.bioOdds = bioOddsByAge(r.bioOdds, boxelCode, age);
+        if (r.holds) r.holds = holdsByAge(r.holds, boxelCode, age);
+        if (r.planetOdds && r.holds) r.planetOdds.valuableShare = r.holds.valuable;
       }
   }
   return {
@@ -592,10 +600,6 @@ const NOTABLE_WEIGHT: Record<string, number> = {
   terraformable: 1,
 };
 
-/**
- * Every boxel the commander has flown through (owner, 2026-10-05: all of them, notable first), last
- * visit within `sinceIso` when given. A system with no recorded arrival time counts only under All.
- */
 /**
  * History a page at a time, newest first (owner, 2026-10-06: "go through the journal log from newest to
  * oldest … a loading circle … as older systems are loaded"). Grouping every flown system by boxel is
@@ -645,6 +649,10 @@ export function previousBoxelsPage(opts: {
   return { items, total: kept.length };
 }
 
+/**
+ * Every boxel the commander has flown through (owner, 2026-10-05: all of them, notable first), last
+ * visit within `sinceIso` when given. A system with no recorded arrival time counts only under All.
+ */
 export function previousBoxels(opts: {
   visited: Iterable<VisitedSystem>;
   visitedAt: (systemAddress: number) => string | null;

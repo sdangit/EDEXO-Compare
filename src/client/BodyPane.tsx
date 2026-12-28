@@ -10,7 +10,6 @@ import { fmtLsExact } from "@shared/format";
 import { FootfallContext } from "./footfallContext";
 import { RowContext, LiveRun } from "./rowContext";
 import { readableAtmosphereLead } from "@shared/atmosphereLabel";
-import { footfallCertainty } from "@shared/footfallValue";
 import { useCallback, memo, Suspense, useMemo, useState } from "react";
 import type { BodyComputed, OrganicGenusLock, PlanetScan, SpeciesMatch } from "@shared/types";
 import {
@@ -22,7 +21,7 @@ import {
 import { exomasteryDetailHasContent, groupedSortedMatches } from "./speciesMatchHelpers";
 import { bodyGenusProgress } from "@shared/genusProgress";
 import { ExomasteryHabitatMatchModal } from "./SharedModals";
-import { EDEXO_CODEX_NEW_ONLY_LS, readLsBool, writeLsBool } from "./lsPrefs";
+import { bodyFootfallOf, exoFilterView, isListed, type ExoFilter } from "@shared/exoFilter";
 import { oneOf, usePersistedState } from "./usePersistedState";
 import type { JumponiumDTO } from "@shared/jumponium";
 import { copyText } from "./copyText";
@@ -31,9 +30,7 @@ import { PlanetaryInfoPanel } from "./bodyPane/PlanetaryInfoPanel";
 import { SellRangeSide } from "./bodyPane/SellRangeSide";
 import { ExoSignalsPanel } from "./bodyPane/ExoSignalsPanel";
 import { CandidatesPanel } from "./bodyPane/CandidatesPanel";
-export { GlanceGenera } from "./BodyGlance";
 export { UnknownPlantCards } from "./bodyPane/UnknownPlantCards";
-export { expectedValueTitle } from "./bodyPane/expectedValueTitle";
 
 /** One empty list for a body with no on-foot locks, so the rows' context value keeps its identity. */
 const NO_LOCKS: readonly OrganicGenusLock[] = [];
@@ -42,8 +39,8 @@ export const BodyPane = memo(function BodyPane({
   body,
   liveRun,
   trip,
-  includeBacteriumInSearch,
-  onToggleIncludeBacterium,
+  filter,
+  onOpenFilter,
   jumponium,
 }: {
   body: BodyComputed;
@@ -53,8 +50,9 @@ export const BodyPane = memo(function BodyPane({
   liveRun: LiveRun | null;
   /** This body's flight from the arrival star, against the system's other biological bodies (A2). */
   trip?: ArrivalTrip | null;
-  includeBacteriumInSearch: boolean;
-  onToggleIncludeBacterium: () => void;
+  /** The exobiology filter, and its window. */
+  filter: ExoFilter;
+  onOpenFilter: () => void;
 }) {
   const [exoPayoutDetailOpen, setExoPayoutDetailOpen] = useState(false);
   const [journalScanModalOpen, setJournalScanModalOpen] = useState(false);
@@ -173,17 +171,9 @@ export const BodyPane = memo(function BodyPane({
    * below — a demoted row that you personally scanned still passes.
    */
   const [evidenceOnly, setEvidenceOnly] = useState(false);
-  /*
-    Only what would be a new codex entry (guild tester report, 2026-09-30: "for people who money isn't
-    a factor and just want to complete the Codex"). Remembered, like Compact. Filters on the same
-    `codexNew` mark the [CODEX] tags come from, and on nothing else.
-  */
-  const [codexNewOnly, setCodexNewOnlyState] = useState(() => readLsBool(EDEXO_CODEX_NEW_ONLY_LS, false));
-  const setCodexNewOnly = (v: boolean) => {
-    setCodexNewOnlyState(v);
-    writeLsBool(EDEXO_CODEX_NEW_ONLY_LS, v);
-  };
-  const codexNewCount = useMemo(() => body.matches.filter((m) => m.codexNew === true).length, [body.matches]);
+  // What his filter leaves of the list (shared/exoFilter.ts); the evidence switch narrows that further.
+  const filterView = exoFilterView(body, filter);
+  const filteredMatches = filterView.shown;
   const hasEvidence = useCallback(
     (m: BodyComputed["matches"][0]) =>
       // The composition scanner naming it here counts (owner, 2026-10-06), as does any log on the body.
@@ -192,11 +182,10 @@ export const BodyPane = memo(function BodyPane({
       (m.provenance != null && (m.provenance.firstHand || m.provenance.corpusInSystem > 0)),
     [],
   );
-  const evidenceCount = useMemo(() => body.matches.filter(hasEvidence).length, [body.matches, hasEvidence]);
+  const evidenceCount = useMemo(() => filteredMatches.filter(hasEvidence).length, [filteredMatches, hasEvidence]);
   const shownMatches = useMemo(
-    () =>
-      body.matches.filter((m) => (!evidenceOnly || hasEvidence(m)) && (!codexNewOnly || m.codexNew === true)),
-    [evidenceOnly, codexNewOnly, body.matches, hasEvidence],
+    () => (evidenceOnly ? filteredMatches.filter(hasEvidence) : filteredMatches),
+    [evidenceOnly, filteredMatches, hasEvidence],
   );
   /*
     A species he has sampled here is listed with the candidates, banner and all.
@@ -206,11 +195,11 @@ export const BodyPane = memo(function BodyPane({
     shown — `m.unlikely` is untouched, so the card keeps its banner and its reasons — but a row he
     has proved is on this body does not belong behind "show unlikely (N)".
   */
-  const likelyMatches = useMemo(() => shownMatches.filter((m) => !m.unlikely || m.sampledHere === true), [shownMatches]);
+  const likelyMatches = useMemo(() => shownMatches.filter(isListed), [shownMatches]);
   const compactCandidateView = candidateView === "auto" ? likelyMatches.length >= 3 : candidateView === "rows";
   const setCompactCandidateView = (next: (v: boolean) => boolean) =>
     setCandidateView(next(compactCandidateView) ? "rows" : "cards");
-  const unlikelyMatches = useMemo(() => shownMatches.filter((m) => m.unlikely && m.sampledHere !== true), [shownMatches]);
+  const unlikelyMatches = useMemo(() => shownMatches.filter((m) => !isListed(m)), [shownMatches]);
   // Genus order from the co-occurrence solver, most likely first. Ordering only — the probabilities
   // behind it are not calibrated, so nothing here renders a number.
   const genusOrder = useMemo(() => body.genusLikelihoods?.map((l) => l.genus) ?? null, [body.genusLikelihoods]);
@@ -232,15 +221,11 @@ export const BodyPane = memo(function BodyPane({
   const rowCtx = useMemo(() => ({ locks: organicLocks ?? NO_LOCKS, live: liveRun }), [organicLocks, liveRun]);
 
   // The body's first-footfall answer, shared with every species card below (WEBUI-REDESIGN 1.2).
-  const bodyFootfall = body.exoPayoutRange
-    ? footfallCertainty({
-        journalWasFootfalled: body.exoPayoutRange.journalWasFootfalled,
-        commanderFirstFootfall: body.exoPayoutRange.commanderFirstFootfall,
-      })
-    : "unknown";
+  const bodyFootfall = bodyFootfallOf(body);
+  const footfallCtx = useMemo(() => ({ certainty: bodyFootfall, x5: filter.footfallPrices }), [bodyFootfall, filter.footfallPrices]);
 
   return (
-    <FootfallContext.Provider value={bodyFootfall}>
+    <FootfallContext.Provider value={footfallCtx}>
       <RowContext.Provider value={rowCtx}>
         <div className={`body-pane${compactCandidateView ? " body-pane--rows" : ""}`}>
           <BodyGlanceBar
@@ -283,7 +268,6 @@ export const BodyPane = memo(function BodyPane({
             */}
             <SellRangeSide
               body={body}
-              includeBacteriumInSearch={includeBacteriumInSearch}
               exoPayoutDetailOpen={exoPayoutDetailOpen}
               setExoPayoutDetailOpen={setExoPayoutDetailOpen}
             />
@@ -307,7 +291,6 @@ export const BodyPane = memo(function BodyPane({
             <CandidatesPanel
               body={body}
               sc={sc}
-              bodyFootfall={bodyFootfall}
               comparisonBodySummary={comparisonBodySummary}
               likelyMatches={likelyMatches}
               unlikelyMatches={unlikelyMatches}
@@ -317,14 +300,12 @@ export const BodyPane = memo(function BodyPane({
               candidateView={candidateView}
               compactCandidateView={compactCandidateView}
               setCompactCandidateView={setCompactCandidateView}
-              includeBacteriumInSearch={includeBacteriumInSearch}
-              onToggleIncludeBacterium={onToggleIncludeBacterium}
+              filter={filter}
+              filterView={filterView}
+              onOpenFilter={onOpenFilter}
               evidenceOnly={evidenceOnly}
               setEvidenceOnly={setEvidenceOnly}
               evidenceCount={evidenceCount}
-              codexNewOnly={codexNewOnly}
-              setCodexNewOnly={setCodexNewOnly}
-              codexNewCount={codexNewCount}
               showUnlikely={showUnlikely}
               setShowUnlikely={setShowUnlikely}
             />

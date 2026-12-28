@@ -1,5 +1,5 @@
 /**
- * The EDDN watch tab (docs/plan-01122026-eddn-watch.md §4b; rebuilt for 1.4.4, plan-1.4.4-optimization.md §10d).
+ * The EDDN watch tab (plan-01122026-eddn-watch §4b; rebuilt for 1.4.4, plan-1.4.4-optimization.md §10d).
  *
  * Owner, 2026-12-04: "The idea was not to save everything scanned, only specific things with filters, like
  * exobiology above X amount, specific star or planet types, GGGs, helium giants ... Including first discoveries of a
@@ -8,7 +8,7 @@
  * Rules (keep / drop, Test, ring the bell), Codex (the ledger, new in region), Scoreboard (points per app); and the
  * 1.4.3 list of everything heard, with its search and main-screen alerts, last.
  *
- * The switch and status line are the same setting as Options → Notify me. A pop-up when tab view is off.
+ * The switch and status line are the same setting as Options → Notices. A pop-up when tab view is off.
  */
 import { useCallback, useEffect, useState } from "react";
 import type { NotifySettingsDTO } from "@shared/notices";
@@ -27,6 +27,7 @@ import { EddnLiveView } from "./EddnLiveView";
 import { EddnRulesView } from "./EddnRulesView";
 import { EddnCodexView } from "./EddnCodexView";
 import { EddnScoreView } from "./EddnScoreView";
+import { useTabInFront } from "../tabs/TabHost";
 
 const VIEWS: readonly [EddnTabView, string][] = [
   ["kept", "Kept"],
@@ -39,14 +40,16 @@ const VIEWS: readonly [EddnTabView, string][] = [
 
 export function EddnWatchScreen({ onClose }: { onClose: () => void }) {
   const dialogRef = useModal<HTMLDivElement>(true, onClose);
+  const inFront = useTabInFront();
   const screenRole = useScreenRole();
   const tab = useEddnTab();
   const [settings, setSettings] = useState<NotifySettingsDTO | null>(null);
   const [status, setStatus] = useState<EddnCollectStatusDTO | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // The switch and the status line: the same setting as Options → Notify me.
+  // The switch and the status line: the same setting as Options → Notices.
   useEffect(() => {
+    if (!inFront) return;
     let alive = true;
     const load = () =>
       void fetch("/api/settings/notify")
@@ -63,7 +66,7 @@ export function EddnWatchScreen({ onClose }: { onClose: () => void }) {
       alive = false;
       clearInterval(t);
     };
-  }, []);
+  }, [inFront]);
 
   // The collector's counters and rules (Kept's rule filter, Live, the tab counts).
   const loadStatus = useCallback(() => {
@@ -72,10 +75,11 @@ export function EddnWatchScreen({ onClose }: { onClose: () => void }) {
     });
   }, []);
   useEffect(() => {
+    if (!inFront) return;
     loadStatus();
     const t = setInterval(loadStatus, 3000);
     return () => clearInterval(t);
-  }, [loadStatus]);
+  }, [inFront, loadStatus]);
 
   const on = settings?.prefs.eddnWatch?.on ?? false;
   const switchOn = useCallback((v: boolean) => {

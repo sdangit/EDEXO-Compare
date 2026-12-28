@@ -1,4 +1,5 @@
 "use strict";
+/* global document, window */
 
 const { contextBridge, ipcRenderer } = require("electron");
 
@@ -41,13 +42,6 @@ contextBridge.exposeInMainWorld("edexoElectron", {
       };
     },
   },
-  /** @returns {Promise<{ opened: boolean; paths?: string[]; error?: string }>} */
-  toggleFootOverlay: () => ipcRenderer.invoke("edexo:toggle-foot-overlay"),
-  /**
-   * @param {{ pathname: string, width?: number, height?: number }} opts
-   * @returns {Promise<{ opened: boolean; paths?: string[]; error?: string }>}
-   */
-  openHudOverlay: (opts) => ipcRenderer.invoke("edexo:open-hud-overlay", opts),
   /** @returns {Promise<{ opened: boolean; paths?: string[]; error?: string }>} */
   toggleHudOverlay: (opts) => ipcRenderer.invoke("edexo:toggle-hud-overlay", opts),
   /**
@@ -96,6 +90,10 @@ contextBridge.exposeInMainWorld("edexoElectron", {
   getTrayPref: () => ipcRenderer.invoke("edexo:get-tray-pref"),
   /** @param {{ enabled: boolean }} opts */
   setTrayPref: (opts) => ipcRenderer.invoke("edexo:set-tray-pref", opts),
+  /** The cockpit HUD's settings (hudCockpit.cjs; the launcher's Overlay > d3d11 tab). */
+  getCockpitHud: () => ipcRenderer.invoke("edexo:get-cockpit-hud"),
+  /** @param {Record<string, unknown>} patch  only the launcher's change counts */
+  setCockpitHud: (patch) => ipcRenderer.invoke("edexo:set-cockpit-hud", patch),
   /** Closing the app window (plan-1.4.5.md §4f): `{ choice: "ask" | "both" | "app" }`. */
   getCloseAppPref: () => ipcRenderer.invoke("edexo:get-close-app-pref"),
   /** @param {{ choice: "ask" | "both" | "app" }} opts */
@@ -142,8 +140,7 @@ contextBridge.exposeInMainWorld("edexoElectron", {
    * @returns {Promise<{ opened: boolean; focused?: boolean; error?: string }>}
    */
   openColonizeWindow: () => ipcRenderer.invoke("edexo:open-colonize-window"),
-  /** @returns {Promise<{ opened: boolean; paths?: string[] }>} */
-  getFootOverlayOpen: () => ipcRenderer.invoke("edexo:foot-overlay-state"),
+  openTraderWindow: () => ipcRenderer.invoke("edexo:open-trader-window"),
   /** @returns {Promise<{ paths: string[] }>} */
   getHudOverlayState: () => ipcRenderer.invoke("edexo:hud-overlay-state"),
   /**
@@ -167,6 +164,14 @@ contextBridge.exposeInMainWorld("edexoElectron", {
    * @returns {Promise<{ path: string | null }>}
    */
   pickFolder: (opts) => ipcRenderer.invoke("edexo:pick-folder", opts),
+  /*
+    Screenshots (plan-1.4.8 item 14; electron/screenshots.cjs), launcher only: its settings for the key and the watch
+    of the game's folder, a finished shot to convert, and the Recycle Bin for a converted original.
+  */
+  setScreenshotPrefs: (p) => ipcRenderer.invoke("edexo:screenshots-prefs", p),
+  onScreenshotReady: (cb) => listen("edexo:screenshot-ready", cb),
+  onScreenshotNote: (cb) => listen("edexo:screenshot-note", cb),
+  trashFile: (p) => ipcRenderer.invoke("edexo:trash-file", p),
   /** Close and start the app again (a staged restore is applied at start). Launcher only. */
   relaunch: () => ipcRenderer.invoke("edexo:relaunch"),
   // "Download & Install": installs the downloaded, checked update on the way out (electron/updater.cjs).
@@ -240,6 +245,15 @@ contextBridge.exposeInMainWorld("edexoElectron", {
       };
     },
   },
+});
+
+/*
+  A minimised app window still counts as visible to its page (backgroundThrottling is off, appWindows.cjs), so it is
+  told: a class on the page and an event when that changes (HeaderArt.tsx stops drawing).
+*/
+ipcRenderer.on("edexo:window-minimised", (_e, on) => {
+  document.documentElement.classList.toggle("window-minimised", on === true);
+  window.dispatchEvent(new Event("edexo:window-minimised"));
 });
 
 /** `cb` with each message on `channel` (the event left out); the returned function stops it (code review E). */

@@ -17,7 +17,11 @@ export function onSellOrganicData(store: GameStateStore, line: JournalLine): voi
     if (!raw || typeof raw !== "object") continue;
     const bio = raw as Record<string, unknown>;
     const sk = speciesKeyFromSellBio(bio);
-    const idx = store.pendingOrganicSales.findIndex((p) => p.speciesKey === sk);
+    // The sale names the species, not the body: with several of it waiting, the one whose body says the same about the
+    // first-footfall bonus (statistics.ts `withBonus` pairs them the same way), else the oldest.
+    const paidFirst = Number(bio.Bonus) > 0;
+    const same = store.pendingOrganicSales.findIndex((p) => p.speciesKey === sk && store.firstFootfallBodies.has(p.bodyKey) === paidFirst);
+    const idx = same >= 0 ? same : store.pendingOrganicSales.findIndex((p) => p.speciesKey === sk);
     if (idx >= 0) {
       const [removed] = store.pendingOrganicSales.splice(idx, 1);
       if (removed) {
@@ -33,7 +37,7 @@ export function onSellOrganicData(store: GameStateStore, line: JournalLine): voi
         const credits = (Number.isFinite(value) ? value : 0) + (Number.isFinite(bonus) ? bonus : 0);
         const addr = systemAddressOfBodyKey(removed.bodyKey);
         if (credits > 0 && Number.isFinite(addr)) {
-          addSoldTally(store, store.soldOrganicBySystem, addr, credits, 1, ts);
+          addSoldTally(store.soldOrganicBySystem, addr, credits, 1, ts);
         }
       }
     }
@@ -45,34 +49,43 @@ export function onSellOrganicData(store: GameStateStore, line: JournalLine): voi
 export function onSellExplorationDataEtc(store: GameStateStore, line: JournalLine, event: string): void {
   const o = line as Record<string, unknown>;
   // Recorded before the clear, which is what removes the rows this is attributed to.
-  recordExplorationSale(store, o, event === "MultiSellExplorationData" ? o.Discovered : o.Systems);
-  if (event === "SellExplorationData") clearExplorationForSoldSystems(store, o.Systems);
-  else clearExplorationForSoldSystemsMulti(store, o.Discovered);
+  const sold = soldSystems(store, event === "MultiSellExplorationData" ? o.Discovered : o.Systems);
+  recordExplorationSale(store, o, sold);
+  clearExplorationDataForSystems(store, sold.flatMap((s) => s.addr ?? []));
   return;
 }
 
+/** The visited systems' addresses by name, the first of two with one name: made once, then kept up by the store. */
+function visitedByName(store: GameStateStore): Map<string, number> {
+  if (!store.visitedAddressByName) {
+    const map = (store.visitedAddressByName = new Map<string, number>());
+    for (const [addr, sys] of store.visitedSystems) {
+      const k = sys.trim().toLowerCase();
+      if (!map.has(k)) map.set(k, addr);
+    }
+  }
+  return store.visitedAddressByName;
+}
+
 /**
- * Resolve journal `StarSystem` names to addresses (visited list first, then merged exploration rows),
- * for one sale. Built once per sale, not walked per sold system: each name used to lowercase every
- * system the commander ever visited (plan 2.3, Opus 21).
+ * Resolve journal `StarSystem` names to addresses (visited list first, then merged exploration rows), for one sale. The
+ * rows are walked once per sale, and only when a sold system is not among the visited ones.
  */
 export function systemAddressesByName(store: GameStateStore): (name: string) => number | null {
-  let map: Map<string, number> | null = null;
+  let scanned: Map<string, number> | null = null;
   return (name) => {
     const n = name.trim().toLowerCase();
     if (!n) return null;
-    if (!map) {
-      map = new Map();
-      for (const [addr, sys] of store.visitedSystems) {
-        const k = sys.trim().toLowerCase();
-        if (!map.has(k)) map.set(k, addr);
-      }
+    const visited = visitedByName(store).get(n);
+    if (visited != null) return visited;
+    if (!scanned) {
+      scanned = new Map();
       for (const rec of store.explorationScans.values()) {
         const k = rec.starSystem?.trim().toLowerCase();
-        if (k && !map.has(k)) map.set(k, rec.systemAddress);
+        if (k && !scanned.has(k)) scanned.set(k, rec.systemAddress);
       }
     }
-    return map.get(n) ?? null;
+    return scanned.get(n) ?? null;
   };
 }
 
@@ -87,7 +100,7 @@ export function clearExplorationDataForSystems(store: GameStateStore, systemAddr
   for (const systemAddress of systems) {
     const prefix = `${systemAddress}:`;
     const fresh = store.scanIndexIsFresh();
-    const moved: { kind: "live" | "sold"; rec: ExplorationScanRecord; drop?: boolean }[] = [];
+    const moved: { rec: ExplorationScanRecord; drop: true }[] = [];
     // The system's own rows from the index when it is fresh, not a walk over every record.
     const rows = fresh
       ? [...store.liveScansInSystem(systemAddress)].map((r) => [bodyKey(r.systemAddress, r.bodyId), r] as const)
@@ -96,9 +109,10 @@ export function clearExplorationDataForSystems(store: GameStateStore, systemAddr
       if (sold) store.soldBodyKeys.add(k);
       // The value is sold; the physics is not. See soldExplorationScans.
       store.soldExplorationScans.set(k, rec);
+      store.bodies.sold(k, rec);
       store.explorationScans.delete(k);
       store.explorationScansRevision += 1;
-      moved.push({ kind: "sold", rec }, { kind: "live", rec, drop: true });
+      moved.push({ rec, drop: true });
     }
     store.patchScanIndex(fresh, moved);
     store.fssAllBodiesCompleteSystems.delete(systemAddress);
@@ -161,14 +175,15 @@ export function markBodiesSold(store: GameStateStore, keys: Iterable<string>): v
       continue;
     }
     const fresh = store.scanIndexIsFresh();
-    const moved: { kind: "live" | "sold"; rec: ExplorationScanRecord; drop?: boolean }[] = [];
+    const moved: { rec: ExplorationScanRecord; drop: true }[] = [];
     for (const k of named) {
       const rec = store.explorationScans.get(k);
       if (!rec) continue;
       store.soldExplorationScans.set(k, rec);
+      store.bodies.sold(k, rec);
       store.explorationScans.delete(k);
       store.explorationScansRevision += 1;
-      moved.push({ kind: "sold", rec }, { kind: "live", rec, drop: true });
+      moved.push({ rec, drop: true });
       if (store.dssMappedBodyKeys.delete(k)) store.archivedDssMappedBodyKeys.add(k);
       store.dssFirstMapperEligibleByBodyKey.delete(k);
       store.dssMappingEfficientByBodyKey.delete(k);
@@ -181,7 +196,6 @@ export function markBodiesSold(store: GameStateStore, keys: Iterable<string>): v
 
 /** Add to a per-system tally, keeping the latest timestamp. */
 export function addSoldTally(
-  store: GameStateStore,
   map: Map<number, SoldTally>,
   systemAddress: number,
   credits: number,
@@ -197,6 +211,24 @@ export function addSoldTally(
 }
 
 /**
+ * The systems a sale lists, with their address and body count: `SellExplorationData.Systems` (names, or objects with
+ * SystemAddress / SystemName) and `MultiSellExplorationData.Discovered` ({ SystemName, NumBodies }). One whose name no
+ * visited or scanned system has carries no address.
+ */
+function soldSystems(store: GameStateStore, listed: unknown): { addr: number | null; bodies: number }[] {
+  if (!Array.isArray(listed)) return [];
+  const byName = systemAddressesByName(store);
+  return listed.map((item: unknown) => {
+    const o = (typeof item === "string" ? { SystemName: item } : (item ?? {})) as Record<string, unknown>;
+    const name = o.SystemName ?? o.StarSystem ?? o.System;
+    const given = typeof o.SystemAddress === "number" && Number.isFinite(o.SystemAddress) ? o.SystemAddress : null;
+    const addr = given ?? (typeof name === "string" ? byName(name) : null);
+    const n = Number(o.NumBodies);
+    return { addr, bodies: Number.isFinite(n) && n > 0 ? n : 0 };
+  });
+}
+
+/**
  * Credit an exploration sale to the systems it covered.
  *
  * The journal gives one `TotalEarnings` for the whole batch and, at best, a body count per system.
@@ -207,85 +239,19 @@ export function addSoldTally(
  * `TotalEarnings` is preferred over `BaseValue + Bonus` because it is what actually arrived: the
  * other two are the pre-discount figures and do not always sum to it.
  */
-export function recordExplorationSale(store: GameStateStore, line: Record<string, unknown>, listed: unknown): void {
-  if (!Array.isArray(listed) || listed.length === 0) return;
+function recordExplorationSale(store: GameStateStore, line: Record<string, unknown>, rows: { addr: number | null; bodies: number }[]): void {
   const total = Number(line.TotalEarnings);
   const fallback = Number(line.BaseValue) + Number(line.Bonus);
   const earned = Number.isFinite(total) && total > 0 ? total : Number.isFinite(fallback) ? fallback : 0;
   if (!(earned > 0)) return;
   const ts = typeof line.timestamp === "string" ? line.timestamp : "";
 
-  const rows: { addr: number; bodies: number }[] = [];
-  const byName = systemAddressesByName(store);
-  for (const item of listed) {
-    let addr: number | null = null;
-    let bodies = 0;
-    if (typeof item === "string") {
-      addr = byName(item);
-    } else if (item && typeof item === "object") {
-      const o = item as Record<string, unknown>;
-      if (typeof o.SystemAddress === "number" && Number.isFinite(o.SystemAddress)) addr = o.SystemAddress;
-      else {
-        const nm = o.SystemName ?? o.StarSystem ?? o.System;
-        if (typeof nm === "string") addr = byName(nm);
-      }
-      const n = Number(o.NumBodies);
-      if (Number.isFinite(n) && n > 0) bodies = n;
-    }
-    if (addr != null) rows.push({ addr, bodies });
-  }
   if (rows.length === 0) return;
 
   const totalBodies = rows.reduce((n, r) => n + r.bodies, 0);
   for (const r of rows) {
+    if (r.addr == null) continue; // its share stays its own, not the others'
     const share = totalBodies > 0 ? r.bodies / totalBodies : 1 / rows.length;
-    addSoldTally(store, store.soldExplorationBySystem, r.addr, earned * share, r.bodies, ts);
+    addSoldTally(store.soldExplorationBySystem, r.addr, earned * share, r.bodies, ts);
   }
-}
-
-/** `SellExplorationData.Systems` — string names and/or objects with SystemAddress / SystemName. */
-export function clearExplorationForSoldSystems(store: GameStateStore, systems: unknown): void {
-  if (!Array.isArray(systems)) return;
-  const byName = systemAddressesByName(store);
-  const sold: number[] = [];
-  for (const item of systems) {
-    if (typeof item === "string") {
-      const addr = byName(item);
-      if (addr != null) sold.push(addr);
-      continue;
-    }
-    if (!item || typeof item !== "object") continue;
-    const o = item as Record<string, unknown>;
-    if (typeof o.SystemAddress === "number" && Number.isFinite(o.SystemAddress)) {
-      sold.push(o.SystemAddress);
-      continue;
-    }
-    const nm = o.SystemName ?? o.StarSystem ?? o.System;
-    if (typeof nm === "string") {
-      const addr = byName(nm);
-      if (addr != null) sold.push(addr);
-    }
-  }
-  clearExplorationDataForSystems(store, sold);
-}
-
-/** `MultiSellExplorationData.Discovered` — { SystemName, NumBodies }[] (optional SystemAddress). */
-export function clearExplorationForSoldSystemsMulti(store: GameStateStore, discovered: unknown): void {
-  if (!Array.isArray(discovered)) return;
-  const byName = systemAddressesByName(store);
-  const sold: number[] = [];
-  for (const item of discovered) {
-    if (!item || typeof item !== "object") continue;
-    const o = item as Record<string, unknown>;
-    if (typeof o.SystemAddress === "number" && Number.isFinite(o.SystemAddress)) {
-      sold.push(o.SystemAddress);
-      continue;
-    }
-    const nm = o.SystemName;
-    if (typeof nm === "string") {
-      const addr = byName(nm);
-      if (addr != null) sold.push(addr);
-    }
-  }
-  clearExplorationDataForSystems(store, sold);
 }

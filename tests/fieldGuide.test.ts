@@ -30,6 +30,18 @@ describe("field guide", () => {
     expect(buildFieldGuide(getProjectRoot(), db)).toBe(guide);
   });
 
+  it("gives each species the colours the candidate list shows, so the Colour filter finds them (owner 2026-12-16)", () => {
+    const guide = buildFieldGuide(getProjectRoot(), getCachedSpeciesDatabase());
+    const aleoida = guide.genera.find((g) => g.id === "aleoida")!;
+    const arcus = aleoida.species.find((s) => s.name === "Aleoida arcus")!;
+    const colours = Object.fromEntries(arcus.colours!.map);
+    // The genus file's own table leaves the white dwarf out and gives a Y dwarf Teal; ED-DSN's per species does not.
+    expect(colours.D).toBe("Indigo");
+    expect(colours.Y).toBe("Amethyst");
+    expect(arcus.colours!.by).toBe("star");
+    expect(aleoida.species.filter((s) => s.colours?.map.some(([, c]) => c === "Indigo")).length).toBe(aleoida.species.length);
+  });
+
   it("reads the published conditions and profile shares the way the website does", () => {
     const g = buildGuideGenus(
       "x",
@@ -155,3 +167,14 @@ describe("field guide", () => {
   });
 });
 
+
+// Review 2026-12-18: ED-DSN's star keys ("AEBE", "AE/BE", "H") are not the genus files' ("AeBe"): a star rule must still
+// read "by the star", never "the body's geology".
+describe("a colour rule's own source", () => {
+  it("decides what the colour follows", async () => {
+    const { guideColoursFromRule } = await import("../src/shared/fieldGuide.js");
+    expect(guideColoursFromRule({ source: "star", map: { AEBE: "Lime", H: "Grey", "AE/BE": "Lime" } })?.by).toBe("star");
+    expect(guideColoursFromRule({ source: "material", map: { Antimony: "Teal" } })?.by).toBe("material");
+    expect(guideColoursFromRule({ source: "star", map: {} })).toBeNull();
+  });
+});

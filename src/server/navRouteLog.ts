@@ -14,7 +14,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { EDSM_USER_AGENT } from "./edsmSystemHydration.js";
 import { edexoApiKnownNames } from "./edexoApiReads.js";
-import { edexoApiFirst, otherLookupsAllowed } from "./lookupPolicy.js";
+import { EDSM_OFF, edexoApiFirst, edsmAllowed } from "./lookupPolicy.js";
 import type { NavRouteWaypointDTO } from "./navRouteFuel.js";
 import { resolveCommanderDataDir } from "./paths.js";
 import { writeFileAtomic } from "./atomicWrite.js";
@@ -126,7 +126,6 @@ export function flushNavRouteLog(): void {
   saveNow();
 }
 function saveNow(): void {
-  revision++;
   try {
     const f = filePath();
     const body: FileShape = { formatVersion: 2, routes, systems: [...systems.values()] };
@@ -203,17 +202,11 @@ export function navRouteLog(): {
   };
 }
 
-/** One kept system, by address. */
-export function plottedSystem(address: number): NavRouteSystem | null {
-  ensureLoaded();
-  return systems.get(address) ?? null;
-}
-
 /**
  * Every kept system, compact for the map's layer and the search: [address, name, star class, x, y, z, EDSM (0 not
  * asked, 1 knows it, 2 does not), routes].
+ * The answer as one number: 0 not asked, 1 / 2 known / not by EDSM, 3 / 4 known / not by EDEXO-API (owner 2026-12-10).
  */
-/** The answer as one number: 0 not asked, 1 / 2 known / not by EDSM, 3 / 4 known / not by EDEXO-API (owner 2026-12-10). */
 export function plottedSystemsCompact(): [number, string, string, number, number, number, 0 | 1 | 2 | 3 | 4, number][] {
   ensureLoaded();
   return [...systems.values()].map((s) => [
@@ -269,6 +262,7 @@ export function clearNavRouteLog(): void {
   routes = [];
   systems.clear();
   lastKey = "";
+  revision++;
   saveNow();
 }
 
@@ -305,13 +299,13 @@ export async function checkNavRouteSystemsOnEdsm(
       saveSoon();
       return;
     }
-    if (!otherLookupsAllowed("known")) {
-      checking = { done: 0, total: todo.length, note: "EDEXO-API could not be asked; Spansh and EDSM are off as its backup (Options)" };
-      setTimeout(() => {
-        checking = null;
-      }, 15_000).unref?.();
-      return;
-    }
+  }
+  if (todo.length && !edsmAllowed()) {
+    checking = { done: 0, total: todo.length, note: edexoApiFirst("known") ? `EDEXO-API could not be asked; ${EDSM_OFF}` : EDSM_OFF };
+    setTimeout(() => {
+      checking = null;
+    }, 15_000).unref?.();
+    return;
   }
   try {
     for (let i = 0; i < todo.length; i += NAMES_PER_REQUEST) {

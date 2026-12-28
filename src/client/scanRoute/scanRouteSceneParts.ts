@@ -1,11 +1,12 @@
 /**
- * The scan route scene's parts (split out of scanRouteScene.ts, docs/plan-1.4.5.md §3): the colours and sizes of
- * bodies, the ship's mark and its leg to the target, and the scene's shape.
+ * The scan route scene's parts (split out of scanRouteScene.ts): the colours and sizes of
+ * bodies (their pictures: scanRouteIcons.ts), the ship's mark and its leg to the target, and the scene's shape.
  */
 import * as THREE from "three";
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { type ScanRouteBodyDTO, type ScanRouteDTO } from "@shared/dto/routeSystem.js";
-import { predictGasGiantLook, renderGasGiantMap } from "@shared/gasGiantLook";
+import { METRES_PER_LS } from "@shared/orbitPositions";
+import { starRadius, starSizeOf, type StarClassKey } from "../systemMapModel";
 
 export type ScanScale = "true" | "compact";
 /** Which bodies are named (owner, 2026-11-05): every one (as the zoom allows), the route's stops, or the next stop. */
@@ -34,61 +35,48 @@ export function planetColour(cls: string | null): number {
   return 0xa8927a;
 }
 
-/**
- * A gas giant's predicted look as a texture for its sphere (owner 2026-12-07: similar-looking gas giants on the route
- * planner): the generated planet of shared/gasGiantLook.ts (bands, eddies, storms, the default green of a rung on a
- * crack), tinted by the system's main star, as an equirectangular map round the sphere. Null for every other body (it keeps its flat colour).
- */
-export function gasGiantTexture(b: ScanRouteBodyDTO, mainStar: ScanRouteDTO["mainStar"], systemAddress?: number): THREE.Texture | null {
-  if (b.kind !== "planet") return null;
-  const look = predictGasGiantLook({
-    planetClass: b.cls,
-    surfaceTempK: b.tempK ?? null,
-    massEM: b.massEM ?? null,
-    radiusM: b.radiusKm != null ? b.radiusKm * 1000 : null,
-    mainStar: mainStar ?? null,
-    // The System map's seed (its bodyKey), so both draw the same belts and storms (review 2026-12-10).
-    seed: systemAddress != null ? `${systemAddress}:${b.id}` : b.name,
-    tempPrecise: !b.edsmTemp,
-  });
-  if (!look || typeof document === "undefined") return null;
-  const w = 128;
-  const h = 64;
-  /*
-    The picture is drawn once per look (review 2026-12-10: ~75 ms a giant, redone on every show(): each scan in the
-    system, each scale toggle). The texture is new each time over the kept canvas: the scene disposes its own.
-  */
-  const key = JSON.stringify(look);
-  let canvas = mapCanvasCache.get(key);
-  if (!canvas) {
-    canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
-    const img = ctx.createImageData(w, h);
-    img.data.set(renderGasGiantMap(look, w, h));
-    ctx.putImageData(img, 0, 0);
-    mapCanvasCache.set(key, canvas);
-    if (mapCanvasCache.size > MAP_CANVAS_MAX) mapCanvasCache.delete(mapCanvasCache.keys().next().value!);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+/** A star's class, its size in suns and its radius on the System map (map units). */
+export function starOf(b: ScanRouteBodyDTO): { key: StarClassKey; giant: boolean; suns: number | undefined; r: number } {
+  const s = starSizeOf(b.cls ?? undefined, b.radiusKm != null ? b.radiusKm * 1000 : null);
+  return { ...s, r: starRadius(s.key, s.giant, s.suns) };
 }
-/** Gas giant pictures already drawn, by look (oldest dropped past the cap: ~32 KB each). */
-const mapCanvasCache = new Map<string, HTMLCanvasElement>();
-const MAP_CANVAS_MAX = 200;
 
-/** Drawn size in the compact view (its units), and in pixels in the true one; a moon smaller than a planet. */
+/** A sun-like star's size. */
+const SUN_SIZE = 1.4;
+/**
+ * Drawn size in the compact view (its units), and in pixels in the true one; a moon smaller than a planet. Stars are
+ * to each other as on the System map: a supergiant three times a sun-like one, a white dwarf little over half of it.
+ */
 export function bodySize(b: ScanRouteBodyDTO): number {
-  if (b.kind === "star") return 1.4;
+  if (b.kind === "star") return (SUN_SIZE * starOf(b).r) / 25;
   const c = (b.cls ?? "").toLowerCase();
   if (c.includes("gas giant")) return b.moon ? 0.6 : 0.9;
   return b.moon ? 0.35 : 0.55;
 }
-/** Pixels on screen for a body of size 1 in the true view. */
-export const PX_PER_SIZE = 7;
+/**
+ * Pixels on screen for a body of size 1: at least {@link PX_MIN} (a planet 7.7 px across its radius), growing with the
+ * room round it on screen (a quarter of the way to its nearest neighbour) up to {@link PX_MAX}, so a planet and its moons
+ * zoomed in show their pictures and a crowded view keeps them apart (owner 2026-12-19, of a fixed 10: "way too small,
+ * make them scale just a bit better"). The compact view's own size wins where it is bigger.
+ */
+export const PX_MIN = 14;
+export const PX_MAX = 32;
+export function pxPerSize(roomPx: number): number {
+  return Math.max(PX_MIN, Math.min(PX_MAX, roomPx * 0.25));
+}
+/**
+ * A body's radius on screen, pixels. A giant star is that much larger only where there is room: crowded, it keeps half
+ * of its extra size (by the square root), and it stays clear of the middle between it and its neighbour.
+ */
+export function bodyPx(size: number, roomPx: number): number {
+  const px = size * pxPerSize(roomPx);
+  if (size <= SUN_SIZE * 1.25) return px;
+  return Math.max(PX_MIN * Math.sqrt(SUN_SIZE * size), Math.min(px, roomPx * 0.45));
+}
+/** A star's true radius, light-seconds: what the true view never draws it smaller than (a supergiant is hundreds). */
+export function starRadiusLs(b: ScanRouteBodyDTO): number {
+  return b.kind === "star" && b.radiusKm ? (b.radiusKm * 1000) / METRES_PER_LS : 0;
+}
 /** A name shows in the true view once its orbit is this many pixels across (route stops always). */
 export const LABEL_MIN_PX = 28;
 /** The grid's squares: 1 ls to 10 M ls. */
@@ -189,10 +177,21 @@ export interface ScanRouteScene {
 
 export type Drawn = {
   id: number;
-  mesh: THREE.Mesh;
+  /** The body: its System map picture facing the camera (scanRouteIcons.ts), or a plain sphere where none was drawn. */
+  mesh: THREE.Object3D;
+  /** The picture's size for a body of size 1 (twice its extent in disc radii); 1 for a sphere. */
+  k: number;
   halo: THREE.Mesh | null;
   size: number;
+  /** Its least radius in scene units: its size in the compact view, a star's true one in the other (else 0). */
+  world: number;
+  /** Its radius as last drawn, scene units. */
+  r: number;
+  /** How far its nearest neighbour is (scene units): the room it may grow into on screen. */
+  room: number;
   label: CSS2DObject | null;
+  /** The name's gap under the body last set (pixels). */
+  labelPx: number;
   /** Route stops keep their names at any zoom. */
   stop: boolean;
   /** The orbit's size (scene units): the name shows once it is big enough on screen. */

@@ -1,5 +1,5 @@
 /*
-  The launcher's styles (launcher.html), moved out of the page's one <style> block in 1.3.1 (discuss item 19): Vite
+  The launcher's styles (launcher.html), moved out of the page's one \3c style> block in 1.3.1 (discuss item 19): Vite
   gives the file a hashed name, so it is cached for a year instead of read again with every page load.
 */
 /*
@@ -483,17 +483,47 @@ option:focus-visible::checkmark {
 .cmdr-pick__note--warn {
   color: #ffd23f;
 }
-/* A split button that stays one tile wide (Exomastery), so the tiles keep their pairs. */
-.launcher-actions > .btn-split.btn-split--tile {
-  grid-column: auto;
+/* Settings: one row across, quieter than the four above it (launcher/settings.js). */
+.launcher-actions > .btn-settings {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 0;
 }
-.btn-split--tile .btn-split-main {
-  padding: 12px 12px;
+.btn-settings .glyph {
+  flex: 0 0 18px;
+  margin: 0;
 }
-.btn-split--tile .btn-split-menu {
-  min-width: 17rem;
+#settingsModal .launcher-actions {
+  margin: 12px 0 0;
 }
-
+#settingsModal .btn {
+  min-height: 72px;
+}
+#settingsModal #settingsClose {
+  min-height: 0;
+  margin-top: 14px;
+}
+/* One dialog in sight: the one opened from another takes its place, and that one is back when it closes. */
+.modal-bg.on:has(~ .modal-bg.on) > .modal {
+  visibility: hidden;
+}
+.settings-app {
+  margin-top: 14px;
+  padding-top: 2px;
+  border-top: 1px solid var(--hud-faint);
+}
+.settings-app .tray-pref {
+  margin-top: 12px;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+  color: var(--hud-text);
+}
+.settings-app .tray-note {
+  font-size: 0.72rem;
+  color: var(--hud-hi);
+}
 /* ---- buttons: primary (filled), tile (holo) ----------------------------------------------- */
 .btn {
   --cut: 10px;
@@ -727,6 +757,12 @@ option:focus-visible::checkmark {
     transform: translateY(-6px) scaleY(0.96);
   }
 }
+/* The same list lying open in a dialog (Exomastery). */
+.btn-split-menu.btn-list {
+  position: static;
+  margin: 12px 0;
+  box-shadow: none;
+}
 .btn-split-menu button[hidden] {
   display: none;
 }
@@ -761,7 +797,7 @@ option:focus-visible::checkmark {
 .btn-split-menu button[aria-current="true"] {
   border-left-color: var(--hud);
 }
-/* Import Spansh export when a newer export is on disk (the arrow glows too; owner, 2026-09-29). */
+/* Import Spansh export when a newer export is on disk (the Exomastery tile glows too; owner, 2026-09-29). */
 .btn-split-menu button.btn--attn {
   border-left-color: #ffd23f;
 }
@@ -937,7 +973,7 @@ option:focus-visible::checkmark {
   user-select: all;
 }
 .foot-coffee-row {
-  margin: 10px 0 0;
+  margin: 22px 0 0;
   text-align: center;
   font-size: 0.6rem;
   letter-spacing: 0.18em;
@@ -950,16 +986,6 @@ option:focus-visible::checkmark {
 .foot-coffee:hover,
 .foot-coffee:focus-visible {
   text-decoration: underline;
-}
-.foot {
-  margin-top: 22px;
-  display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  font-size: 0.6rem;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--hud-dim);
 }
 
 /* ---- modals ------------------------------------------------------------------------------ */
@@ -1159,39 +1185,6 @@ input[type="checkbox"] {
   cursor: pointer;
   flex-shrink: 0;
 }
-.overlay-menu-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 12px 0 14px;
-}
-.overlay-menu-grid .btn {
-  margin: 0;
-  min-height: 0;
-  padding: 10px 14px;
-}
-.overlay-pick-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-}
-.overlay-check {
-  flex: 0 0 1.1rem;
-  min-width: 1.1rem;
-  font-size: 0.95rem;
-  font-weight: 800;
-  text-align: center;
-  color: var(--ed-ok);
-  text-shadow: 0 0 8px rgba(123, 224, 123, 0.6);
-}
-.btn.overlay-btn--on {
-  background:
-    linear-gradient(135deg, var(--ed-ok), rgba(123, 224, 123, 0.35) 40%, rgba(123, 224, 123, 0.35) 60%, var(--ed-ok)) border-box,
-    linear-gradient(180deg, rgba(123, 224, 123, 0.12), transparent 50%), var(--panel);
-  background-clip: border-box, padding-box, padding-box;
-}
-
 /* network settings */
 .net-section {
   margin-bottom: 16px;
@@ -1455,10 +1448,6 @@ input[type="checkbox"] {
 .journal-health[hidden] {
   display: none;
 }
-.launcher-actions > .btn--wide {
-  grid-column: 1 / -1;
-  min-height: 0;
-}
 
 /* ---- HUD settings inside the overlay modal ----------------------------------------------- */
 .hud-settings {
@@ -1500,22 +1489,41 @@ input[type="checkbox"] {
 .hud-group[open] {
   padding-bottom: 6px;
 }
+/* A fold's own second page: what is rarely touched (2026-12-23). */
+.hud-more {
+  margin: 8px 0 0;
+  border-top: 0;
+}
+.hud-more > summary {
+  padding: 4px 2px;
+  letter-spacing: 0.08em;
+  text-transform: none;
+  color: var(--hud-hi);
+  opacity: 0.85;
+}
+.hud-more[open] {
+  margin-left: 2px;
+  padding-left: 10px;
+  border-left: 1px solid var(--hud-faint);
+}
 .hud-sub {
   margin: 0 0 4px 12px;
   padding-left: 10px;
   border-left: 1px solid var(--hud-faint);
 }
-.hud-set-row--stack {
+.hud-set-row.hud-set-row--stack {
   flex-direction: column;
   align-items: flex-start;
 }
 .hud-settings h4 {
-  margin: 6px 0 8px;
-  font-size: 0.62rem;
+  margin: 14px 0 6px;
+  font-size: 0.74rem;
   font-weight: 700;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--hud);
+  letter-spacing: 0.04em;
+  color: var(--hud-hi);
+}
+.hud-settings summary + h4 {
+  margin-top: 4px;
 }
 .hud-set-row {
   display: flex;
@@ -1532,6 +1540,14 @@ input[type="checkbox"] {
   gap: 8px;
   cursor: pointer;
 }
+/* A button in a row is a small one. */
+.modal .hud-set-row .btn.secondary {
+  width: auto;
+  padding: 7px 12px;
+  font-size: 0.72rem;
+}
+.ck-pads select,
+.ck-pads input[type="number"],
 .hud-set-row select,
 .hud-set-row input[type="number"],
 .hud-set-row input[type="text"] {
@@ -1544,6 +1560,8 @@ input[type="checkbox"] {
   min-width: 9rem;
   clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
 }
+.ck-pads select:focus,
+.ck-pads input:focus,
 .hud-set-row select:focus,
 .hud-set-row input:focus {
   outline: none;
@@ -1645,12 +1663,12 @@ input[type="checkbox"] {
 .backup-risk strong {
   font-weight: 700;
 }
-/* The Backups tile's line in the colour of the folder warning (owner, 2026-09-29). */
-#backupSub.backup-sub--red {
+/* The Backups tile's line in the colour of the folder warning (owner, 2026-09-29), and the Settings button's with it. */
+.btn .btn-lines span.subline.backup-sub--red {
   color: var(--ed-bad);
   opacity: 1;
 }
-#backupSub.backup-sub--yellow {
+.btn .btn-lines span.subline.backup-sub--yellow {
   color: #ffd23f;
   opacity: 1;
 }
@@ -1694,6 +1712,279 @@ input[type="checkbox"] {
   padding: 4px 8px;
   font-size: 0.64rem;
 }
+/* The Overlay dialog's two tabs, over the game and in the cockpit (owner, 2026-12-14): the Show / Hide switch's look. */
+.hud-vis.overlay-tabs {
+  display: flex;
+  margin: 0 0 12px;
+}
+.hud-vis.overlay-tabs .hud-vis-btn {
+  flex: 1;
+  padding: 7px 12px;
+}
+.overlay-tabs small {
+  display: block;
+  margin-top: 1px;
+  font-size: 0.64rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  opacity: 0.75;
+}
+.hud-vis.overlay-tabs .hud-vis-btn[aria-pressed="true"] {
+  cursor: default;
+}
+/* The shared settings sit in whichever tab is open; rows for one kind of HUD only stay out of the other's. */
+#ovPaneD3d .ov-win-only,
+#ovPaneElectron .ov-cockpit-only {
+  display: none !important;
+}
+#ovPaneD3d #ovSharedSettings {
+  margin-top: 10px;
+  padding-top: 4px;
+}
+.ck-sections-title {
+  margin: 12px 0 0;
+  font-size: 0.78rem;
+  color: var(--hud-hi);
+}
+/* HUD slots: the picked one lit, + Add and Remove beside them. */
+.ck-slots {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+.ck-slot-bar {
+  flex-wrap: wrap;
+}
+/* `hidden` has to win over the rows' own display (flex). */
+.ck-slots[hidden],
+.hud-set-row[hidden] {
+  display: none;
+}
+/* Both HUDs' settings to a file and from one, under the two tabs. */
+.hud-file {
+  margin-bottom: 14px;
+}
+.hud-file__buttons {
+  display: inline-flex;
+  gap: 6px;
+}
+.hud-file output {
+  color: var(--hud);
+}
+.ck-slot-bar .hud-vis-btn {
+  min-width: 2.4rem;
+}
+.hud-set-row input[type="range"] {
+  flex: 1;
+  max-width: 14rem;
+}
+/* A position slider between its two arrows (hudCockpitTab.js addArrows), all of one width, their names on one line. */
+.hud-set-row:has(> .ck-slider) label {
+  white-space: nowrap;
+}
+.ck-slider {
+  display: flex;
+  flex: 0 1 13.6rem;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ck-slider input[type="range"] {
+  min-width: 0;
+  margin: 0;
+}
+.ck-arrow {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.4rem;
+  padding: 0;
+  color: var(--hud);
+  background: rgba(0, 0, 0, 0.45);
+  /* a whole box: cut corners took its line away with them (owner, 2026-12-23) */
+  border: 1px solid var(--hud-dim);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.ck-arrow::before {
+  content: "";
+  width: 0.42rem;
+  height: 0.7rem;
+  background: currentColor;
+  clip-path: polygon(100% 0, 100% 100%, 0 50%);
+}
+.ck-arrow--more::before {
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.ck-arrow:hover,
+.ck-arrow:focus-visible {
+  color: var(--ink);
+  background: var(--hud);
+  border-color: var(--hud);
+  outline: none;
+}
+.ck-arrow:active {
+  background: var(--hud-hi);
+}
+.ck-arrow:disabled {
+  color: var(--hud-dim);
+  background: transparent;
+  border-color: var(--hud-dim);
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The cockpit HUD's two joysticks, side by side (hudCockpitPad.js). */
+.ck-pads {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+.ck-pad-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ck-pad-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 1.9rem;
+  max-width: 100%;
+  font-size: 0.8rem;
+}
+.ck-pad {
+  position: relative;
+  user-select: none;
+  touch-action: none;
+  box-sizing: border-box;
+  width: min(9.6rem, 100%);
+  aspect-ratio: 1;
+  margin: 4px 0;
+  border: 1px solid var(--hud-dim);
+  border-radius: 50%;
+  background:
+    linear-gradient(var(--hud-faint), var(--hud-faint)) center / 1px 46% no-repeat,
+    linear-gradient(var(--hud-faint), var(--hud-faint)) center / 46% 1px no-repeat,
+    radial-gradient(circle, rgba(0, 0, 0, 0.55) 0 46%, rgba(0, 0, 0, 0.3) 47% 100%);
+}
+.ck-pad-arrow {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.4rem;
+  height: 2rem;
+  padding: 0;
+  color: var(--hud);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.ck-pad-arrow::before {
+  content: "";
+  width: 1rem;
+  height: 0.62rem;
+  background: currentColor;
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.ck-pad-arrow--up {
+  top: 0.1rem;
+  left: calc(50% - 1.2rem);
+}
+.ck-pad-arrow--down {
+  bottom: 0.1rem;
+  left: calc(50% - 1.2rem);
+  transform: rotate(180deg);
+}
+.ck-pad-arrow--left {
+  top: calc(50% - 1rem);
+  left: -0.1rem;
+  transform: rotate(-90deg);
+}
+.ck-pad-arrow--right {
+  top: calc(50% - 1rem);
+  right: -0.1rem;
+  transform: rotate(90deg);
+}
+.ck-pad-arrow:hover,
+.ck-pad-arrow:focus-visible {
+  color: var(--hud-hi);
+  outline: none;
+  filter: drop-shadow(0 0 5px var(--hud));
+}
+.ck-pad-arrow:active::before {
+  transform: scale(0.82);
+}
+/* The swing and the slant go one way only. */
+.ck-pad--sideways .ck-pad-arrow--up,
+.ck-pad--sideways .ck-pad-arrow--down {
+  display: none;
+}
+.ck-knob {
+  position: absolute;
+  top: calc(50% - 1.4rem);
+  left: calc(50% - 1.4rem);
+  width: 2.8rem;
+  height: 2.8rem;
+  padding: 0;
+  background: radial-gradient(circle at 38% 32%, var(--hud-hi), var(--hud) 45%, var(--hud-dim) 100%);
+  border: 1px solid var(--hud);
+  border-radius: 50%;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+  cursor: grab;
+  touch-action: none;
+  transition: transform 0.12s ease-out;
+}
+.ck-knob--held {
+  cursor: grabbing;
+  transition: none;
+  box-shadow: 0 0 14px var(--hud);
+}
+.ck-pad-arrow:disabled,
+.ck-knob:disabled {
+  cursor: default;
+  filter: grayscale(0.6);
+  opacity: 0.4;
+}
+.ck-pad-num {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 9.6rem;
+  max-width: 100%;
+  font-size: 0.8rem;
+}
+.ck-pad-num[hidden] {
+  display: none;
+}
+.ck-pad-num label {
+  white-space: nowrap;
+}
+.ck-pad-num input[type="number"] {
+  box-sizing: border-box;
+  width: 4.4rem;
+  min-width: 0;
+  padding: 3px 7px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+.ck-pad-num input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+}
+
 /* Show / Hide: a two-way switch, the current state lit (owner, 2026-09-28). */
 .hud-vis {
   display: inline-flex;
@@ -1792,50 +2083,86 @@ input[type="checkbox"] {
   min-height: 0;
   padding: 4px 12px;
 }
-.hud-order {
+/* The HUD's cards, one list (cardList.js): a tick, the name, the grip and the arrows. */
+.hud-cards {
   list-style: none;
-  margin: 4px 0 6px;
+  margin: 6px 0 12px;
   padding: 0;
 }
-.hud-order li {
+.hud-cards[hidden] {
+  display: none;
+}
+.hud-cards li {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
-  margin: 3px 0;
-  font-size: 0.76rem;
-  color: var(--hud-text);
-  background: var(--hud-ghost);
+  gap: 6px;
+  margin: 2px 0;
+  padding: 0 6px 0 0;
+  font-size: 0.78rem;
+  color: color-mix(in srgb, var(--hud-text) 58%, transparent);
+  background: transparent;
   border: 1px solid var(--hud-faint);
-}
-.hud-order li span {
-  flex: 1 1 auto;
-}
-/* M4 (hudSettings.js startOrderDrag): the grip, the lifted row, the rows sliding out of its way. */
-.hud-order li span.hud-order__grip {
-  flex: 0 0 auto;
-  padding: 0 2px;
-  color: var(--hud-dim);
   cursor: grab;
-  touch-action: none;
   user-select: none;
 }
-.hud-order.is-sorting li {
+.hud-cards li:hover {
+  border-color: var(--hud-dim);
+}
+/* A shown card is green: its frame, its fill, its tick, its grip and its arrows. */
+.hud-cards li.is-on {
+  color: var(--hud-text);
+  background: rgba(123, 224, 123, 0.12);
+  border-color: rgba(123, 224, 123, 0.6);
+}
+.hud-cards li.is-on:hover {
+  border-color: var(--ed-ok);
+}
+.hud-cards li.is-on input {
+  accent-color: var(--ed-ok);
+}
+.hud-cards label {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 5px 0 5px 8px;
+  cursor: pointer;
+}
+.hud-cards label input {
+  margin: 0;
+}
+.hud-cards__grip {
+  padding: 4px 6px;
+  color: var(--hud-dim);
+  touch-action: none;
+}
+/* While a row is dragged: it is lifted, the rows it passes slide out of its way (.is-still: without the motion). */
+.hud-cards.is-sorting li {
   transition: transform 180ms cubic-bezier(0.2, 0.8, 0.3, 1);
 }
-.hud-order.is-sorting li.is-lifted {
+.hud-cards.is-still li {
+  transition: none;
+}
+.hud-cards.is-sorting li.is-lifted {
   position: relative;
   z-index: 1;
   transition: none;
   cursor: grabbing;
+  color: var(--hud-text);
+  background: var(--panel, #120a04);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--hud);
 }
-.hud-order.is-sorting li.is-lifted .hud-order__grip {
+.hud-cards.is-sorting li.is-lifted.is-on {
+  background: linear-gradient(rgba(123, 224, 123, 0.12), rgba(123, 224, 123, 0.12)), var(--panel, #120a04);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--ed-ok);
+}
+.hud-cards.is-sorting label {
   cursor: grabbing;
 }
-.hud-order button {
-  width: 1.6rem;
-  height: 1.4rem;
+.hud-cards button {
+  width: 1.7rem;
+  height: 1.45rem;
   padding: 0;
   font-family: inherit;
   color: var(--hud);
@@ -1843,11 +2170,22 @@ input[type="checkbox"] {
   border: 1px solid var(--hud-dim);
   cursor: pointer;
 }
-.hud-order button:hover {
+.hud-cards button:hover:not(:disabled) {
   background: var(--hud);
   color: var(--ink);
 }
-.hud-order button:disabled {
+.hud-cards li.is-on .hud-cards__grip {
+  color: rgba(123, 224, 123, 0.6);
+}
+.hud-cards li.is-on button {
+  color: var(--ed-ok);
+  border-color: rgba(123, 224, 123, 0.5);
+}
+.hud-cards li.is-on button:hover:not(:disabled) {
+  background: var(--ed-ok);
+  color: var(--ink);
+}
+.hud-cards button:disabled {
   opacity: 0.3;
   cursor: default;
 }
@@ -1861,16 +2199,79 @@ input[type="checkbox"] {
   border-left-width: 3px;
   background: rgba(217, 130, 43, 0.09);
 }
-/* "Experimental" beside a HUD setting that is still being tested (screen marker, pitch reader). */
-.hud-exp {
-  margin-left: 6px;
-  padding: 0 5px;
-  border: 1px solid currentColor;
-  font-size: 0.72em;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--warn, #e0a030);
-  vertical-align: middle;
+/* The d3d11 tab's "EDEXO's DLL in the game" box (hudDllInstall.js): a fold, one row per game folder inside. */
+.hud-dll {
+  margin: 8px 0 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+}
+.hud-dll > summary {
+  cursor: pointer;
+  font-size: 0.78rem;
+  color: var(--hud-text);
+}
+.hud-dll[open] > summary {
+  margin-bottom: 8px;
+}
+.hud-dll-sum {
+  margin-left: 0.5em;
+  color: var(--hud-hi);
+  opacity: 0.85;
+}
+.hud-dll[open] .hud-dll-sum {
+  display: none;
+}
+.hud-dll .hint {
+  margin: 0 0 6px;
+}
+.hud-dll-rows {
+  list-style: none;
+  margin: 0 0 6px;
+  padding: 0;
+}
+.hud-dll-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+}
+.hud-dll-dir {
+  flex: 1 1 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.72rem;
+}
+.hud-dll-state {
+  font-size: 0.72rem;
+}
+.hud-dll-state--installed {
+  color: var(--ok, #5fbf7a);
+}
+.hud-dll-state--outdated,
+.hud-dll-state--blocked {
+  color: var(--warn, #d9822b);
+}
+.hud-dll-actions {
+  margin-bottom: 6px;
+}
+.hud-dll-acts {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.hud-dll-manual summary {
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+.hud-dll-steps {
+  padding-left: 18px;
+}
+.hud-dll-steps li {
+  margin-bottom: 4px;
 }
 .hud-hint {
   margin: 6px 0 0;
@@ -2113,4 +2514,150 @@ input[type="checkbox"] {
   min-height: 34px;
   padding: 8px 14px;
   background: var(--hud);
+}
+
+/* Screenshots (plan-1.4.8 item 14; launcher/screenshots.js): settings left, convert + before/after right. */
+.modal.modal--shots {
+  max-width: 920px;
+}
+.shots-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 0 22px;
+}
+@media (max-width: 760px) {
+  .shots-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.shots-cols .modal-section:first-child {
+  margin-top: 4px;
+}
+.shots-convert.modal-section {
+  margin-top: 4px;
+}
+.shots-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0 0;
+  font-size: 0.75rem;
+}
+.modal .shots-field input[type="text"],
+.modal .shots-path input[type="text"] {
+  margin: 0;
+  padding: 6px 8px;
+  font-size: 0.75rem;
+}
+.shots-path {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+.shots-path input[type="text"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.shots-check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+}
+.shots-list-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.shots-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: 190px;
+  overflow: auto;
+  border: 1px solid var(--hud-dim);
+}
+.shots-list li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 6px;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.shots-list li:hover,
+.shots-list li.on {
+  background: rgba(255, 150, 40, 0.12);
+}
+.shots-list li span:nth-child(2) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shots-run {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.shots-preview {
+  margin-top: 10px;
+}
+.shots-preview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.shots-wipe {
+  position: relative;
+  margin-top: 6px;
+  max-height: 260px;
+  overflow: hidden;
+  border: 1px solid var(--hud-dim);
+  background: #000;
+}
+.shots-wipe img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.shots-wipe img + img {
+  position: absolute;
+  inset: 0;
+}
+.shots-wipe.one-to-one {
+  overflow: auto;
+}
+.shots-wipe.one-to-one img {
+  width: auto;
+  max-width: none;
+}
+.shots-wipe-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--hud);
+  pointer-events: none;
+}
+.shots-wipe-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  color: var(--hud-dim);
+}
+#shotsWipeAt {
+  width: 100%;
+}
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--hud);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }

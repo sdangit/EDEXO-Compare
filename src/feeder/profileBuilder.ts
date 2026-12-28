@@ -19,8 +19,8 @@ import {
   type ProfileProvenanceCounts,
 } from "./profileProvenance.js";
 
-/** Must align with ED Exo Compare {@link loadExomasteryProfile} categorical host-star matchers. */
 /**
+ * Must align with ED Exo Compare {@link loadExomasteryProfile} categorical host-star matchers.
  * Spectral class of the star the body actually orbits, resolved from its `parents` chain where
  * possible (see {@link resolveParentStarSummaryFromParents}) and from the body designation
  * otherwise. The key name predates the fix; ED Exo Compare has always compared it against the
@@ -73,8 +73,6 @@ export interface ExomasteryProfileV1 {
   materials: Record<string, NumericRange>;
   atmosphereComposition: Record<string, NumericRange>;
   solidComposition: Record<string, NumericRange>;
-  /** Human summary for “most / least likely” preview */
-  summaryLines?: string[];
   /**
    * Temperature and pressure percentiles per atmosphere type.
    *
@@ -246,13 +244,7 @@ export function buildProfileFromPlanetContexts(
     }),
   );
 
-  const summaryLines: string[] = [];
   const numDone = finalizeNums(numerics);
-  for (const [k, r] of Object.entries(numDone).slice(0, 80)) {
-    summaryLines.push(
-      `${k}: typical (modal) ${r.mode.toFixed(6)} (${r.modeCount}/${r.count} samples); range ${r.min} … ${r.max}`,
-    );
-  }
 
   return {
     formatVersion: 1,
@@ -272,7 +264,6 @@ export function buildProfileFromPlanetContexts(
     materials: finalizeMat(materialsAcc),
     atmosphereComposition: finalizeMat(atmoAcc),
     solidComposition: finalizeMat(solidAcc),
-    summaryLines,
     atmosphereBands,
   };
 }

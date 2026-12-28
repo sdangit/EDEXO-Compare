@@ -116,24 +116,26 @@ function useGlideTick(g: GlideState | null): void {
   }, [moving, g]);
 }
 
-/**
- * The pitch reader running while it is wanted: switched on in the launcher and a composition-scanned plant on the
- * planet underfoot or flown over. Stops 10 s after it is no longer wanted, so a moment without a frame does not
- * restart the capture.
- */
-/** What the pitch reader is doing, for its status line: a number read, not read, or no capture. */
 /** A reading this old is held: its pitch stays, the heading is Status.json's again, the marks are drawn dashed. */
 const HOLD_FRESH_MS = 3000;
 
+/** What the pitch reader is doing, for its status line: a number read, not read, or no capture. */
 type ReaderState =
   | { kind: "off" }
   | { kind: "starting" }
   | { kind: "failed"; error: string }
   | { kind: "read"; pitchDeg: number | null; headingDeg: number | null; last: (PitchRead & { atMs: number }) | null; heldMs: number };
 
+/**
+ * The pitch reader running while it is wanted: switched on in the launcher and a composition-scanned plant on the
+ * planet underfoot or flown over. Stops 10 s after it is no longer wanted, so a moment without a frame does not
+ * restart the capture.
+ */
 function usePitchReader(wanted: boolean): ReaderState {
   const cap = useRef<PitchCapture | null>(null);
   const starting = useRef(false);
+  const want = useRef(wanted);
+  want.current = wanted;
   const [state, setState] = useState<ReaderState>({ kind: "off" });
   useEffect(() => {
     /*
@@ -174,7 +176,9 @@ function usePitchReader(wanted: boolean): ReaderState {
         void startPitchCapture(post).then((c) => {
           starting.current = false;
           if ("error" in c) setState({ kind: "failed", error: c.error });
-          else cap.current = c;
+          // Let go while it was starting: stopped at once.
+          else if (want.current) cap.current = c;
+          else c.stop();
         });
       }
       return;
@@ -195,7 +199,7 @@ function ReaderLine({ s, view, colour }: { s: ReaderState; view: View; colour: H
   if (s.kind === "off") return null;
   const text =
     colour === "unsupported" && !(s.kind === "read" && s.pitchDeg != null)
-      ? "Pitch reader: these HUD colours cannot be read (launcher › Radar & screen marker › HUD colours)"
+      ? "Pitch reader: these HUD colours cannot be read (launcher › Overlay › Extras › HUD colours)"
       : s.kind === "starting"
       ? "Pitch reader: starting"
       : s.kind === "failed"
@@ -220,7 +224,7 @@ function ReaderLine({ s, view, colour }: { s: ReaderState; view: View; colour: H
 function useHudLook(look: "default" | "xml", matrix: HudColourMatrix | null, xmlColour: HudColourSupport): HudColourSupport {
   const inverse = look === "xml" && xmlColour === "undo" && matrix ? invertHudMatrix(matrix) : null;
   useEffect(() => {
-    setHudRecolour({ pitch: inverse });
+    setHudRecolour(inverse);
     // The inverse is rebuilt from these each render; its inputs are what matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [look, matrix, xmlColour]);
@@ -228,26 +232,40 @@ function useHudLook(look: "default" | "xml", matrix: HudColourMatrix | null, xml
   return "default";
 }
 
-/** The game's view, and the XML's HUD colour matrix with whether the readers can undo it. */
-function useView(): { view: View; matrix: HudColourMatrix | null; colour: HudColourSupport } {
+type EliteViewReply = { verticalFovDeg?: number | null; hudMatrix?: HudColourMatrix | null; hudColour?: HudColourSupport; hudColourManaged?: boolean };
+
+/**
+ * The game's view, and the HUD colour matrix the game draws with now and whether the readers can undo it. Asked again
+ * each minute: a game HUD colour EDEXO set (server/gameHudColour.ts) shows from the game's next start, and `managed`
+ * then has the readers undo it whatever the launcher's "HUD colours" choice says.
+ */
+function useView(): { view: View; matrix: HudColourMatrix | null; colour: HudColourSupport; managed: boolean } {
   const [fov, setFov] = useState<number | null>(null);
   const [colour, setColour] = useState<HudColourSupport>("default");
   const [matrix, setMatrix] = useState<HudColourMatrix | null>(null);
+  const [managed, setManaged] = useState(false);
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   useEffect(() => {
-    void fetch("/api/elite-view")
-      .then(jsonOrNull<{ verticalFovDeg?: number | null; hudMatrix?: HudColourMatrix | null; hudColour?: HudColourSupport }>)
-      .then((v: { verticalFovDeg?: number | null; hudMatrix?: HudColourMatrix | null; hudColour?: HudColourSupport } | null) => {
-        setFov(v?.verticalFovDeg ?? null);
-        setMatrix(v?.hudMatrix ?? null);
-        setColour(v?.hudColour ?? "default");
-      })
-      .catch(() => setFov(null));
+    const ask = () =>
+      void fetch("/api/elite-view")
+        .then(jsonOrNull<EliteViewReply>)
+        .then((v: EliteViewReply | null) => {
+          setFov(v?.verticalFovDeg ?? null);
+          setMatrix(v?.hudMatrix ?? null);
+          setColour(v?.hudColour ?? "default");
+          setManaged(v?.hudColourManaged === true);
+        })
+        .catch(() => setFov(null));
+    ask();
+    const t = setInterval(ask, 60_000);
     const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight });
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("resize", onResize);
+    };
   }, []);
-  return { view: viewOf(size.w, size.h, fov), matrix, colour };
+  return { view: viewOf(size.w, size.h, fov), matrix, colour, managed };
 }
 
 function Marker({ s, open }: { s: ScreenMark; open: boolean }) {
@@ -331,9 +349,9 @@ function Aim() {
   const map = !MARKS ? null : (DEMO ?? glidedMap(live.glide, Date.now()));
   // Near a planet in the ship (the first scan needs the pitch too, before there is any mark).
   const reader = usePitchReader(MARKS && !DEMO && live.reader && live.glide?.map.altitudeM != null);
-  const { view: baseView, matrix, colour: xmlColour } = useView();
+  const { view: baseView, matrix, colour: xmlColour, managed } = useView();
   // What the readers can do with the launcher's HUD colours choice (owner 2026-11-06: default, the XML, or EDHM).
-  const colour = useHudLook(live.look, matrix, xmlColour);
+  const colour = useHudLook(managed ? "xml" : live.look, matrix, xmlColour);
   // The page's own reading (held when frames go unread) over the server's echo of it (no round trip), and the screen's measured
   // pixels per degree over the one worked out from the settings' field of view.
   const own = reader.kind === "read" && reader.last ? reader.last : null;

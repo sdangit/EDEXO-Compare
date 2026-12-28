@@ -24,7 +24,7 @@
  * `species-spawn-baseline.json` records the tier of both readings for every body. Any change —
  * a species newly shown, newly hidden — fails the baseline test until it is looked at and the file
  * is rewritten with `UPDATE_SPAWN_BASELINE=1 npx vitest run tests/speciesSpawnBodies.test.ts`.
- * The misses are written up in docs/code-review-27092026.md §G.
+ * The misses are written up in code-review-27092026 §G.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -67,7 +67,6 @@ async function tierOn(s: Sample, mode: "dss" | "fss"): Promise<Tier> {
   const r = await fetchRemoteSystem(addr, s.system.name, fakeFetch, () => new Date("2026-09-27T00:00:00Z"));
   if (!r.ok) throw new Error(`${keyOf(s)}: ${r.error}`);
   const store = new GameStateStore();
-  store.setIncludeBacteriumInSearch(true);
   store.remoteSystems.set(addr, r.system);
   store.setViewingSystemAddress(addr);
   const snap = buildSnapshot(store, null, "", "127.0.0.1", 0, [], 1);

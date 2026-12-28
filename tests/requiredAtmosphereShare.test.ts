@@ -1,7 +1,7 @@
 /**
  * A trace of the right gas is not a habitat.
  *
- * Blu Thua EM-D d12-25 A 1 a is 99.01 % CO₂ with 0.99 % SO₂ in the mix. Recepta needs sulphur
+ * Pro Eurl EM-D d12-25 A 1 a is 99.01 % CO₂ with 0.99 % SO₂ in the mix. Recepta needs sulphur
  * dioxide, and both its species were offered on the shown list: `AtmosphereType` names only the
  * dominant gas, so the trace was invisible, and the observation floor then overruled the miss.
  *
@@ -31,7 +31,7 @@ function scan(over: Partial<PlanetScan>): PlanetScan {
 }
 
 const receptaIds = (s: PlanetScan) => {
-  const run = matchDatabaseToScan(db, s, null, null, { includeBacterium: true });
+  const run = matchDatabaseToScan(db, s, null, null, {});
   const pick = (unlikely: boolean) =>
     run.matches
       .filter((m) => !!m.unlikely === unlikely && m.entry.genusDataDir === "recepta")
@@ -100,7 +100,7 @@ describe("a genus-required gas, measured against the composition", () => {
  */
 describe("a species-required gas, in a genus that cannot declare one", () => {
   const idsFor = (s: PlanetScan, id: string) => {
-    const run = matchDatabaseToScan(db, s, null, null, { includeBacterium: true });
+    const run = matchDatabaseToScan(db, s, null, null, {});
     const m = run.matches.find((x) => x.entry.id === id);
     return m ? { found: true, unlikely: !!m.unlikely } : { found: false, unlikely: false };
   };

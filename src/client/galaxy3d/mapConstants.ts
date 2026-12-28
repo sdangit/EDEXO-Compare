@@ -3,6 +3,7 @@
  * colours and status line, the marker colours and the Targets steps. Moved out of GalaxyMap3D.tsx
  * (audit 2026-10-22).
  */
+import type { G3dTabKey } from "./G3dMenu";
 import type { GalaxyMineDTO } from "@shared/types";
 import type { CodexMapSystemDTO } from "@shared/dto/codexMap.js";
 import type { EngineLabel } from "./engineTypes";
@@ -18,27 +19,12 @@ export const dist = (a: { x: number; y: number; z: number }, b: { x: number; y: 
   Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 export type Colour = 0 | 1 | 2;
-export type Drawer =
-  | "none"
-  | "view"
-  | "layers"
-  | "search"
-  | "filter"
-  | "navroute"
-  | "codex"
-  | "targets"
-  | "expedition"
-  | "neutron"
-  | "spansh"
-  | "stations"
-  | "jumponium"
-  | "finder";
+export type Drawer = "none" | G3dTabKey;
 /** `&drawer=finder` opens the map on a drawer (Colonize's "Find colony sites" link); only the ones a link may name. */
 export function drawerFromUrl(): Drawer {
   const d = new URLSearchParams(window.location.search).get("drawer");
   return d === "finder" || d === "stations" || d === "neutron" ? d : "none";
 }
-/** A Spansh name hit with its coordinates (`/api/system/spansh-search`). */
 /** A name search's hit; `from` who answered it (owner 2026-12-10: "Lookups should show EDEXO-API"), absent = Spansh. */
 export type SpanshFindHit = { systemAddress: number; starSystem: string; x?: number; y?: number; z?: number; from?: "EDEXO-API" };
 export type MineRow = GalaxyMineDTO["systems"][number];

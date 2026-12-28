@@ -6,12 +6,13 @@
 */
 import type {
   RemoteSystemRecord,
-  BodyExoState,
   ExplorationScanRecord,
   JournalLine,
   SystemLife,
 } from "../shared/types.js";
-import { LazySoldScans } from "./lazySoldScans.js";
+import { PackedBodies } from "./packedBodies.js";
+import { PackedSoldScans } from "./packedSoldScans.js";
+import { SoldScanLists } from "./soldScanLists.js";
 import type { ObservedFlag } from "../shared/observedFlag.js";
 import { createGreenCodexMatcher } from "../shared/greenCodexMatch.js";
 import type { PendingOrganicSample, OrganicAnalyseProgress, SoldTally } from "./journalMergePayload.js";
@@ -45,7 +46,8 @@ export class GameStateJournalFields {
 
   /** Lazily built from {@link visitedSystems}; invalidated whenever that map changes. */
   visitedSystemNames: Set<string> | null = null;
-  readonly bodies = new Map<string, BodyExoState>();
+  /** {@link visitedSystems} the other way round, by lower-case name: made at the first sale, kept up from then on. */
+  visitedAddressByName: Map<string, number> | null = null;
   /**
    * Merged `Scan` rows for bodies in-system (basic + detailed) for system map / exploration estimates.
    * Key: `${systemAddress}:${bodyId}` (not cleared on jump — keyed by address).
@@ -66,8 +68,12 @@ export class GameStateJournalFields {
    * Nothing that computes credits, eligibility or map state may read this map. It is physics only:
    * what the body is, never what it is worth. {@link physicsExplorationScan} is the one accessor.
    */
-  // Held unread after a cache load until something needs it or the boot reads it (lazySoldScans.ts, 1.4.4 §5b).
-  readonly soldExplorationScans = new LazySoldScans();
+  // Packed by system, unpacked where something asks (packedSoldScans.ts).
+  readonly soldExplorationScans = new PackedSoldScans();
+  /** Sold bodies' scans read their lists from there (soldScanLists.ts). */
+  readonly soldScanLists = new SoldScanLists((k) => this.explorationScans.get(k) ?? this.soldExplorationScans.get(k));
+  /** Packed by system as well (packedBodies.ts): `get` to read one, `edit` to change it, `withLife` to walk them. */
+  readonly bodies = new PackedBodies(this.soldScanLists);
 
   /**
    * Every body whose cartographic data has been sold, for good.
@@ -86,6 +92,17 @@ export class GameStateJournalFields {
    * alone is not a safe signature.
    */
   explorationScansRevision = 0;
+
+  /** Moves each time the store is emptied to be read again: work that ran across it has seen half a store. */
+  timesEmptied = 0;
+  /**
+   * Moves when the whole history was exchanged for one read anew (journalRebuild.ts): the same systems and bodies, with
+   * more or better figures. What is worked out from them and kept by their numbers alone has this in its key.
+   */
+  historyRevision = 0;
+
+  /** Moves when a scan, on foot or by the composition scanner, names a species on a body (ownFinds.ts). */
+  organicLocksRevision = 0;
   /**
    * What cartographic data has actually paid, per system.
    *
@@ -237,8 +254,8 @@ export class GameStateJournalFields {
    */
   readonly codexSightings = new Map<string, string>();
   /**
-   * Achievements (owner, 2026-09-27): `regionJoinKey|entryKey` → earliest time the plant counted —
-   * the third sample of a sampled genus, the codex line of a legacy one. Journals only.
+   * Achievements: `regionJoinKey|entryKey` → earliest time the plant counted, by its codex line (a comp
+   * scan, a first sample) or its third sample. Journals only.
    */
   readonly achievementDone = new Map<string, string>();
   /** Region of each system from its `CodexEntry` lines (the only journal event naming one). */
@@ -289,11 +306,12 @@ export class GameStateJournalFields {
   readonly fssAllBodiesFoundCountBySystem = new Map<number, number>();
   /**
    * Latest merged journal `FSSDiscoveryScan` (honk) per system.
-   * `bodyCount` is bodies only (stars/planets/moons); `progress` is 0–1 FSS discovery progress.
+   * `bodyCount` is bodies only (stars/planets/moons); `nonBodies` is the rings and belts it counted beside them (absent
+   * in a cache written before it was kept: only the chances of server/systemHolds.ts use it); `progress` is 0–1 FSS discovery progress.
    */
   readonly fssDiscoveryScanBySystem = new Map<
     number,
-    { systemName: string; bodyCount: number; progress: number }
+    { systemName: string; bodyCount: number; progress: number; nonBodies?: number }
   >();
   /**
    * Every system's body count by its last discovery scan, kept after the data is sold (owner 2026-12-05: "fix the honk

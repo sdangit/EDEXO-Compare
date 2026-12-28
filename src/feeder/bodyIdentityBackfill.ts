@@ -3,7 +3,7 @@
  *
  * No network. Every field this needs was written during hydration and is still there — the packed
  * sample records carry the full EDSM body record, so `targetBody.id`, `targetBody.bodyId`, the body
- * name, the system name and EDSM's system id are all recoverable for all 39,088 sightings.
+ * name, the system name and EDSM's system id were all recoverable for the 39,088 sightings of that time.
  *
  * `id64` is **not** recovered here. It was rounded by `JSON.parse` before it ever reached the disk
  * (see `bigIntJson.ts`), so the digits are gone from the archives too, and re-collecting them is
@@ -25,7 +25,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { rawPlanetsDir } from "./paths.js";
-import { readPackedSamples } from "./samplePacks.js";
+import { readAllSamples } from "./samplePacks.js";
 import { toId64String } from "./bigIntJson.js";
 import type { FeederStore } from "./feederDb.js";
 
@@ -117,10 +117,10 @@ export async function readArchiveIdentity(): Promise<{
   }
 
   for (const slug of speciesDirs) {
-    const records = await readPackedSamples(join(rawPlanetsDir(), slug));
-    if (records.size === 0) continue;
+    const records = await readAllSamples(join(rawPlanetsDir(), slug));
+    if (records.length === 0) continue;
     archivesRead += 1;
-    for (const rec of records.values()) {
+    for (const rec of records) {
       recordsRead += 1;
       const ctx = rec.context as { systemId?: unknown; targetBody?: TargetBodyShape } | undefined;
       const target = ctx?.targetBody;

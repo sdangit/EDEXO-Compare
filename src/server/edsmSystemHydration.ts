@@ -3,6 +3,7 @@ import { reportsVolcanism } from "../shared/volcanismText.js";
 import { journalStarTypeFromSubType } from "../shared/spanshStarType.js";
 import type { ExplorationScanRecord } from "../shared/types.js";
 import { APP_USER_AGENT } from "./appVersion.js";
+import { EDSM_OFF, edsmAllowed } from "./lookupPolicy.js";
 import { barycentreSyntheticBodyId, planetRingCount } from "./orbitUtils.js";
 import { ATM_TO_PA, AU_METERS, compositionFromPercent, EARTH_G_MS2, SOLAR_RADIUS_METERS } from "../shared/journalPhysics.js";
 
@@ -16,8 +17,8 @@ const EDSM_SYSTEMS_URL = "https://www.edsm.net/api-v1/systems";
  * one app, neither of which tells EDSM who is calling or lets them reach anyone about it. Automatic
  * traffic makes that worse than untidy: a volunteer service seeing a rise in requests should be able
  * to find out whose they are.
+ * From `APP_VERSION`, which a test keeps equal to `package.json`.
  */
-/** From `APP_VERSION`, which a test keeps equal to `package.json`. */
 export const EDSM_USER_AGENT = APP_USER_AGENT;
 
 /**
@@ -101,16 +102,6 @@ function mapMaterialsToJournal(materials: unknown): ExplorationScanRecord["mater
 }
 
 /**
- * A Spansh `Barycentre` body as the record a journal `ScanBaryCentre` makes (`gameState.ts`
- * `mergeBarycentreJournalLine`): the barycentre's own orbit around its parent, at its synthetic id.
- *
- * Dropped, a body round a planet pair round a star had no distance to that star but the gap between
- * two arrival distances — a lower bound — and the starlight read a dim companion as the brightest
- * light (Blau Eur MN-R d5-9 B 3: 221 ls from its M dwarf instead of the 617 ls Spansh gives, so the
- * plants were coloured for the M where the game, and the EDDN ScanOrganic set, coloured them for the
- * F arrival star; 2026-10-03).
- */
-/**
  * A time as EDSM and Spansh write it, in ms: Spansh "2026-09-04 22:55:03+00" (an hour-only offset `Date.parse`
  * refuses), EDSM "2026-09-04 22:55:03" (UTC, without saying so: read as local time it was hours off). NaN when not a
  * time.
@@ -146,6 +137,16 @@ function orbitFromBody(rec: ExplorationScanRecord, body: Record<string, unknown>
   if (Number.isFinite(at)) rec.orbitEpochMs = at;
 }
 
+/**
+ * A Spansh `Barycentre` body as the record a journal `ScanBaryCentre` makes (`gameState.ts`
+ * `mergeBarycentreJournalLine`): the barycentre's own orbit around its parent, at its synthetic id.
+ *
+ * Dropped, a body round a planet pair round a star had no distance to that star but the gap between
+ * two arrival distances — a lower bound — and the starlight read a dim companion as the brightest
+ * light (Blau Eur MN-R d5-9 B 3: 221 ls from its M dwarf instead of the 617 ls Spansh gives, so the
+ * plants were coloured for the M where the game, and the EDDN ScanOrganic set, coloured them for the
+ * F arrival star; 2026-10-03).
+ */
 export function mapBarycentreBodyToExplorationRecord(
   body: Record<string, unknown>,
   systemAddress: number,
@@ -403,6 +404,7 @@ export async function searchEdsmSystemsByName(
 ): Promise<SearchEdsmSystemsResult> {
   const q = query.trim();
   if (q.length < 2) return { ok: false, error: "Enter at least 2 characters." };
+  if (!edsmAllowed()) return { ok: false, error: EDSM_OFF };
   const url = `${EDSM_SYSTEMS_URL}?systemName=${encodeURIComponent(q)}&showId=1&showCoordinates=1`;
   let res: Response;
   try {

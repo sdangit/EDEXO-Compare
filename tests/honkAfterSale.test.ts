@@ -11,8 +11,8 @@ import { bodiesSeen } from "../src/server/procgenChecks.js";
 import { buildDScanBodiesSnapshot, systemBodyTally } from "../src/server/snapshotSystemInfo.js";
 import type { JournalLine } from "../src/shared/types.js";
 
-const SYS = 6914570015099;
-const SYSNAME = "Eorgh Prou KN-A d14-201";
+const SYS = 38697563000099;
+const SYSNAME = "Dehau CG-V d3-1126";
 const j = (o: Record<string, unknown>) => o as unknown as JournalLine;
 
 const jump = j({ timestamp: "2026-12-05T10:00:00Z", event: "FSDJump", StarSystem: SYSNAME, SystemAddress: SYS, StarPos: [0, 0, 0] });
@@ -49,6 +49,18 @@ describe("a sold system's body count", () => {
     expect(s.systemBodyCount(SYS)).toBe(13);
   });
 
+  it("a live honk keeps its rings and belts, through the cache too; one without them has none", () => {
+    const s = new GameStateStore();
+    s.apply(jump);
+    s.apply(j({ ...(honk as unknown as Record<string, unknown>), NonBodyCount: 7 }));
+    expect(s.fssDiscoveryScanBySystem.get(SYS)).toMatchObject({ bodyCount: 12, nonBodies: 7 });
+    const back = new GameStateStore();
+    expect(hydrateJournalMergePayload(back, structuredClone(serializeJournalMergePayload(s)))).toBe(true);
+    expect(back.fssDiscoveryScanBySystem.get(SYS)?.nonBodies).toBe(7);
+    s.apply(j({ ...(honk as unknown as Record<string, unknown>), NonBodyCount: undefined }));
+    expect(s.fssDiscoveryScanBySystem.get(SYS)).not.toHaveProperty("nonBodies");
+  });
+
   it("is none for a system never honked", () => {
     expect(new GameStateStore().systemBodyCount(SYS)).toBeNull();
   });
@@ -57,7 +69,7 @@ describe("a sold system's body count", () => {
     const payload = serializeJournalMergePayload(honkedAndSold());
     expect(payload.honkBodyCountBySystem).toEqual([[SYS, 12]]);
     const back = new GameStateStore();
-    expect(hydrateJournalMergePayload(back, JSON.parse(JSON.stringify(payload)))).toBe(true);
+    expect(hydrateJournalMergePayload(back, structuredClone(payload))).toBe(true);
     expect(back.systemBodyCount(SYS)).toBe(12);
   });
 
@@ -68,7 +80,7 @@ describe("a sold system's body count", () => {
     const payload = serializeJournalMergePayload(s);
     delete (payload as { honkBodyCountBySystem?: unknown }).honkBodyCountBySystem;
     const back = new GameStateStore();
-    hydrateJournalMergePayload(back, JSON.parse(JSON.stringify(payload)));
+    hydrateJournalMergePayload(back, structuredClone(payload));
     expect(back.honkBodyCountBySystem.get(SYS)).toBe(12);
   });
 });
@@ -96,7 +108,7 @@ describe("a system finished without a honk (review 2026-12-05 night)", () => {
     const payload = serializeJournalMergePayload(s);
     delete (payload as { honkBodyCountBySystem?: unknown }).honkBodyCountBySystem;
     const back = new GameStateStore();
-    hydrateJournalMergePayload(back, JSON.parse(JSON.stringify(payload)));
+    hydrateJournalMergePayload(back, structuredClone(payload));
     expect(back.systemBodyCount(SYS)).toBe(2);
   });
 });

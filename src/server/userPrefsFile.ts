@@ -16,16 +16,16 @@ export function persistUserPreferences(store: GameStateStore, file: string): voi
       file,
       `${JSON.stringify(
         {
-          includeBacteriumInSearch: store.includeBacteriumInSearch,
+          exoFilter: store.exoFilter,
           includeExplorationScanDataInDataValue: store.includeExplorationScanDataInDataValue,
           pranavAntalBonus: store.pranavAntalBonus,
           sellAtFleetCarrier: store.sellAtFleetCarrier,
           starPredictions: store.starPredictions,
           feederEnabled: store.feederEnabled,
+          photoMode: store.photoMode,
           fleetCarrierIsOwn: store.fleetCarrierIsOwn,
           exoMapTierPlusMinCr: store.exoMapTierPlusMinCr,
           exoMapTierPlusPlusMinCr: store.exoMapTierPlusPlusMinCr,
-          footTravelOdometerEnabled: store.footTravelOdometerEnabled,
           journalHistoryPreset: store.journalHistoryPreset,
           // The toggle only. The EDSM key lives in its own file (edsmCredentials.ts) precisely so
           // it never lands in a settings JSON that gets pasted into bug reports.
@@ -35,6 +35,7 @@ export function persistUserPreferences(store: GameStateStore, file: string): voi
           edexoApiUploadEnabled: store.edexoApiUploadEnabled,
           lookupBackupEnabled: store.lookupBackupEnabled,
           lookupMode: store.lookupMode,
+          edsmLookupsEnabled: store.edsmLookupsEnabled,
           contributePromptAnsweredIn: store.contributePromptAnsweredIn,
           edsmUploadEnabled: store.edsmUploadEnabled,
           edsmLiveUploadEnabled: store.edsmLiveUploadEnabled,
@@ -57,16 +58,17 @@ export function persistUserPreferences(store: GameStateStore, file: string): voi
 }
 
 export type PersistedUserPrefs = {
-  includeBacteriumInSearch?: boolean;
+  /** The exobiology filter. The Bacterium switch before it (`includeBacteriumInSearch`) is not read: everyone starts with everything shown (owner, 2026-12-23). */
+  exoFilter?: unknown;
   includeExplorationScanDataInDataValue?: boolean;
   pranavAntalBonus?: boolean;
   sellAtFleetCarrier?: boolean;
   starPredictions?: string;
   feederEnabled?: boolean;
+  photoMode?: boolean;
   fleetCarrierIsOwn?: boolean;
   exoMapTierPlusMinCr?: number;
   exoMapTierPlusPlusMinCr?: number;
-  footTravelOdometerEnabled?: boolean;
   journalHistoryPreset?: string;
   edsmAutoFetchEnabled?: boolean;
   canonnUploadEnabled?: boolean;
@@ -75,6 +77,8 @@ export type PersistedUserPrefs = {
   lookupBackupEnabled?: boolean;
   /** Options' choice of three (2026-12-11); a file with only `lookupBackupEnabled` is read through that. */
   lookupMode?: string;
+  /** Missing in a file from when Spansh and EDSM were one switch. */
+  edsmLookupsEnabled?: boolean;
   /** The version the share question was answered in (2026-12-10); `contributePromptAnswered` is the older flag. */
   contributePromptAnsweredIn?: string | null;
   contributePromptAnswered?: boolean;
@@ -100,9 +104,7 @@ export function applyPersistedUserPrefs(store: GameStateStore, j: PersistedUserP
     store.setPollRates(j.statusPollMs ?? store.statusPollMs, j.journalPollMs ?? store.journalPollMs);
   }
   if (typeof j.minimapRadiusM === "number") store.setMinimapRadiusM(j.minimapRadiusM);
-  if (typeof j.includeBacteriumInSearch === "boolean") {
-    store.setIncludeBacteriumInSearch(j.includeBacteriumInSearch);
-  }
+  if (j.exoFilter && typeof j.exoFilter === "object") store.setExoFilter(j.exoFilter);
   if (typeof j.includeExplorationScanDataInDataValue === "boolean") {
     store.setIncludeExplorationScanDataInDataValue(j.includeExplorationScanDataInDataValue);
   }
@@ -111,12 +113,10 @@ export function applyPersistedUserPrefs(store: GameStateStore, j: PersistedUserP
   const starPredictions = parseStarPredictionMode(j.starPredictions);
   if (starPredictions) store.setStarPredictions(starPredictions);
   if (typeof j.feederEnabled === "boolean") store.setFeederEnabled(j.feederEnabled);
+  if (typeof j.photoMode === "boolean") store.setPhotoMode(j.photoMode);
   if (typeof j.fleetCarrierIsOwn === "boolean") store.setFleetCarrierIsOwn(j.fleetCarrierIsOwn);
   if (typeof j.exoMapTierPlusMinCr === "number" && typeof j.exoMapTierPlusPlusMinCr === "number") {
     store.setExoMapTierThresholds(j.exoMapTierPlusMinCr, j.exoMapTierPlusPlusMinCr);
-  }
-  if (typeof j.footTravelOdometerEnabled === "boolean") {
-    store.setFootTravelOdometerEnabled(j.footTravelOdometerEnabled);
   }
   // dssSlack* keys from older preference files are ignored: the mechanism they tuned is gone.
   if (typeof j.journalHistoryPreset === "string") {
@@ -135,10 +135,14 @@ export function applyPersistedUserPrefs(store: GameStateStore, j: PersistedUserP
   // On by default (owner 2026-12-10): only an explicit false turns the backup off.
   if (j.lookupMode === "api-then-others" || j.lookupMode === "api-only" || j.lookupMode === "others-only") store.setLookupMode(j.lookupMode);
   else if (j.lookupBackupEnabled === false) store.setLookupBackupEnabled(false);
+  if (typeof j.edsmLookupsEnabled === "boolean") store.setEdsmLookupsEnabled(j.edsmLookupsEnabled);
+  // From when one switch stood for Spansh and EDSM: off there is off for EDSM too.
+  else if (store.lookupMode === "api-only") store.setEdsmLookupsEnabled(false);
   if (typeof j.contributePromptAnsweredIn === "string") store.setContributePromptAnsweredIn(j.contributePromptAnsweredIn);
   // The flag from before it was asked once per update: answered in an earlier version, so a new one asks again.
   else if (j.contributePromptAnswered === true) store.setContributePromptAnsweredIn("before 1.4.6");
-  if (j.edsmUploadEnabled === true) store.setEdsmUploadEnabled(true);
+  // As the look-up on jump above: only beside a stored key.
+  if (j.edsmUploadEnabled === true && readEdsmCredentials()) store.setEdsmUploadEnabled(true);
   // Only meaningful with the upload on; a settings file saying otherwise is a file that was edited.
   if (j.edsmLiveUploadEnabled === true && store.edsmUploadEnabled) store.setEdsmLiveUploadEnabled(true);
 }

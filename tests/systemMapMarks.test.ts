@@ -8,8 +8,8 @@ import { GameStateStore } from "../src/server/gameState.js";
 import { buildSnapshot, loadSpeciesDatabase } from "../src/server/snapshot.js";
 import type { JournalLine, SystemMapNodeDTO } from "../src/shared/types.js";
 
-const SYS = "Flyai Flyuae UO-Z b0";
-const ADDR = 911737315337;
+const SYS = "Prue Flyuae UO-Z b0";
+const ADDR = 894557446665;
 const j = (o: Record<string, unknown>) =>
   ({ timestamp: "2026-09-25T21:40:00Z", ...o }) as unknown as JournalLine;
 
@@ -20,7 +20,7 @@ function store(): GameStateStore {
       event: "FSDJump",
       StarSystem: SYS,
       SystemAddress: ADDR,
-      StarPos: [17936.1, -1175.8, 37355.9],
+      StarPos: [16656.1, -1175.8, 38635.9],
       Body: `${SYS} A`,
       BodyID: 1,
       BodyType: "Star",
@@ -147,7 +147,7 @@ describe("system map marks", () => {
     s.exoMapTierPlusPlusMinCr = 1e15;
     const map = buildSnapshot(s, null, "", "127.0.0.1", 0, [], 1).systemMap!;
     const all = nodes(map.tree);
-    expect(map.detailsByBodyId["18"]!.exoMatchSummaries.length).toBeGreaterThan(0);
+    expect(map.detailsByBodyId["18"]!.exoMatchSummaries).toEqual([]);
     expect(all.find((n) => n.bodyId === 17)?.exoValueTier).toBe(1);
     expect(map.detailsByBodyId["17"]!.exoValueTier).toBe(1);
     expect(all.find((n) => n.bodyId === 18)?.exoValueTier).toBe(0);
@@ -159,8 +159,28 @@ describe("system map marks", () => {
 
   it("counts the star's belt clusters and a body's biological signals", () => {
     const all = nodes(buildSnapshot(store(), null, "", "127.0.0.1", 0, [], 1).systemMap!.tree);
-    expect(all.find((n) => n.bodyId === 1)?.beltClusters).toBe(1);
+    expect(all.find((n) => n.bodyId === 1)?.belts).toEqual([{ name: "A Belt", clusters: 1 }]);
     expect(all.find((n) => n.bodyId === 17)?.bioSignals).toBe(1);
+  });
+});
+
+describe("asteroid belts", () => {
+  it("carries a star's belts from its scan, inner to outer, each with its clusters", () => {
+    const s = store();
+    const ring = (n: string, c: string, inner: number) => ({ Name: `${SYS} A ${n}`, RingClass: `eRingClass_${c}`, MassMT: 5e13, InnerRad: inner, OuterRad: inner * 2 });
+    s.apply(
+      j({
+        event: "Scan", ScanType: "Detailed", BodyName: `${SYS} A`, BodyID: 1, Parents: [{ Null: 0 }], StarSystem: SYS, SystemAddress: ADDR, DistanceFromArrivalLS: 0,
+        StarType: "M", Subclass: 9, StellarMass: 0.3, WasDiscovered: true,
+        Rings: [ring("B Belt", "Icy", 9e10), ring("A Belt", "Metalic", 1e9)],
+      }),
+    );
+    const n = nodes(buildSnapshot(s, null, "", "127.0.0.1", 0, [], 1).systemMap!.tree).find((x) => x.bodyId === 1)!;
+    expect(n.belts).toEqual([
+      { name: "A Belt", clusters: 1, cls: "metallic", massMt: 5e13, innerRadM: 1e9, outerRadM: 2e9 },
+      { name: "B Belt", clusters: 0, cls: "icy", massMt: 5e13, innerRadM: 9e10, outerRadM: 1.8e11 },
+    ]);
+    expect(n.rings).toBeUndefined();
   });
 });
 

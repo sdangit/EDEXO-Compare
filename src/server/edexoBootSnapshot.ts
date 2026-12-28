@@ -6,8 +6,11 @@
 import path from "node:path";
 import { createBookmarksService } from "./bookmarks.js";
 import { createGreenGiantMarks } from "./greenGiants.js";
+import { giantScanFile } from "./giantScanFile.js";
+import { createGiantScans } from "./giantScans.js";
 import { createNoticesWiring } from "./noticesWiring.js";
 import { buildSnapshot } from "./snapshot.js";
+import { onFirstFootfallAnswer } from "./snapshotSystemInfo.js";
 import { perfTime } from "./perf.js";
 import { addSnapshotExtras } from "./snapshotExtras.js";
 import { createImportDumpJob } from "./importDumpJob.js";
@@ -17,15 +20,16 @@ import { guarded } from "./guarded.js";
 import { createPushScheduler } from "./pushScheduler.js";
 import { onColonizeHudChange } from "./colonize/hudSummary";
 import { createCommanderWatch } from "./commanderWatch.js";
+import { getHudBridge } from "./hudBridge.js";
 import { resolveCommanderDataDir, resolveUserSettingsJsonPath } from "./paths.js";
 import { ownerToolsOn } from "./ownerTools.js";
 import { watchOwnerLocalEdexoApi, watchPublicEdexoApi } from "./edexoApiLocal.js";
-import { edexoApiLive } from "./edexoApiUploader.js";
 import { sharedEdexoApi } from "./edexoApiClient.js";
 import type { BootContext } from "./edexoBootContext.js";
 
+/** The journal lines that put the commander in a system. */
 export function createSnapshotAndPush(ctx: BootContext): void {
-  const { store, notices, neutronLive, shipHere, sessionLog, bindHost, port, lanExposed, lanUrlsWithKey } = ctx;
+  const { store, notices, neutronLive, shipHere, sessionLog, bindHost, port, lanExposed, lanLinks } = ctx;
   const bookmarks = createBookmarksService({ filePath: path.join(resolveCommanderDataDir(), "edexo-bookmarks.json") });
   ctx.bookmarks = bookmarks;
   /* Green gas giants (owner, 2026-09-30): the commander's own calls, and what the verdict reads. */
@@ -33,11 +37,27 @@ export function createSnapshotAndPush(ctx: BootContext): void {
     filePath: path.join(path.dirname(resolveUserSettingsJsonPath()), "edexo-ggg-marks.json"),
   });
   ctx.greenMarks = greenMarks;
+  /* What the game's own pictures of the gas giants showed (edexo_hud.dll's scanner, giantScans.ts). */
+  const giantScans = createGiantScans({
+    drawnFile: giantScanFile(),
+    keepFile: path.join(path.dirname(resolveUserSettingsJsonPath()), "edexo-giant-scans.json"),
+    booted: () => ctx.journal.bootProgress() == null,
+    here: () => store.currentSystemAddress ?? null,
+    scansInSystem: (addr) => [...store.liveScansInSystem(addr), ...store.soldScansInSystem(addr)],
+    allScans: function* () {
+      yield* store.explorationScans.values();
+      yield* store.soldExplorationScans.values();
+    },
+    onGreen: (g) => notices.announceGreenPicture(g),
+    onChange: () => ctx.push(),
+  });
+  ctx.giantScans = giantScans;
   // The green gas giants' sources, the Notable card's options and the notices' view of the store (noticesWiring.ts).
   const { greenExtras, greenSources, scanOf, mainStarTypeOf, noticesContext } = createNoticesWiring({
     store,
     notices,
     greenMarks,
+    giantPictures: giantScans,
   });
   ctx.greenExtras = greenExtras;
   ctx.greenSources = greenSources;
@@ -52,11 +72,12 @@ export function createSnapshotAndPush(ctx: BootContext): void {
         ctx.journalDir,
         bindHost,
         port,
-        lanExposed ? lanUrlsWithKey() : [],
+        lanExposed ? lanLinks() : [],
         ctx.journal.filesMerged(),
         ctx.journal.bootProgress(),
         sessionLog.toDto(),
       );
+      if (ctx.journal.rebuilding()) snap.journalRebuilding = true;
       // What the journal store does not hold: notices, the NSP card, the neutron route, the FSD, bookmarks (snapshotExtras.ts).
       addSnapshotExtras(snap, { store, notices, neutronLive, shipHere, bookmarks, commanderWatch, mainStarTypeOf });
       // The system on show, filled in from Spansh where his own scans lack bodies (owner 2026-12-05; remoteSystemView.ts:
@@ -71,10 +92,9 @@ export function createSnapshotAndPush(ctx: BootContext): void {
   // "Import Spansh export" from the launcher (importDumpJob.ts).
   ctx.importDump = createImportDumpJob();
 
-  // A system the journals do not know, from Spansh; the gate before a galaxy source fills a map (remoteSystemView.ts).
-  const { ensureRemoteSystem, hydrateGate } = createRemoteSystemView({ store, push: () => push() });
+  // A system the journals do not know, from Spansh (remoteSystemView.ts).
+  const { ensureRemoteSystem } = createRemoteSystemView({ store, push: () => push() });
   ctx.ensureRemoteSystem = ensureRemoteSystem;
-  ctx.hydrateGate = hydrateGate;
 
   ctx.broadcast = () => {};
 
@@ -100,10 +120,18 @@ export function createSnapshotAndPush(ctx: BootContext): void {
   ctx.push = push;
   ctx.pushFlush = pushFlush;
 
+  // "Would I be first?" for the route ahead: shown when it is answered, not at the next thing the game writes.
+  onFirstFootfallAnswer(push);
+
   // The HUD's Colonize section follows the Colonize store and its saved plan, not the journal store.
   ctx.offColonizeHud = onColonizeHudChange(push);
-  // Who the game is playing and every commander the journals name (per-commander profiles, 1.3.1).
-  const commanderWatch = createCommanderWatch({ getJournalDir: () => ctx.journalDir, onChange: () => push() });
+  // Who the game is playing and every commander the journals name.
+  const commanderWatch = createCommanderWatch({
+    getJournalDir: () => ctx.journalDir,
+    onChange: () => push(),
+    // The server starts again as theirs: a run for nobody would keep two accounts' data in one place.
+    onFirstCommander: (c) => void getHudBridge()?.switchCommander?.({ fid: c.fid }),
+  });
   ctx.commanderWatch = commanderWatch;
   // The owner's EDEXO-API on this PC, his exe only (edexoApiLocal.ts): on while it answers; Options follows.
   if (ownerToolsOn(ctx.projectRoot)) {
@@ -114,8 +142,8 @@ export function createSnapshotAndPush(ctx: BootContext): void {
       },
     });
   }
-  // The public service, once it is live (review 2026-12-11 §1.5): online only while it answers and has a front on.
-  if (edexoApiLive() && !process.env.EDEXO_API_URL?.trim()) {
+  // The public service: online only while it answers and has a front on.
+  if (!process.env.EDEXO_API_URL?.trim()) {
     watchPublicEdexoApi({
       onChange: () => {
         sharedEdexoApi().resetBreaker();

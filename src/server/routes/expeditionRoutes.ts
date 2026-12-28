@@ -2,6 +2,9 @@
  * Expedition planner routes (plan 2.4, 2026-10-11): `/api/expedition/field`, `/plan`, `/boxel`. The work is
  * in `expeditionService.ts`; this file reads the query and finds the ship.
  *
+ * `field` also takes `name` (a boxel's name, whole or in part: shared/boxelNameFilter.ts), `open=1` (leave out the
+ * boxels a look-up shows finished) and `target=helium:<min %>` with `first=near|high` (expeditionHelium.ts).
+ *
  * `field`: `?x&y&z` (default the ship), `radius` (ly, at most 3,000), `species` (a species id: target-species
  * mode), `minEv`, `limit`, `codes` (mass codes, default c–h). `plan`: `?stops=<key>;<key>…` (at most 20; a
  * key holds commas, so the stops are split on semicolons).
@@ -19,7 +22,7 @@ import { loadBioIndexAsync, peekBioIndex } from "../bioIndex.js";
 import { loadPriceList, type PriceIndex } from "../priceList.js";
 import { loadRegionMap } from "../regionMapData.js";
 import { loadSpatialCatalogue } from "../spatialCatalogue.js";
-import { getCachedSpeciesDatabase } from "../snapshot.js";
+import { getCachedSpeciesDatabase } from "../speciesDb.js";
 import { fullJumpRange } from "../../shared/jumpRange.js";
 import { boxelSystems } from "../boxel.js";
 import { tileIndexAsync } from "../galaxyTiles.js";
@@ -27,6 +30,7 @@ import { heldIndexReader } from "../boxelIndexSlice.js";
 import { touchGalaxyMemory } from "../galaxyMemory.js";
 import { massCodeOfSystem } from "../../shared/id64.js";
 import type { MassCode } from "../../shared/boxelAdvice.js";
+import { parseBoxelNameFilter } from "../../shared/boxelNameFilter.js";
 import { systemPrefixOf } from "../expedition.js";
 import { boxelStarSet } from "../boxelStars.js";
 import {
@@ -50,8 +54,14 @@ import { BODY_KINDS, circleSuggestions, loadFeatureTable, parseTarget, starGroup
 import { knownBodies, knownBodiesStatus } from "../galaxySearchKnownBodies.js";
 import type { HttpServerOptions, RouteContext } from "../httpServerTypes.js";
 import { errorText } from "../errorText.js";
+import { pointFromQuery } from "./httpHelpers.js";
 
 type Xyz = { x: number; y: number; z: number };
+
+/** The parts of a search every target takes: the boxel's name, "Not fully explored", and a helium search's order. */
+function more(q: { name?: unknown; open?: unknown; first?: unknown }): { name: ReturnType<typeof parseBoxelNameFilter>; open: boolean; first: "near" | "high" } {
+  return { name: parseBoxelNameFilter(q.name), open: q.open === "1", first: q.first === "high" ? "high" : "near" };
+}
 
 let prices: { root: string; idx: PriceIndex } | null = null;
 function priceIndex(root: string): PriceIndex {
@@ -62,9 +72,14 @@ function priceIndex(root: string): PriceIndex {
 export function registerExpeditionRoutes(app: express.Express, opts: HttpServerOptions, _ctx: RouteContext): void {
   // A hunt started or stopped: the snapshot carries its revision, so the HUD asks again without waiting.
   setHuntChangeListener(() => opts.scheduleBroadcast?.());
-  // The planner reads the galaxy map's caches (bio index, tiles, the barren table): keep their idle clock running.
-  app.use("/api/expedition", (_req, _res, next) => {
-    touchGalaxyMemory();
+  /*
+    The planner reads the galaxy map's caches (bio index, tiles, the barren table): keep their idle clock running. The
+    HUD's own asks (the hunt line every 30 seconds, the Next boxel line) only use what is there: they hold no more than
+    the small barren table, or the map's 400 MB would never be let go while the HUD is on.
+  */
+  app.use("/api/expedition", (req, _res, next) => {
+    const light = req.path.startsWith("/hunt") || req.path === "/targets" || req.path === "/known-bodies/status" || req.query.light === "1";
+    touchGalaxyMemory(light ? "boxel-barren" : undefined);
     next();
   });
   /** An async handler's throw answered as a 500, never an unhandled rejection (which ends the server process). */
@@ -104,16 +119,11 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
       body: top && b ? { name: b.name, system: top.name, distanceLy: top.distanceLy, valueCr: b.valueCr, footfall: b.footfall } : null,
     };
   };
-  const pointOf = (q: express.Request["query"], fallback: Xyz | null): Xyz | null => {
-    const x = Number(q.x);
-    const y = Number(q.y);
-    const z = Number(q.z);
-    return [x, y, z].every(Number.isFinite) && q.x !== undefined ? { x, y, z } : fallback;
-  };
   const deps = async (withIndex: boolean | "peek"): Promise<ExpeditionDeps> => {
     const root = getProjectRoot();
     return {
       root,
+      store: opts.getJournalStore?.() ?? null,
       index: withIndex === "peek" ? peekBioIndex() : withIndex ? await loadBioIndexAsync() : null,
       prices: priceIndex(root),
       species: getCachedSpeciesDatabase().species,
@@ -124,7 +134,7 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
 
   app.get("/api/expedition/field", async (req, res) => {
     const s = ship();
-    const from = pointOf(req.query, s.from);
+    const from = pointFromQuery(req.query, s.from);
     if (!from) return void res.status(400).json({ error: "No position: give x, y, z, or fly a jump so the journals have one." });
     try {
       const radius = Number(req.query.radius);
@@ -151,25 +161,40 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
             target: parseTarget(req.query.target),
             // Percent in the query ("visit=10"): the names of 10 % or more.
             visitShare: Number(req.query.visit) / 100 || 0,
-            to: pointOf({ x: req.query.toX, y: req.query.toY, z: req.query.toZ }, null),
+            to: pointFromQuery({ x: req.query.toX, y: req.query.toY, z: req.query.toZ }, null),
             widthLy: Number(req.query.width) || undefined,
+            ...more(req.query),
           },
           await deps(req.query.light === "1" ? "peek" : true),
         );
-      if (!galaxy) return void res.json(field);
+      const helium = field.target?.startsWith("helium:") === true;
+      const lookUp = () =>
+        queueHuntLookups(
+          // A whole-galaxy hunt's nearest boxels; else (and for helium) the first of the list, which are the ones on show.
+          (helium || !galaxy ? field.boxels : [...field.boxels].sort((a, b) => a.distanceLy - b.distanceLy)).filter((b) => b.name).map((b) => systemPrefixOf(b.name!)),
+        );
+      if (!galaxy) {
+        /*
+          Whether a boxel is finished only a look-up says, so the first ones of a search for helium, by name or for
+          unfinished ones are looked up as a whole-galaxy hunt's are.
+        */
+        if (req.query.light === "1" || (!helium && !field.name && !field.open)) return void res.json(field);
+        lookUp();
+        return void res.json({ ...field, lookups: huntLookupState() });
+      }
       // The HUD's own ask (light) scores the hunt again from the ship; it starts nothing.
       if (req.query.light === "1") return void res.json({ ...field, lookups: huntLookupState() });
       // Looking for bodies or stars, its nearest listed boxels go to Spansh one at a time (server/galaxyHuntLookups.ts),
       // and the HUD shows its best one.
       if (field.target && field.target !== "exobio") {
         // hud=0: the drawer's hunt was stopped for the HUD; asked again (look-ups, a jump) it stays stopped.
-        if (req.query.hud !== "0") rememberHunt(field.target, typeof req.query.codes === "string" ? req.query.codes : null, field.visitShare ?? 0);
-        queueHuntLookups(
-          field.boxels
-            .filter((b) => b.name)
-            .sort((a, b) => a.distanceLy - b.distanceLy)
-            .map((b) => systemPrefixOf(b.name!)),
-        );
+        if (req.query.hud !== "0" && !field.noSector)
+          rememberHunt(field.target, typeof req.query.codes === "string" ? req.query.codes : null, field.visitShare ?? 0, {
+            ...(field.name ? { name: field.name } : {}),
+            ...(field.open ? { open: true } : {}),
+            ...(field.helium ? { first: field.helium.first } : {}),
+          });
+        lookUp();
       }
       res.json({ ...field, lookups: huntLookupState() });
     } catch (e) {
@@ -198,6 +223,7 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
           target,
           ...(hunt.codes ? { codes: parseCodes(hunt.codes) } : {}),
           visitShare: hunt.visitShare,
+          ...more({ name: hunt.more?.name, open: hunt.more?.open ? "1" : "", first: hunt.more?.first }),
         },
         await deps("peek"),
       );
@@ -207,9 +233,22 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
       res.json({
         hunt: {
           target: hunt.target,
-          label: target.kind === "star" ? starTargetWords(target.star) : target.kind === "body" ? (BODY_KINDS.find((k) => k.key === target.body)?.label ?? target.body) : `worth ${hunt.target.slice(6)} M`,
+          label:
+            target.kind === "star"
+              ? starTargetWords(target.star)
+              : target.kind === "body"
+                ? (BODY_KINDS.find((k) => k.key === target.body)?.label ?? target.body)
+                : target.kind === "helium"
+                  ? "helium"
+                  : `worth ${hunt.target.slice(6)} M`,
           boxel: b
-            ? { name: b.name ?? `${b.code} boxel`, distanceLy: b.distanceLy, matches: b.matches ?? 0, ...(b.spansh ? { spansh: b.spansh } : {}) }
+            ? {
+                name: b.name ?? `${b.code} boxel`,
+                distanceLy: b.distanceLy,
+                matches: b.matches ?? 0,
+                ...(b.spansh ? { spansh: b.spansh } : {}),
+                ...(b.helium ? { helium: b.helium } : {}),
+              }
             : null,
         },
       });
@@ -229,7 +268,7 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
 
   app.get("/api/expedition/ends", safe(async (req, res) => {
     const s = ship();
-    const from = pointOf(req.query, s.from);
+    const from = pointFromQuery(req.query, s.from);
     if (!from) return void res.status(400).json({ error: "No position: give x, y, z, or fly a jump so the journals have one." });
     const distance = Math.max(200, Math.min(20_000, Number(req.query.distance) || 2000));
     const index = await loadBioIndexAsync();
@@ -259,7 +298,7 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
 
   app.get("/api/expedition/plan", safe(async (req, res) => {
     const s = ship();
-    const from = pointOf(req.query, s.from);
+    const from = pointFromQuery(req.query, s.from);
     if (!from) return void res.status(400).json({ error: "No position: give x, y, z, or fly a jump so the journals have one." });
     const keys = String(req.query.stops ?? "").split(";").map((k) => k.trim()).filter(Boolean);
     if (!keys.length) return void res.status(400).json({ error: "stops is required: boxel keys, separated by semicolons." });
@@ -268,7 +307,7 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
 
   app.get("/api/expedition/boxel", safe(async (req, res) => {
     const s = ship();
-    const from = pointOf(req.query, s.from) ?? { x: 0, y: 0, z: 0 };
+    const from = pointFromQuery(req.query, s.from) ?? { x: 0, y: 0, z: 0 };
     const key = String(req.query.key ?? "");
     const store = opts.getJournalStore?.() ?? null;
     // Built off the request's thread: the header's Next boxel card asks for this before the map has built it.
@@ -314,7 +353,7 @@ export function registerExpeditionRoutes(app: express.Express, opts: HttpServerO
   });
   app.get("/api/expedition/known-bodies", safe(async (req, res) => {
     const s = ship();
-    const from = pointOf(req.query, s.from);
+    const from = pointFromQuery(req.query, s.from);
     if (!from) return void res.status(400).json({ error: "No position: give x, y, z, or fly a jump so the journals have one." });
     const radius = Number(req.query.radius);
     const genus = typeof req.query.genus === "string" && req.query.genus.trim() ? req.query.genus.trim() : null;

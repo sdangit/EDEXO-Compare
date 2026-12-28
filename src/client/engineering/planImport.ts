@@ -1,7 +1,7 @@
 /**
  * A build from EDSY, as a plan for the shopping list (owner 2026-12-13: "now do the import from EDSY"). EDSY's
  * Export → SLEF (JSON: `[{ header, data: <Loadout> }]`) is read, and so are EDSY's import links (`#/I=`, what "Open in
- * EDSY" makes: gzipped base64url) and the game's own Loadout events. EDSY's own build link (`#/L=`) is its private
+ * EDSY" makes: gzipped base64url), Coriolis's SLEF and the game's own Loadout events. EDSY's own build link (`#/L=`) is its private
  * packed format: the commander is told to use Export → SLEF instead.
  *
  * planSteps compares the build with a ship, slot by slot: what each engineered module still takes (the grades from the
@@ -9,14 +9,22 @@
  * there yet), and which modules have to be fitted first. planListItems turns the open steps into shopping list items,
  * as "+ List" makes them (ModulesView BlueprintPlan).
  */
-import type { EngShip } from "@shared/engineeringState";
-import { itemName, typeOfItem, type EngData } from "./engData";
+import { loadoutStats, modifiersOf, type EngModifier, type EngShip, type EngShipStats } from "@shared/engineeringState";
+import { BOUGHT_ENGINEERED, itemName, typeOfItem, type EngData } from "./engData";
 import type { ListItem } from "./useEngineering";
+import { blueprintLabel, tiedTo } from "./listLines";
+import { alignToShip } from "./slotAlign";
+import { inGameUnits } from "./buildUnits";
 
 export interface PlanModule {
   slot: string;
   item: string;
-  engineering: { blueprint: string; level: number; quality: number; effect: string | null } | null;
+  /** false: switched off in the build (its combat numbers leave it out). */
+  on?: boolean;
+  /** Its power priority as the game counts it (0 is the first), where the build says. */
+  priority?: number;
+  /** `bought`: the module comes engineered, no engineer rolled it (the game's own id for it, BOUGHT_ENGINEERED). */
+  engineering: { blueprint: string; level: number; quality: number; effect: string | null; modifiers: EngModifier[]; bought?: true } | null;
 }
 
 export interface PlanBuild {
@@ -26,6 +34,10 @@ export interface PlanBuild {
   /** Who wrote it: SLEF's appName, or "journal" / "EDSY link". */
   from: string;
   modules: PlanModule[];
+  /** Its totals as the SLEF or Loadout gives them (jump range, mass, …); null when it has none. */
+  stats?: EngShipStats | null;
+  /** Hull plus modules, credits. */
+  value?: number | null;
 }
 
 type Obj = Record<string, unknown>;
@@ -47,10 +59,24 @@ function buildOf(data: Obj, from: string): PlanBuild | null {
     modules.push({
       slot,
       item,
-      engineering: blueprint ? { blueprint, level: num(e!.Level) ?? 0, quality: num(e!.Quality) ?? 0, effect: str(e!.ExperimentalEffect) || null } : null,
+      ...(m.On === false ? { on: false } : {}),
+      ...(num(m.Priority) != null ? { priority: num(m.Priority)! } : {}),
+      engineering: blueprint
+        ? {
+            blueprint,
+            level: num(e!.Level) ?? 0,
+            quality: num(e!.Quality) ?? 0,
+            effect: str(e!.ExperimentalEffect) || null,
+            modifiers: modifiersOf(e!.Modifiers),
+            ...(e!.EngineerID === BOUGHT_ENGINEERED ? { bought: true as const } : {}),
+          }
+        : null,
     });
   }
-  return { ship, name: str(data.ShipName), ident: str(data.ShipIdent), from, modules };
+  const hull = num(data.HullValue);
+  const value = hull != null ? hull + (num(data.ModulesValue) ?? 0) : null;
+  // Coriolis writes percentages as fractions and has some blueprint names of its own (buildUnits.ts).
+  return inGameUnits({ ship, name: str(data.ShipName), ident: str(data.ShipIdent), from, modules, stats: loadoutStats(data), value });
 }
 
 async function gunzipText(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -133,7 +159,9 @@ export interface PlanStep {
 const lowerKeys = <T,>(o: Record<string, T>) => new Map(Object.keys(o).map((k) => [k.toLowerCase(), k]));
 
 /** The build against a ship (or none), slot by slot, for the modules the build has engineered. */
-export function planSteps(data: EngData, build: PlanBuild, ship: EngShip | null): PlanStep[] {
+export function planSteps(data: EngData, pasted: PlanBuild, ship: EngShip | null): PlanStep[] {
+  // On the ship's own slot names (slotAlign.ts: EDSY numbers some ships' slots otherwise).
+  const build = alignToShip(pasted, ship);
   const bps = lowerKeys(data.blueprints);
   const fxs = lowerKeys(data.effects);
   const sameShip = !!ship && ship.type.toLowerCase() === build.ship;
@@ -178,35 +206,61 @@ export function planSteps(data: EngData, build: PlanBuild, ship: EngShip | null)
 }
 
 /** Modules the build has that the ship does not (a different item in the slot, or none), engineered or not. */
-export function planFits(data: EngData, build: PlanBuild, ship: EngShip | null): { slot: string; name: string }[] {
+export function planFits(data: EngData, pasted: PlanBuild, ship: EngShip | null): { slot: string; name: string }[] {
+  const build = alignToShip(pasted, ship);
   const sameShip = !!ship && ship.type.toLowerCase() === build.ship;
   const fitted = new Map((sameShip ? (ship!.modules ?? []) : []).map((m) => [m.slot, m.item.toLowerCase()]));
   return build.modules.filter((m) => fitted.get(m.slot) !== m.item).map((m) => ({ slot: m.slot, name: itemName(data, m.item) }));
 }
 
-/** The key a build's items carry on the shopping list: reading the same build again replaces them. */
-export const planKey = (b: PlanBuild): string => [b.ship, b.name, b.ident].join("|").slice(0, 120);
+/**
+ * The key a build's items carry on the shopping list: reading the same build again replaces them. Ship, name and ident
+ * alone let two unnamed builds of one ship type in the same paste (a fleet) share a key, so adding the second replaced
+ * the first's items (Fable review 2026-12-13 R4): with the paste's builds given, the second and later of a key get
+ * "#2", "#3" by their order, which the same paste read again gives back. The first keeps the old key (lists saved
+ * before stay matched); the server keeps 120 characters, so a numbered key shortens its base to fit the number.
+ */
+export function planKey(b: PlanBuild, all?: readonly PlanBuild[]): string {
+  const keyOf = (x: PlanBuild) => [x.ship, x.name, x.ident].join("|").slice(0, 120);
+  const base = keyOf(b);
+  if (!all) return base;
+  let n = 0;
+  for (const o of all) {
+    if (o === b) break;
+    if (keyOf(o) === base) n++;
+  }
+  return n ? `${base.slice(0, 115)}#${n + 1}` : base;
+}
 
-/** The open steps as shopping list items: a blueprint from the fitted grade to the build's, and the effect. */
-export function planListItems(data: EngData, steps: readonly PlanStep[], plan?: string): ListItem[] {
+/**
+ * The open steps as shopping list items: a blueprint from the fitted grade to the build's, and the effect. With `ship`
+ * (the ship the build was compared with, of the build's type) each item is that ship's module's line, slot by slot
+ * (owner 2026-12-15): "Add what is left" and the build then name the same module once, and the line follows the rolls.
+ * A slot the build fills with another module is tied to the build's module, so it counts from the start until that
+ * module is fitted.
+ */
+export function planListItems(data: EngData, steps: readonly PlanStep[], plan?: string, ship?: EngShip | null): ListItem[] {
   const out: ListItem[] = [];
   for (const s of steps) {
     if (s.done || s.preOnly || !s.mtype) continue;
     const typeName = data.moduleTypes[s.mtype]?.name ?? s.mtype;
     const tag = plan ? { plan } : {};
+    const tie = (it: ListItem) => (ship ? tiedTo(it, ship, s) : it);
     if (s.blueprint && (s.to > s.from || s.rest))
-      out.push({
-        kind: "blueprint",
-        ref: s.blueprint,
-        mtype: s.mtype,
-        from: s.from,
-        to: s.to,
-        ...(s.quality < 1 && s.from > 0 ? { quality: s.quality } : {}),
-        qty: 1,
-        label: `${s.blueprintName} ${s.to > s.from ? `G${s.from + 1}–${s.to}` : `G${s.to} (the rest)`} (${typeName})`,
-        ...tag,
-      });
-    if (s.effectToDo && s.effect && data.effects[s.effect]) out.push({ kind: "effect", ref: s.effect, mtype: s.mtype, qty: 1, label: `${s.effectName ?? s.effect} (${typeName})`, ...tag });
+      out.push(
+        tie({
+          kind: "blueprint",
+          ref: s.blueprint,
+          mtype: s.mtype,
+          from: s.from,
+          to: s.to,
+          ...(s.quality < 1 && s.from > 0 ? { quality: s.quality } : {}),
+          qty: 1,
+          label: blueprintLabel(data, s.blueprint, s.mtype, s.from, s.to),
+          ...tag,
+        }),
+      );
+    if (s.effectToDo && s.effect && data.effects[s.effect]) out.push(tie({ kind: "effect", ref: s.effect, mtype: s.mtype, qty: 1, label: `${s.effectName ?? s.effect} (${typeName})`, ...tag }));
   }
   return out;
 }

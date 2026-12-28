@@ -17,8 +17,9 @@
  * for the callers that are not the watcher at all (`restartJournalPipeline`, a journal-folder
  * change), which a guard living only in the watcher would leave free to collide.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { startJournalWatcher, type JournalWatcherHandle } from "../src/server/journalWatcher.js";
@@ -74,6 +75,71 @@ describe("the watcher", () => {
     expect(finished).toBe(1);
   });
 
+  const line = (n: number) => `${JSON.stringify({ event: "Music", n })}\n`;
+
+  it("reads a newest log that got shorter as history, never again as live lines", async () => {
+    const file = path.join(dir, logName("2026-09-18T100000"));
+    writeFileSync(file, line(1) + line(2) + line(3));
+    const live: number[] = [];
+    let resyncs = 0;
+    const whole = async () => {
+      resyncs += 1;
+      return { path: file, size: Buffer.byteLength(line(1) + line(2)) };
+    };
+    watcher = startJournalWatcher(
+      dir,
+      (l) => void live.push((l as unknown as { n: number }).n),
+      whole,
+      { path: file, size: Buffer.byteLength(line(1) + line(2) + line(3)) },
+      () => ({ minFileStartUtcMs: null }),
+      () => 100,
+    );
+    await wait(150);
+    writeFileSync(file, line(1) + line(2));
+    await wait(400);
+    expect([resyncs, live]).toEqual([1, []]);
+    appendFileSync(file, line(4));
+    await wait(400);
+    expect([resyncs, live]).toEqual([1, [4]]);
+  });
+
+  it("a read of the old log that comes back after the rotation moves nothing in the new one", async () => {
+    const first = path.join(dir, logName("2026-09-18T100000"));
+    const second = path.join(dir, logName("2026-09-18T110000"));
+    writeFileSync(first, "");
+    const live: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const open = fsp.open;
+    const spy = vi.spyOn(fsp, "open");
+    try {
+      watcher = startJournalWatcher(
+        dir,
+        (l, at) => void live.push(`${path.basename(at.path)}:${at.end}:${(l as unknown as { n: number }).n}`),
+        async () => ({ path: second, size: 0 }),
+        { path: first, size: 0 },
+        () => ({ minFileStartUtcMs: null }),
+        () => 100,
+      );
+      await wait(150);
+      spy.mockImplementationOnce(async (...a) => {
+        await held;
+        return open(...a);
+      });
+      appendFileSync(first, line(1));
+      await expect.poll(() => spy.mock.calls.length).toBe(1);
+      writeFileSync(second, "");
+      await wait(400);
+      release();
+      await wait(50);
+      appendFileSync(second, line(2) + line(3));
+      const end = Buffer.byteLength(line(2));
+      await expect.poll(() => live, { timeout: 3000 }).toEqual([`${path.basename(second)}:${end}:2`, `${path.basename(second)}:${end * 2}:3`]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("resyncs again once the first has finished, so a later rotation is not swallowed", async () => {
     /*
       The guard must be a "not now", not a "never". Dropping the second rotation would trade a
@@ -105,6 +171,64 @@ describe("the watcher", () => {
 
     expect(afterFirst).toBe(1);
     expect(calls, "a rotation after the resync finished must still resync").toBe(2);
+  });
+});
+
+describe("a watcher held still", () => {
+  const line = (n: number) => `${JSON.stringify({ event: "Music", n })}\r\n`;
+  const begin = (file: string, live: number[], resync = async () => {}) =>
+    startJournalWatcher(
+      dir,
+      (l) => void live.push((l as unknown as { n: number }).n),
+      resync,
+      { path: file, size: 0 },
+      () => ({ minFileStartUtcMs: null }),
+      () => 100,
+    );
+
+  it("tells the byte after the last line it applied, applies none meanwhile, and goes on from there", async () => {
+    const file = path.join(dir, logName("2026-09-18T100000"));
+    // The third line is all there but for its line break: not applied yet, so not counted either.
+    writeFileSync(file, line(1) + line(2) + line(3).trimEnd());
+    const live: number[] = [];
+    watcher = begin(file, live);
+    await expect.poll(() => live).toEqual([1, 2]);
+    let at = -1;
+    const held = await watcher.hold(async (seed) => {
+      at = seed.size;
+      appendFileSync(file, "\r\n" + line(4));
+      await wait(400);
+      expect(live).toEqual([1, 2]);
+    });
+    expect([held, at]).toEqual([true, Buffer.byteLength(line(1) + line(2))]);
+    await expect.poll(() => live, { timeout: 3000 }).toEqual([1, 2, 3, 4]);
+  });
+
+  it("starts no resync until it is let go, then the one that was due", async () => {
+    const file = path.join(dir, logName("2026-09-18T100000"));
+    writeFileSync(file, "");
+    let resyncs = 0;
+    watcher = begin(file, [], async () => void resyncs++);
+    await wait(150);
+    await watcher.hold(async () => {
+      writeFileSync(path.join(dir, logName("2026-09-18T110000")), "");
+      await wait(400);
+      expect(resyncs).toBe(0);
+    });
+    await expect.poll(() => resyncs, { timeout: 3000 }).toBe(1);
+  });
+
+  it("goes on after work that failed, and runs none once closed", async () => {
+    const file = path.join(dir, logName("2026-09-18T100000"));
+    writeFileSync(file, "");
+    const live: number[] = [];
+    watcher = begin(file, live);
+    await expect(watcher.hold(async () => Promise.reject(new Error("no")))).rejects.toThrow("no");
+    appendFileSync(file, line(1));
+    await expect.poll(() => live, { timeout: 3000 }).toEqual([1]);
+    await watcher.close();
+    expect(await watcher.hold(async () => void live.push(99))).toBe(false);
+    expect(live).toEqual([1]);
   });
 });
 

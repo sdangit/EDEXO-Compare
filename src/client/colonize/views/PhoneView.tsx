@@ -45,7 +45,7 @@ export function PhoneView({ streamer = false }: { streamer?: boolean }) {
     const on = carrierHaulIds(storageGet(KEY_CARRIER_HAUL));
     const carriers = snap.carriers.filter((c) => on.has(c.carrierId));
     const cargo = mergeAvailability(shipCargoByKey, carrierAvailability(carriers, on));
-    return new Set(syncTripLineCompletions(trip, active, cargo, trip.manualCompletedLineIds));
+    return new Set(syncTripLineCompletions(trip, active, cargo));
     // gen: the carriers switched on are read from storage, which another window may have changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trip, snap, active, shipCargoByKey, gen]);
@@ -93,7 +93,7 @@ export function PhoneView({ streamer = false }: { streamer?: boolean }) {
         {trips.length ? (
           <>
             <NextTripCard trips={trips} completed={completed} onBan={noop} sites={active} readOnly />
-            {trips.length > 1 ? <TripList trips={trips} completed={completed} onBan={noop} readOnly /> : null}
+            {trips.length > 1 ? <TripList trips={trips} completed={completed} /> : null}
           </>
         ) : active.length ? (
           <p className="cz-dim" data-testid="phone-no-plan" style={{ margin: 0 }}>

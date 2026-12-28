@@ -1,10 +1,10 @@
 /**
  * Fleet carriers, from EDAstro's public `fleetcarriers.csv`.
  *
- * **Nothing about this runs on its own.** The commander presses a button, the file downloads to
- * their machine, and every question after that is answered locally. There is no background poll, no
- * per-jump call and no second source: the file is rebuilt about once a day, so anything faster
- * spends someone else's bandwidth to learn nothing. See `docs/archive/edastro-integration.md`.
+ * **The first download is always a button press.** The file downloads to the commander's machine, and
+ * every question after that is answered locally. From then on dataAutoRefresh.ts asks again every
+ * 12 hours (adjustable, or off). No per-jump call and no second source: the file is rebuilt about once
+ * a day, so anything faster spends someone else's bandwidth to learn nothing. See edastro-integration.
  *
  * The app ships the endpoint, never the data — nothing from EDAstro is in this repository, in the
  * installer or in a fixture, and the cache lives beside the user's settings. That is what keeps this
@@ -45,6 +45,7 @@ import { networkForCallsign } from "../shared/carrierNetworks.js";
 import type { CarrierDataStatusDTO, CarrierRowDTO } from "../shared/types.js";
 import { APP_USER_AGENT } from "./appVersion.js";
 import { writeFileAtomic } from "./atomicWrite.js";
+import { firstBy } from "./firstBy.js";
 
 const CARRIERS_URL = "https://edastro.com/mapcharts/files/fleetcarriers.csv";
 
@@ -89,6 +90,12 @@ interface CarrierCacheMeta {
   rowCount?: number;
 }
 
+/** The validators kept with the file here (Download / update data compares them with EDAstro's HEAD). */
+export function carrierSourceValidators(): { etag: string | null; lastModified: string | null; fetchedAtMs: number | null } {
+  const m = readMeta();
+  return { etag: m?.etag ?? null, lastModified: m?.sourceLastModified ?? m?.lastModified ?? null, fetchedAtMs: m?.fetchedAtMs ?? null };
+}
+
 function readMeta(): CarrierCacheMeta | null {
   try {
     const raw = readFileSync(resolveCarrierMetaPath(), "utf8");
@@ -113,35 +120,49 @@ function writeMeta(meta: CarrierCacheMeta): void {
  * Hand-rolled because the runtime dependencies are `express` and `ws` and adding a third for one
  * column-split is not worth it. The file needs exactly this much: quoted fields containing commas
  * (`"2026-09-11 23:17:58"`, and the semicolon-joined `Services`), and doubled quotes inside them.
+ *
+ * The fields are cut out of the line, not built letter by letter: 1.4 million of them in the carrier file. A cut
+ * keeps the text it came from in memory, so what is kept for the session goes through {@link ownText}.
  */
 export function splitCsvLine(line: string): string[] {
   const out: string[] = [];
   let field = "";
-  let quoted = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i]!;
-    if (quoted) {
-      if (ch === '"') {
-        if (line[i + 1] === '"') {
-          field += '"';
-          i += 1;
-        } else {
-          quoted = false;
-        }
-      } else {
-        field += ch;
-      }
-    } else if (ch === '"') {
-      quoted = true;
-    } else if (ch === ",") {
-      out.push(field);
+  let i = 0;
+  let quote = line.indexOf('"');
+  let comma = line.indexOf(",");
+  for (;;) {
+    if (quote >= 0 && quote < i) quote = line.indexOf('"', i);
+    if (comma >= 0 && comma < i) comma = line.indexOf(",", i);
+    if (quote < 0 || (comma >= 0 && comma < quote)) {
+      // Nothing quoted before the field ends.
+      const rest = comma < 0 ? line.slice(i) : line.slice(i, comma);
+      out.push(field === "" ? rest : field + rest);
+      if (comma < 0) return out;
       field = "";
-    } else {
-      field += ch;
+      i = comma + 1;
+      continue;
+    }
+    field += line.slice(i, quote);
+    i = quote + 1;
+    for (;;) {
+      const end = line.indexOf('"', i);
+      if (end < 0) {
+        out.push(field + line.slice(i));
+        return out;
+      }
+      field += line.slice(i, end);
+      i = end + 1;
+      if (line[i] !== '"') break;
+      field += '"';
+      i++;
     }
   }
-  out.push(field);
-  return out;
+}
+
+/** The same text in memory of its own: a piece cut out of a file's text would keep the whole file (21 MB) with it. */
+export function ownText(s: string): string {
+  // The engine copies a cut this short by itself.
+  return s.length < 13 ? s : Buffer.from(s, "utf8").toString("utf8");
 }
 
 /**
@@ -154,10 +175,9 @@ export function splitCsvLine(line: string): string[] {
 export function parseEdastroDate(value: string | undefined): number | null {
   const text = value?.trim();
   if (!text) return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(text);
-  if (!m) return null;
-  const ms = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!);
-  return Number.isFinite(ms) ? ms : null;
+  if (!/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}$/.test(text)) return null;
+  const two = (at: number) => (text.charCodeAt(at) - 48) * 10 + text.charCodeAt(at + 1) - 48;
+  return Date.UTC(two(0) * 100 + two(2), two(5) - 1, two(8), two(11), two(14), two(17));
 }
 
 /** One parsed row, before it is scored against the commander's position. */
@@ -225,13 +245,19 @@ export function parseCarrierCsv(text: string): CarrierRecord[] {
   const servicesOf = (cell: string | undefined): readonly string[] => {
     const key = cell ?? "";
     let list = servicesByCell.get(key);
-    if (!list) servicesByCell.set(key, (list = Object.freeze(parseCarrierServices(cell))));
+    if (!list) {
+      const own = ownText(key);
+      servicesByCell.set(own, (list = Object.freeze(parseCarrierServices(own))));
+    }
     return list;
   };
   const regionOf = (cell: string | undefined): string => {
     const name = (cell ?? "").trim();
     let shared = regionByName.get(name);
-    if (shared === undefined) regionByName.set(name, (shared = name));
+    if (shared === undefined) {
+      shared = ownText(name);
+      regionByName.set(shared, shared);
+    }
     return shared;
   };
   for (let i = 1; i < lines.length; i += 1) {
@@ -246,9 +272,9 @@ export function parseCarrierCsv(text: string): CarrierRecord[] {
     if (!f[iX]?.trim()) continue;
     const address = Number(f[iAddress]);
     const record: CarrierRecord = {
-      callsign: (f[iCall] ?? "").trim(),
-      name: (f[iName] ?? "").trim(),
-      system: (f[iSystem] ?? "").trim(),
+      callsign: ownText((f[iCall] ?? "").trim()),
+      name: ownText((f[iName] ?? "").trim()),
+      system: ownText((f[iSystem] ?? "").trim()),
       systemAddress: Number.isFinite(address) && f[iAddress]?.trim() ? address : null,
       x,
       y,
@@ -294,6 +320,19 @@ function loadRows(): CarrierRecord[] {
     memo = null;
     return [];
   }
+}
+
+/** The carriers last seen in one system, the freshest sighting first. */
+export function carriersInSystem(
+  addr: number | null,
+  name: string,
+  nowMs: number = Date.now(),
+): { callsign: string; name: string; lastSeenDays: number | null }[] {
+  const want = name.toLowerCase();
+  return loadRows()
+    .filter((r) => (addr != null && r.systemAddress != null ? r.systemAddress === addr : r.system.toLowerCase() === want))
+    .sort((a, b) => (b.lastUpdatedMs ?? 0) - (a.lastUpdatedMs ?? 0))
+    .map((r) => ({ callsign: r.callsign, name: networkForCallsign(r.callsign)?.name || r.name, lastSeenDays: days(r.lastUpdatedMs, nowMs) }));
 }
 
 /** Every carrier in the downloaded file (the galaxy map's layer). */
@@ -466,14 +505,6 @@ function days(fromMs: number | null, toMs: number): number | null {
 }
 
 /**
- * Nearest first, with both ages attached.
- *
- * Sorted by distance and *not* by dwell, deliberately. Dwell is the better predictor of whether the
- * carrier is still there, but the commander's question is "what is near me" — reordering the list by
- * a confidence score would hide the nearest answer behind a more reliable but distant one. The two
- * ages go on the row so the choice is visible; the sort stays the one that was asked for.
- */
-/**
  * Turn the panel's query string into a {@link CarrierQuery}.
  *
  * Lives here rather than inline in the route because the route is the one layer nothing tested. The
@@ -519,6 +550,28 @@ export function parseCarrierQueryParams(
   };
 }
 
+/** The carriers of the file a query keeps, with what names them. */
+function* matchingCarriers(q: CarrierQuery, nowMs: number) {
+  const dssa = readDssaByCallsign();
+  const wanted = q.services ?? [];
+  const terms = parseCarrierQuery(q.search);
+  for (const r of loadRows()) {
+    const network = dssa.get(r.callsign);
+    if (q.dssaOnly && !network) continue;
+    const member = networkForCallsign(r.callsign);
+    if (q.networkKey && member?.network.key !== q.networkKey) continue;
+    if (!carrierHasServices(r.services, wanted)) continue;
+    // Searched against the joined values rather than the raw row: the roster name, the DSSA name and
+    // the commander are all on screen, so all of them must be findable.
+    if (!rowMatchesSearch(r, member?.name || network?.name || r.name, network ?? null, terms)) continue;
+    const lastSeenDays = days(r.lastUpdatedMs, nowMs);
+    if (q.maxLastSeenDays && q.maxLastSeenDays > 0) {
+      if (lastSeenDays == null || lastSeenDays > q.maxLastSeenDays) continue;
+    }
+    yield { r, network, member, lastSeenDays };
+  }
+}
+
 /**
  * One row against the search terms, with the name and DSSA entry the panel shows. No copy of the row is made for
  * it (audit 2026-10-22: a spread per row was 91 k throwaway objects on every query, typed or not).
@@ -533,58 +586,24 @@ function rowMatchesSearch(
   return carrierMatchesQuery({ callsign: r.callsign, name, system: r.system, region: r.region, dssa }, terms);
 }
 
-export function queryCarriers(q: CarrierQuery, nowMs: number = Date.now()): CarrierRowDTO[] {
-  const rows = loadRows();
-  const dssa = readDssaByCallsign();
-  const wanted = q.services ?? [];
-  const limit = Math.max(1, Math.min(500, q.limit ?? 100));
-  const out: CarrierRowDTO[] = [];
+/**
+ * Nearest first, with both ages attached, and how many match before the limit ("N of 19,541"): the list and the count
+ * come from one pass, so they cannot disagree.
+ *
+ * Sorted by distance and *not* by dwell, deliberately. Dwell is the better predictor of whether the
+ * carrier is still there, but the commander's question is "what is near me" — reordering the list by
+ * a confidence score would hide the nearest answer behind a more reliable but distant one. The two
+ * ages go on the row so the choice is visible; the sort stays the one that was asked for.
+ */
+export function carrierPage(q: CarrierQuery, nowMs: number = Date.now()): { rows: CarrierRowDTO[]; matchCount: number } {
+  const nearest = firstBy<Found>(Math.max(1, Math.min(500, q.limit ?? 100)), nearestFirst);
+  let matchCount = 0;
   const seen = new Set<string>();
-
-  const terms = parseCarrierQuery(q.search);
-  for (const r of rows) {
-    const network = dssa.get(r.callsign);
-    if (q.dssaOnly && !network) continue;
-    const member = networkForCallsign(r.callsign);
-    if (q.networkKey && member?.network.key !== q.networkKey) continue;
-    if (!carrierHasServices(r.services, wanted)) continue;
-    // Searched against the joined values rather than the raw row: the roster name, the DSSA name and
-    // the commander are all on screen, so all of them must be findable.
-    if (!rowMatchesSearch(r, member?.name || network?.name || r.name, network ?? null, terms)) continue;
-    const lastSeenDays = days(r.lastUpdatedMs, nowMs);
-    if (q.maxLastSeenDays && q.maxLastSeenDays > 0) {
-      if (lastSeenDays == null || lastSeenDays > q.maxLastSeenDays) continue;
-    }
-    const distanceLy = q.origin
-      ? Math.sqrt((r.x - q.origin.x) ** 2 + (r.y - q.origin.y) ** 2 + (r.z - q.origin.z) ** 2)
-      : null;
-    seen.add(r.callsign);
-    out.push({
-      callsign: r.callsign,
-      // The roster name wins, then DSSA's, then the file's. EDAstro holds the OASIS carriers under
-      // four capitalisations and one with no prefix at all, so its spelling is not a reliable label.
-      name: member?.name || network?.name || r.name,
-      system: r.system,
-      systemAddress: r.systemAddress,
-      region: r.region,
-      distanceLy,
-      x: r.x,
-      y: r.y,
-      z: r.z,
-      lastSeenDays,
-      // Dwell is measured at the moment of the sighting, not against now: "it had sat still for 180
-      // days when someone last looked" is a fact, where "it has sat still for 215 days" would be a
-      // guess about the 35 days nobody watched.
-      dwellDays:
-        r.lastUpdatedMs != null && r.lastMovedMs != null
-          ? Math.max(0, Math.floor((r.lastUpdatedMs - r.lastMovedMs) / MS_PER_DAY))
-          : null,
-      services: r.services,
-      dssa: network
-        ? { commander: network.commander, status: network.status, deploymentSystem: network.deploymentSystem }
-        : null,
-      network: member ? { key: member.network.key, label: member.network.label, name: member.name } : null,
-    });
+  for (const m of matchingCarriers(q, nowMs)) {
+    matchCount += 1;
+    if (q.dssaOnly) seen.add(m.r.callsign);
+    const distanceLy = q.origin ? Math.sqrt((m.r.x - q.origin.x) ** 2 + (m.r.y - q.origin.y) ** 2 + (m.r.z - q.origin.z) ** 2) : null;
+    nearest.add({ callsign: m.r.callsign, distanceLy, m });
   }
 
   /*
@@ -596,11 +615,12 @@ export function queryCarriers(q: CarrierQuery, nowMs: number = Date.now()): Carr
     it is. These are listed without a distance and sort last.
   */
   if (q.dssaOnly) {
-    for (const network of dssa.values()) {
+    const terms = parseCarrierQuery(q.search);
+    for (const network of readDssaByCallsign().values()) {
       if (seen.has(network.callsign)) continue;
       // Nothing is known about its services, so a service filter cannot be honoured — and claiming a
       // match would be guessing. It drops out of a filtered view rather than pretending.
-      if (wanted.length > 0) continue;
+      if (q.services?.length) continue;
       if (
         !carrierMatchesQuery(
           {
@@ -618,56 +638,77 @@ export function queryCarriers(q: CarrierQuery, nowMs: number = Date.now()): Carr
       if (q.maxLastSeenDays && q.maxLastSeenDays > 0) {
         if (lastSeenDays == null || lastSeenDays > q.maxLastSeenDays) continue;
       }
-      out.push({
-        callsign: network.callsign,
-        name: network.name,
-        system: network.lastSeenSystem,
-        systemAddress: null,
-        region: "",
-        distanceLy: null,
-        lastSeenDays,
-        dwellDays: null,
-        services: [],
-        network: null,
-        dssa: {
-          commander: network.commander,
-          status: network.status,
-          deploymentSystem: network.deploymentSystem,
-        },
-      });
+      matchCount += 1;
+      nearest.add({ callsign: network.callsign, distanceLy: null, unplaced: { network, lastSeenDays } });
     }
   }
-
-  out.sort((a, b) => {
-    // Rows without a distance cannot be ranked against ones that have it, and must not sort to the
-    // top by comparing as zero. They go last, in callsign order.
-    if (a.distanceLy == null && b.distanceLy == null) return a.callsign.localeCompare(b.callsign);
-    if (a.distanceLy == null) return 1;
-    if (b.distanceLy == null) return -1;
-    return a.distanceLy - b.distanceLy;
-  });
-  return out.slice(0, limit);
+  return { rows: nearest.list().map(carrierRow), matchCount };
 }
 
-/** How many rows match the filters, before the limit. Shown as "N of 19,541". */
-export function countCarriers(q: CarrierQuery, nowMs: number = Date.now()): number {
-  const rows = loadRows();
-  const wanted = q.services ?? [];
-  let n = 0;
-  const dssa = readDssaByCallsign();
-  const terms = parseCarrierQuery(q.search);
-  for (const r of rows) {
-    const network = dssa.get(r.callsign);
-    if (q.dssaOnly && !network) continue;
-    const member = networkForCallsign(r.callsign);
-    if (q.networkKey && member?.network.key !== q.networkKey) continue;
-    if (!carrierHasServices(r.services, wanted)) continue;
-    if (!rowMatchesSearch(r, member?.name || network?.name || r.name, network ?? null, terms)) continue;
-    if (q.maxLastSeenDays && q.maxLastSeenDays > 0) {
-      const seen = days(r.lastUpdatedMs, nowMs);
-      if (seen == null || seen > q.maxLastSeenDays) continue;
-    }
-    n += 1;
+/** The rows alone. */
+export function queryCarriers(q: CarrierQuery, nowMs: number = Date.now()): CarrierRowDTO[] {
+  return carrierPage(q, nowMs).rows;
+}
+
+type Match = ReturnType<typeof matchingCarriers> extends Generator<infer M> ? M : never;
+type DssaCarrier = NonNullable<ReturnType<ReturnType<typeof readDssaByCallsign>["get"]>>;
+/** A carrier the query keeps: from the big file, or one only the DSSA list has. Its row is made if it is shown. */
+type Found = { callsign: string; distanceLy: number | null } & (
+  | { m: Match; unplaced?: undefined }
+  | { m?: undefined; unplaced: { network: DssaCarrier; lastSeenDays: number | null } }
+);
+
+/**
+ * Rows without a distance cannot be ranked against ones that have it, and must not sort to the top by comparing as
+ * zero. They go last, in callsign order.
+ */
+function nearestFirst(a: Found, b: Found): number {
+  if (a.distanceLy == null && b.distanceLy == null) return a.callsign.localeCompare(b.callsign);
+  if (a.distanceLy == null) return 1;
+  if (b.distanceLy == null) return -1;
+  return a.distanceLy - b.distanceLy;
+}
+
+function carrierRow(f: Found): CarrierRowDTO {
+  if (f.unplaced) {
+    const { network, lastSeenDays } = f.unplaced;
+    return {
+      callsign: network.callsign,
+      name: network.name,
+      system: network.lastSeenSystem,
+      systemAddress: null,
+      region: "",
+      distanceLy: null,
+      lastSeenDays,
+      dwellDays: null,
+      services: [],
+      network: null,
+      dssa: { commander: network.commander, status: network.status },
+    };
   }
-  return n;
+  const { r, network, member, lastSeenDays } = f.m;
+  return {
+    callsign: r.callsign,
+    // The roster name wins, then DSSA's, then the file's. EDAstro holds the OASIS carriers under
+    // four capitalisations and one with no prefix at all, so its spelling is not a reliable label.
+    name: member?.name || network?.name || r.name,
+    system: r.system,
+    systemAddress: r.systemAddress,
+    region: r.region,
+    distanceLy: f.distanceLy,
+    x: r.x,
+    y: r.y,
+    z: r.z,
+    lastSeenDays,
+    // Dwell is measured at the moment of the sighting, not against now: "it had sat still for 180
+    // days when someone last looked" is a fact, where "it has sat still for 215 days" would be a
+    // guess about the 35 days nobody watched.
+    dwellDays:
+      r.lastUpdatedMs != null && r.lastMovedMs != null
+        ? Math.max(0, Math.floor((r.lastUpdatedMs - r.lastMovedMs) / MS_PER_DAY))
+        : null,
+    services: r.services,
+    dssa: network ? { commander: network.commander, status: network.status } : null,
+    network: member ? { key: member.network.key, label: member.network.label, name: member.name } : null,
+  };
 }

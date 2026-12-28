@@ -1,13 +1,12 @@
 /**
- * EDEXO-API's answers for the fronts EDEXO asked Spansh for (plan-1.4.6 §90a, 2026-12-10): system names as they are
+ * EDEXO-API's answers for the fronts EDEXO asked Spansh for: system names as they are
  * typed, Find Tritium's rings and sellers, and a system's facts for the next-jump grid (main star age, honk body
- * count). Each returns `undefined` when the service can't be asked (down, "coming soon", breaker open): the caller
+ * count). Each returns `undefined` when the service can't be asked (down, breaker open): the caller
  * goes on as before.
  *
- * Order per front (owner 2026-12-06: "to replace our API calls to Spansh and EDSM"):
+ * Order per front:
  * - names and system facts: EDEXO-API first, Spansh behind it (the names are the Spansh dump's, kept current by EDDN);
- * - Tritium: Spansh first, EDEXO-API when Spansh fails: ring hotspots and stations reach EDEXO-API from EDDN only
- *   until its weekly Spansh fill carries them (EDEXO-API README "Next"), so its lists are shorter for now.
+ * - Tritium: EDEXO-API and Spansh, as Options allows (tritiumSearch.ts, lookupPolicy.ts).
  */
 import { sharedEdexoApi, type EdexoApiClient } from "./edexoApiClient.js";
 import { edexoApiSystemAnswer, resetEdexoApiSystemAnswers } from "./edexoApiRemoteSystem.js";
@@ -39,8 +38,8 @@ export async function edexoApiNameHits(q: string, max = 25, api: EdexoApiClient 
 /**
  * Somebody has been there: bodies scanned or an FSS count reported, both only possible in the system. A system
  * EDEXO-API knows only from a plotted route is not (EDDN navroute/1 puts every system of anybody's route in, and
- * Spansh's dump has those too): 2026-12-10 the HUD said "Discovered" for Dryoea Flyao EC-I c24-650 (0 bodies, there
- * from the owner's own plotted route) and he arrived first.
+ * Spansh's dump has those too): the HUD said "Discovered" for a system with 0 bodies, there
+ * only from the commander's own plotted route, who then arrived first.
  */
 const visited = (s: unknown): boolean => {
   const o = s && typeof s === "object" ? (s as Obj) : null;
@@ -50,7 +49,7 @@ const visited = (s: unknown): boolean => {
 /**
  * Which of these system names somebody has been to, by EDEXO-API (POST /v1/names, then POST /v1/systems for the ones
  * it knows; 1,000 a request): name as asked -> visited (see `visited`). The route ahead's "would I be first?" and the
- * planned route's check (owner 2026-12-10: EDEXO-API instead of EDSM). `undefined` when it can't be asked.
+ * planned route's check. `undefined` when it can't be asked.
  */
 export async function edexoApiKnownNames(names: string[], api: EdexoApiClient = sharedEdexoApi()): Promise<Map<string, boolean> | undefined> {
   const want = [...new Set(names.map((n) => n.trim()).filter((n) => n && n.length <= 80))];
@@ -116,18 +115,40 @@ export async function edexoApiTritiumRings(
   });
 }
 
-/** The nearest stations and carriers with Tritium in stock, markets seen in the last `maxAgeDays` (EDEXO-API /v1/commodity). */
-export async function edexoApiTritiumSellers(
+/** The nearest stations and carriers with Tritium in stock, markets seen in the last `maxAgeDays`. */
+export const edexoApiTritiumSellers = (
   from: { x: number; y: number; z: number },
   maxAgeDays: number,
   limit = 10,
   api: EdexoApiClient = sharedEdexoApi(),
-): Promise<TritiumSeller[] | undefined> {
+): Promise<TritiumSeller[] | undefined> => edexoApiSellers("tritium", from, { limit, carriers: true, maxAgeDays }, api);
+
+/** As far as EDEXO-API looks for a market. */
+export const MARKETS_WITHIN_LY = 500;
+/** Its own limit when none is sent is 30 days: "any age" has to be said. */
+const ANY_AGE_DAYS = 3650;
+
+/** A station with a good in stock; asked for several, what it has of the others, in the order asked. */
+export type GoodsSeller = TritiumSeller & { also?: { supply: number; price: number }[] };
+
+/**
+ * The nearest stations with a good in stock, by the game's symbol for it (EDEXO-API /v1/commodity), up to
+ * MARKETS_WITHIN_LY away. `maxAgeDays` 0 or left out: a market of any age. With `also` only those that have these too;
+ * an EDEXO-API that does not know the question yet gives the first good's sellers, without their `also`.
+ */
+export async function edexoApiSellers(
+  symbol: string,
+  from: { x: number; y: number; z: number },
+  want: { limit: number; carriers: boolean; maxAgeDays?: number; minStock?: number; also?: readonly string[] },
+  api: EdexoApiClient = sharedEdexoApi(),
+): Promise<GoodsSeller[] | undefined> {
   if (!api.usable) return undefined;
   const r = await api.getJson<{ stations?: Obj[] }>(
-    `/v1/commodity/tritium?mode=buy&${tritiumQuery(from)}&r=500&limit=${limit}&carriers=1&maxAgeDays=${maxAgeDays}&sort=distance`,
+    `/v1/commodity/${encodeURIComponent(symbol)}?mode=buy&${tritiumQuery(from)}&r=${MARKETS_WITHIN_LY}&limit=${want.limit}${want.carriers ? "&carriers=1" : ""}&maxAgeDays=${
+      want.maxAgeDays || ANY_AGE_DAYS
+    }${want.minStock ? `&minQty=${want.minStock}` : ""}&sort=distance${want.also?.length ? `&also=${want.also.map(encodeURIComponent).join(",")}` : ""}`,
   );
-  // 404: the service knows no Tritium market at all; an empty list, not a failure.
+  // 404: the service knows no market with it at all; an empty list, not a failure.
   if (r === null) return [];
   if (!r || !Array.isArray(r.stations)) return undefined;
   return r.stations.map((s) => {
@@ -147,6 +168,7 @@ export async function edexoApiTritiumSellers(
       x: num(s.x),
       y: num(s.y),
       z: num(s.z),
+      ...(Array.isArray(s.goods) ? { also: (s.goods as Obj[]).slice(1).map((g) => ({ supply: num(g.stock) ?? 0, price: num(g.buy) ?? 0 })) } : {}),
     };
   });
 }
@@ -172,7 +194,7 @@ export async function edexoApiSystemFacts(address: number, api: EdexoApiClient =
   const hit = factsCache.get(address);
   if (hit && now - hit.at < FACTS_TTL_MS) return hit.facts;
   if (!api.usable) return undefined;
-  // The same answer the jump's look-up asked for (edexoApiSystemAnswer, review 2026-12-11 2b.2): no second request.
+  // The same answer the jump's look-up asked for (edexoApiSystemAnswer): no second request.
   const r = (await edexoApiSystemAnswer(address, api, now)) as { system?: Obj; bodies?: Obj[] } | null | undefined;
   if (r === undefined) return undefined;
   let facts: EdexoApiSystemFacts | null = null;
@@ -196,4 +218,69 @@ export async function edexoApiSystemFacts(address: number, api: EdexoApiClient =
 export function resetEdexoApiFactsCache(): void {
   factsCache.clear();
   resetEdexoApiSystemAnswers();
+}
+
+/** EDEXO Trader's search as sent to EDEXO-API /v1/trade/routes (its trade.ts): empty limits are no limit. */
+export interface TradeSearch {
+  x: number;
+  y: number;
+  z: number;
+  cargo: number;
+  pad: "S" | "M" | "L";
+  r?: number | null;
+  hop?: number | null;
+  maxLs?: number | null;
+  maxAgeDays?: number | null;
+  carriers?: boolean;
+  surface?: boolean;
+  prohibited?: boolean;
+  permit?: boolean;
+  anarchy?: boolean;
+  unusual?: boolean;
+  round?: boolean;
+  limit?: number;
+}
+
+/** The query string of a trade search (only the limits that are set; switches as 1 / 0). */
+export function tradeSearchQuery(q: TradeSearch): string {
+  const p = new URLSearchParams();
+  const put = (k: string, v: number | null | undefined) => {
+    if (typeof v === "number" && Number.isFinite(v)) p.set(k, String(v));
+  };
+  put("x", q.x);
+  put("y", q.y);
+  put("z", q.z);
+  put("cargo", Math.max(1, Math.round(q.cargo)));
+  p.set("pad", q.pad);
+  put("r", q.r);
+  put("hop", q.hop);
+  put("maxLs", q.maxLs);
+  put("maxAgeDays", q.maxAgeDays);
+  if (q.carriers) p.set("carriers", "1");
+  if (q.surface === false) p.set("surface", "0");
+  if (q.prohibited === false) p.set("prohibited", "0");
+  if (q.permit === false) p.set("permit", "0");
+  if (q.anarchy === false) p.set("anarchy", "0");
+  if (q.unusual === false) p.set("unusual", "0");
+  if (q.round) p.set("round", "1");
+  put("limit", q.limit);
+  return p.toString();
+}
+
+/** A trade search may take seconds on a cold service: its own limit, and no breaker (getJsonAnswer). */
+export const TRADE_SEARCH_TIMEOUT_MS = 25_000;
+
+/**
+ * EDEXO Trader's search. `routes`: the answer; `none`: the service has no trade search (a 404, or its 503 "not
+ * available here"); `error`: what went wrong, in the service's words when it said any (status 0: not asked / reached).
+ */
+export async function edexoApiTradeRoutes(
+  q: TradeSearch,
+  api: EdexoApiClient = sharedEdexoApi(),
+): Promise<{ routes: Obj } | { none: true; said?: string } | { error: string; status: number }> {
+  const a = await api.getJsonAnswer<Obj>(`/v1/trade/routes?${tradeSearchQuery(q)}`, TRADE_SEARCH_TIMEOUT_MS);
+  if (a.value && typeof a.value === "object" && Array.isArray(a.value.routes)) return { routes: a.value };
+  if (a.status === 404 || (a.status === 200 && a.value === null)) return { none: true };
+  if (a.status === 503) return { none: true, said: a.error };
+  return { error: a.error ?? "EDEXO-API gave no routes.", status: a.status };
 }

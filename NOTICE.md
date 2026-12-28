@@ -96,7 +96,9 @@ licence ([`data/LICENSE-DATA.txt`](data/LICENSE-DATA.txt)). The EDAstro-derived 
   where it is logged most;
 - `data/exomastery/genus-prior.json` — how often each genus is found on bodies of each planet type,
   signal count, atmosphere, temperature band, pressure band, gravity band, host star class and volcanism,
-  counted from the DSS genus lists in the Spansh galaxy dump.
+  counted from the DSS genus lists in the Spansh galaxy dump;
+- `data/exomastery/genus-model.json` — how likely each genus is on a body with these measurements, stars, orbit and
+  place, fitted on the same DSS genus lists.
 
 Releases 1.1.0 to 1.2.7 shipped these under the MIT notice by mistake; they were always under
 CC BY-NC-SA 3.0. Data the app downloads from EDAstro on the user's machine (phenomena, carriers,
@@ -203,12 +205,14 @@ Only the outline and a set of points are kept; no image from any of them ships w
 
 ### Engineering data — the Engineering tab (from 1.4.7) and the Laboratory
 
-`data/engineering/engineering.json` is compiled from these, each read as data at a fixed version; the game
-data in all of them is Frontier's:
+`data/engineering/engineering.json` and `data/engineering/shipstats.json` are compiled from these, each read as
+data at a fixed version; the game data in all of them is Frontier's:
 
 - **[EDSY](https://github.com/taleden/EDSY)** by taleden (CC BY-NC 4.0; Frontier's game data used with
   Frontier's permission): materials, blueprints with their materials and modifier ranges per grade,
-  experimental effects, module types and the modules' journal names.
+  experimental effects, module types and the modules' journal names; and (`shipstats.json`) each ship's hull
+  values and each module's base values, from which the build comparison works out shields, armour, damage per
+  second and speed (the arithmetic is EDEXO's own).
 - **[coriolis-data](https://github.com/EDCD/coriolis-data)** (EDCD, MIT): which engineers offer a
   blueprint, per module and grade.
 - **[EDDI](https://github.com/EDCD/EDDI)** (EDCD, Apache-2.0): the engineers' systems, bases and bodies.
@@ -231,9 +235,9 @@ The frame shift drive constants (`src/shared/fsdDrives.ts`) are as published in
 
 ## Species photographs
 
-`data/species/<genus>/<genus>_photos/` holds 196 images of Elite Dangerous exobiology (each also
-present as a cropped card and thumbnail, so 588 files). **180 of them were contributed by commanders
-of the Bahuckel clan, by the Stellar Exobiologists Guild and by CMDR Nimblor [TSEG]**; the remaining 16 are sourced from the ED-DSN community, are **not covered by
+`data/species/<genus>/<genus>_photos/` holds 219 images of Elite Dangerous exobiology (each also
+present as a cropped card, a thumbnail and a blurred backdrop, so 876 files). **215 of them were contributed by commanders
+of the Bahuckel clan, by The Stellar Exobiologists Guild and by CMDR Nimblor [TSEG]**; the remaining 4 are sourced from the ED-DSN community, are **not covered by
 this project's licences** and are not this project's to sublicense.
 
 ### Telling them apart, in the app and on disk
@@ -256,10 +260,10 @@ commander against each file:
 
 | commander                                     | images |
 | --------------------------------------------- | ------ |
-| Bahuckel — CMDR FALrenica (the project owner) | 151    |
+| Bahuckel — CMDR FALrenica (the project owner) | 175    |
 | Bahuckel — CMDR PhoEniXDFA                    | 7      |
 | Stellar Exobiologists Guild                   | 5      |
-| CMDR Nimblor [TSEG]                           | 16     |
+| CMDR Nimblor [TSEG]                           | 28     |
 
 Each contributor took the photographs themselves and gave them to this project knowingly. That is
 the difference from the ED-DSN set below, and it is the whole reason the manifest exists: an image
@@ -267,7 +271,7 @@ credited to the wrong person is the one mistake this area of the project cannot 
 
 These replace the ED-DSN images, which are there mainly as placeholders. Anything not listed in the
 manifest is ED-DSN's and carries the standing credit below. **Once a species has a contributed
-photograph, ED-DSN's of that same species is removed from the tree** — 77 were retired this way — so
+photograph, ED-DSN's of that same species is removed from the tree** — 85 were retired this way — so
 the borrowed images shrink as contributed ones arrive. They are also **variant** photographs — the
 exact colour a body grows — which is what lets a card show the plant you are about to walk up to
 rather than one of its siblings.

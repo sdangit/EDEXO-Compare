@@ -1,10 +1,10 @@
 import { platformFeatures } from "./platformFeatures.js";
 import http from "node:http";
-import os from "node:os";
 import express from "express";
 import type { AppSnapshot, ExoLiveDTO, UiCommand } from "../shared/types.js";
 import { getProjectRoot, getWebRoot } from "./paths.js";
 import { createLanAuthGuard, createOriginGuard, requestIsFromThisPc } from "./lanAuth.js";
+import { lanNetworks } from "./lanNetworks.js";
 import type { HttpServerOptions, RouteContext } from "./httpServerTypes.js";
 import { dropDeflateOfferFromThisPc } from "./wsCompression.js";
 import { createWsHub } from "./wsHub.js";
@@ -24,6 +24,8 @@ import { registerSpanshRouteRoutes } from "./routes/spanshRouteRoutes.js";
 import { registerFinderRoutes } from "./routes/finderRoutes.js";
 import { registerColonizeRoutes } from "./routes/colonizeRoutes.js";
 import { registerSystemInfoRoutes } from "./routes/systemInfoRoutes.js";
+import { registerScreenshotRoutes } from "./routes/screenshotRoutes.js";
+import { registerTraderRoutes } from "./routes/traderRoutes.js";
 import { registerCarriersPoiRoutes } from "./routes/carriersPoiRoutes.js";
 import { registerJumponiumRoutes } from "./routes/jumponiumRoutes.js";
 import { registerServerStatusRoutes } from "./routes/serverStatusRoutes.js";
@@ -46,22 +48,6 @@ import { registerStateRoutes } from "./routes/stateRoutes.js";
 
 // The options and route types live in httpServerTypes.ts (audit 2026-10-22); kept importable from here.
 export type { HttpServerOptions, RouteContext } from "./httpServerTypes.js";
-
-export function getLanIPv4s(port: number): string[] {
-  const nets = os.networkInterfaces();
-  const out: string[] = [];
-  for (const infos of Object.values(nets)) {
-    if (!infos) continue;
-    for (const info of infos) {
-      const family = info.family as string | number;
-      const v4 = family === "IPv4" || family === 4;
-      if (v4 && !info.internal) {
-        out.push(`http://${info.address}:${port}`);
-      }
-    }
-  }
-  return [...new Set(out)].sort();
-}
 
 export function createHttpServer(opts: HttpServerOptions): {
   server: http.Server;
@@ -94,13 +80,13 @@ export function createHttpServer(opts: HttpServerOptions): {
   const lanKey = opts.lanKey ?? null;
   /*
     This PC's LAN addresses, for the Host/Origin check: read every 30 s, not per request
-    (`os.networkInterfaces()` is slow on Windows with VPN or Hyper-V adapters).
+    (it is slow on Windows with VPN or Hyper-V adapters).
   */
   let lanHostsAt = 0;
   let lanHosts = new Set<string>();
   const isOwnLanHost = (name: string): boolean => {
     if (Date.now() - lanHostsAt > 30_000) {
-      lanHosts = new Set(getLanIPv4s(opts.port).map((u) => new URL(u).hostname));
+      lanHosts = new Set(lanNetworks(opts.port).map((n) => new URL(n.url).hostname));
       if (opts.bindHost && opts.bindHost !== "0.0.0.0") lanHosts.add(opts.bindHost.toLowerCase());
       lanHostsAt = Date.now();
     }
@@ -144,6 +130,8 @@ export function createHttpServer(opts: HttpServerOptions): {
   app.use("/api/feeder/import", express.json({ limit: "8mb" }));
   // The streamer view's settings mirror (uiMirror.ts): every edexo.* setting of the app at once.
   app.use("/api/ui/mirror", express.json({ limit: "512kb" }));
+  // A saved build with every module engineered (engineeringRoutes.ts).
+  app.use("/api/engineering/build-link", express.json({ limit: "256kb" }));
   // Colonize's checkout plans carry market snapshots (colonizeRoutes.ts).
   app.use("/api/colonize", express.json({ limit: "8mb" }));
   // A Spansh route saved to a file (spanshRouteImport.ts): an exobiology result runs to megabytes.
@@ -186,13 +174,15 @@ export function createHttpServer(opts: HttpServerOptions): {
     is registered where its first route was; none of their paths is matched by a route registered in between.
   */
   registerSystemInfoRoutes(app, opts, routeCtx);
+  registerScreenshotRoutes(app, opts, routeCtx);
+  registerTraderRoutes(app, opts, routeCtx);
 
   /*
-    Fleet carriers, from EDAstro. Three routes, and none of them runs by itself.
+    Fleet carriers, from EDAstro. The first download is always the commander's button.
 
     The commander presses a button, `fetch` downloads a 21 MB CSV to their own machine, and `query`
-    answers from that file forever after. There is no background poll and no per-jump call: the
-    source rebuilds about daily. See `docs/archive/edastro-integration.md` for the licence position
+    answers from that file after. Once it is there, dataAutoRefresh.ts keeps it current (every 12 h
+    unless changed or switched off); there is no per-jump call: the source rebuilds about daily. See edastro-integration for the licence position
     — the short version is that we ship the endpoint and never the data, so the fetch must stay on
     the commander's machine and must never be proxied through here.
   */

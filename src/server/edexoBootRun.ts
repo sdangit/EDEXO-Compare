@@ -12,7 +12,7 @@ import { openUrlInBrowser, openLauncherShell } from "./openUrl.js";
 import { readJournalFull } from "./journalWatcher.js";
 import { englishJournalLine, gameEnglishNames } from "./journalEnglish.js";
 import { stopColonizeService } from "./colonize/colonizeService";
-import { getCachedSpeciesDatabase } from "./snapshot.js";
+import { getCachedSpeciesDatabase } from "./speciesDb.js";
 import { flushFootScannedCatalog } from "./footScannedCatalog.js";
 import { getProjectRoot, resolveLanKeyPath } from "./paths.js";
 import { pressClearMarksHere, restoreOrganicSessionFromJournal } from "./exoOrganicTracker.js";
@@ -20,15 +20,20 @@ import { flushPendingOrganicSampleSession } from "./organicSampleSessionFile.js"
 import { resolveUpdateDir } from "./appUpdater.js";
 import { logFatal } from "./startupChecks.js";
 import { warmBoxelsAfterBoot } from "./boxelWarmup.js";
+import { checkDataAtLaunch } from "./dataDownloads.js";
 import { createStatusTick } from "./statusTick.js";
 import { errorText } from "./errorText.js";
+import { releaseReplayWrites } from "./replayWrites.js";
 import type { BootContext } from "./edexoBootContext.js";
 import type { EdexoRuntime } from "./edexoBootstrap.js";
+
+/** The launch check of the optional downloads waits this long after boot (the journals and the first screens first). */
+const DATA_CHECK_AFTER_BOOT_MS = 20_000;
 
 /** Starts the boot that runs once the server listens; `ready` settles with the listener, `booted` after the boot. */
 export function startBootRun(ctx: BootContext): { ready: Promise<void>; booted: Promise<void> } {
   const { store, journal, statusPoller, commanderWatch, procgenChecks, savedBoxels, projectRoot, pushFlush, push } = ctx;
-  const { bindHost, port, lanExposed, lanUrlsWithKey } = ctx;
+  const { bindHost, port, lanExposed, lanLinks } = ctx;
   const { shouldOpenMainUI, quietConsole, useShellLauncher } = ctx.cli;
 
   let readyResolve!: () => void;
@@ -61,9 +66,9 @@ export function startBootRun(ctx: BootContext): { ready: Promise<void>; booted: 
         console.info(`ED Exo Compare — journal dir: ${ctx.journalDir}`);
         console.info(`HTTP + WS: ${url}`);
         if (lanExposed) {
-          const lan = lanUrlsWithKey();
+          const lan = lanLinks();
           if (lan.length) {
-            console.info("On your phone (same Wi‑Fi):", lan.join("  "));
+            console.info("On your phone (same Wi‑Fi):", lan.map((n) => `${n.name} ${n.url}`).join("  "));
             console.info(
               "Other devices need the ?k= access key in that link; this PC never does. " +
                 `Key file: ${resolveLanKeyPath()}`,
@@ -80,6 +85,7 @@ export function startBootRun(ctx: BootContext): { ready: Promise<void>; booted: 
       if (shouldOpenMainUI) openUrlInBrowser(url);
 
       readyResolve();
+      ctx.hudDllAuto.start((cb) => ctx.gamePresence.onChange(cb));
 
       await journal.restart();
 
@@ -93,6 +99,12 @@ export function startBootRun(ctx: BootContext): { ready: Promise<void>; booted: 
           broadcastExoLive: ctx.broadcastExoLive,
           buildExoLive: ctx.buildExoLive,
           push,
+          onGuiFocus: (focus) => {
+            for (const cb of ctx.guiFocusListeners) cb(focus);
+          },
+          onRhino: (inside) => {
+            for (const cb of ctx.rhinoListeners) cb(inside);
+          },
         }),
       );
       statusPoller.arm(true);
@@ -114,7 +126,7 @@ export function startBootRun(ctx: BootContext): { ready: Promise<void>; booted: 
           const tail: JournalLine[] = [];
           const english = gameEnglishNames(projectRoot);
           await readJournalFull(journalPath, (l) => tail.push(englishJournalLine(l, english)));
-          if (restoreOrganicSessionFromJournal(store, tail, projectRoot, getCachedSpeciesDatabase())) {
+          if (restoreOrganicSessionFromJournal(store, tail, getCachedSpeciesDatabase())) {
             pushFlush();
           }
         } catch {
@@ -128,6 +140,9 @@ export function startBootRun(ctx: BootContext): { ready: Promise<void>; booted: 
         console.info(`Merged ${journal.filesMerged()} journal log file(s) (oldest → newest), tailing latest.`);
       }
       ctx.scheduleWarmUp();
+      // Every download's source asked once per run (plan-1.4.8 item 16): the header's data icon shows what is due.
+      // After the boot's own work; nothing is downloaded.
+      setTimeout(() => void checkDataAtLaunch(), DATA_CHECK_AFTER_BOOT_MS).unref?.();
       bootedResolve();
       // The journals are in: the procgen checks' pass over them (in the background, unless predictions are off).
       procgenChecks.kick();
@@ -161,6 +176,8 @@ export function edexoRuntime(ctx: BootContext, ready: Promise<void>, booted: Pro
 
   const shutdown = async () => {
     if (ctx.warmUpTimer != null) clearTimeout(ctx.warmUpTimer);
+    // Closed while the journals were being read: what waited for the end of it first, the newer states below after it.
+    releaseReplayWrites();
     // The foot catalog writes at most once a second; closing must not drop the last second. Nor the other
     // debounced savers (code review 2026-10-10, A4): their timers die with the process.
     flushFootScannedCatalog();
@@ -173,8 +190,11 @@ export function edexoRuntime(ctx: BootContext, ready: Promise<void>, booted: Pro
     clearInterval(eddnTick);
     ctx.eddnCollector.flush();
     procgenChecks.stop();
+    ctx.hudDllAuto.stop();
     gamePresence.dispose();
     dataAutoRefresh.stop();
+    (await ctx.stopOwnerExtra)();
+    ctx.giantScans.stop();
     statusPoller.stop();
     commanderWatch.stop();
     speciesWatch.stop();
@@ -200,6 +220,14 @@ export function edexoRuntime(ctx: BootContext, ready: Promise<void>, booted: Pro
     whenBackupDone: () => backupService.whenIdle(),
     onGameRunning: (cb) => gamePresence.onChange(cb),
     gameRunning: () => gamePresence.running(),
+    onGuiFocus: (cb) => {
+      ctx.guiFocusListeners.add(cb);
+      return () => ctx.guiFocusListeners.delete(cb);
+    },
+    onRhino: (cb) => {
+      ctx.rhinoListeners.add(cb);
+      return () => ctx.rhinoListeners.delete(cb);
+    },
     flushNow: () => flushFootScannedCatalog(),
     uiCommand: (cmd) => ctx.broadcastUiCommand(cmd),
     clearNotices: () => {

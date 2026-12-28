@@ -16,7 +16,6 @@ type HudApi = {
   mount: (names: string[], opts?: { noTimers?: boolean }) => HTMLElement;
   render: (d: unknown) => void;
   starKind: (cls: string) => { kind: string; label: string };
-  SECTIONS: string[];
   /*
     The rest of the HUD's surface, as the newer tests drive it. This type is hand-written —
     public/hud/ is plain browser JavaScript, so nothing generates it — and
@@ -40,7 +39,6 @@ const loadHud = () => loadHudModule<HudApi>();
 const body = (key: string, name: string, matches: unknown[], extra: Record<string, unknown> = {}) => ({
   state: { key, bodyName: name, biologicalSignals: 4, dssComplete: true, organicGenusLocks: [], ...extra },
   tabLabel: name,
-  genusLikelihoods: [{ genus: "Stratum" }, { genus: "Tussock" }, { genus: "Bacterium" }],
   matches,
 });
 const match = (genus: string, species: string, cr: number, extra: Record<string, unknown> = {}) => ({
@@ -89,15 +87,12 @@ describe("HUD candidates", () => {
     const snap = {
       exoOverlayFocusBodyKey: "1:2",
       bodies: [
-        {
-          ...body("1:2", "A 2", [
-            match("Aleoida", "arcus", 1),
-            match("Stratum", "tectonicas", 1, { organicAnalysisComplete: true }),
-            match("Tussock", "propagito", 1),
-            match("Osseus", "discus", 1),
-          ]),
-          genusLikelihoods: [],
-        },
+        body("1:2", "A 2", [
+          match("Aleoida", "arcus", 1),
+          match("Stratum", "tectonicas", 1, { organicAnalysisComplete: true }),
+          match("Tussock", "propagito", 1),
+          match("Osseus", "discus", 1),
+        ]),
       ],
       exoOrganicOverlay: { visible: true, trackingBodyKey: "1:2", speciesDisplay: "Tussock propagito", sampleCount: 1 },
     };
@@ -160,31 +155,30 @@ describe("HUD candidates", () => {
     expect(mark("Stratum")).toBeNull();
   });
 
-  /** The solver names genera by data folder; the rows must follow its order, not the delivered one. */
-  it("lists rows in the solver's genus order, matched by data folder", () => {
+  /** The server sends them in the app's order (wsChannels.ts slimBodyForHud). */
+  it("lists rows as they are delivered", () => {
     HUD.render({
       exoOverlayFocusBodyKey: "1:2",
       bodies: [
         {
           ...body("1:2", "A 2", [
-            match("Bacterium", "cerbrus", 1, { entry: { genus: "Bacterium", genusDataDir: "bacterium", displayName: "Bacterium cerbrus" } }),
-            match("Brain Trees", "roseum", 1, { entry: { genus: "Brain Trees", genusDataDir: "brain-tree", displayName: "Roseum Brain Tree" } }),
+            match("Osseus", "discus", 1),
+            match("Aleoida", "arcus", 1),
           ]),
-          genusLikelihoods: [{ genus: "brain-tree" }, { genus: "bacterium" }],
         },
       ],
     });
     const rows = [...document.querySelectorAll(".hud-list li")].map((li) => li.textContent ?? "");
-    expect(rows[0]).toContain("Brain Trees");
-    expect(rows[1]).toContain("Bacterium");
+    expect(rows[0]).toContain("Osseus");
+    expect(rows[1]).toContain("Aleoida");
   });
 
   /** Seen live 2026-10-01: the HUD printed 12,934,900 CR beside the app's 64.7 M ×5 for the same row. */
   it("prices a row as the app does: ×5 unwalked, ×1 walked, the list price tagged while unknown", () => {
-    const priceOf = (footfall: string | undefined) => {
+    const priceOf = (footfall: string | undefined, more = {}) => {
       HUD.render({
         exoOverlayFocusBodyKey: "1:2",
-        bodies: [{ ...body("1:2", "A 2", [match("Stratum", "tectonicas", 1_000_000)]), footfall }],
+        bodies: [{ ...body("1:2", "A 2", [match("Stratum", "tectonicas", 1_000_000)]), footfall, ...more }],
       });
       return document.querySelector(".hud-list li .cr")?.textContent;
     };
@@ -192,6 +186,8 @@ describe("HUD candidates", () => {
     expect(priceOf("walked")).toBe("1,000,000 CR ×1");
     expect(priceOf("unknown")).toBe("1,000,000 CR ×1 ?");
     expect(priceOf(undefined)).toBe("1,000,000 CR ×1 ?");
+    // His ×5 tick in the filter window is out (server/wsChannels.ts slimBodyForHud).
+    expect(priceOf("unwalked", { listPrices: true })).toBe("1,000,000 CR ×1");
   });
 
   it("prefers the targeted body from Status.json and tags it", () => {
@@ -207,6 +203,46 @@ describe("HUD candidates", () => {
     expect(document.querySelector('[data-f="body"]')?.className).toContain("tgt");
     expect(document.querySelector('[data-f="bodyK"]')?.textContent).toBe("Target body");
     expect(document.querySelector(".hud-list")?.textContent).toContain("Fonticulua");
+  });
+
+  it("goes back to the picked body once a key or a tab was used after the target", () => {
+    HUD.render({
+      exoOverlayFocusBodyKey: "1:2",
+      targetLeads: false,
+      statusDestination: { systemAddress: 1, bodyId: 3, name: "Sys C 3" },
+      bodies: [body("1:2", "A 2", [match("Tussock", "propagito", 1)]), body("1:3", "C 3", [match("Fonticulua", "campestris", 5)])],
+    });
+    expect(document.querySelector('[data-f="body"]')?.textContent).toBe("A 2");
+    expect(document.querySelector(".hud-list")?.textContent).toContain("Tussock");
+  });
+
+  it("shows each chance in its colour, and what the filter leaves out", () => {
+    const row = (g: string, s: string, p: number) => ({ ...match(g, s, 1_000_000), presenceProbabilityPercent: p });
+    HUD.render({
+      exoOverlayFocusBodyKey: "1:2",
+      bodies: [
+        {
+          ...body("1:2", "A 2", [row("Stratum", "tectonicas", 80), row("Tussock", "propagito", 30), row("Osseus", "spiralis", 12), row("Bacterium", "vesicula", 5)]),
+          filtered: { count: 1, leader: "Bacterium Aurasus 95 %" },
+        },
+      ],
+    });
+    expect([...document.querySelectorAll(".hud-list .ch")].map((e) => [e.textContent, e.className])).toEqual([
+      ["80%", "ch ch--good"],
+      ["30%", "ch ch--fair"],
+      ["12%", "ch ch--low"],
+      ["5%", "ch ch--poor"],
+    ]);
+    expect(document.querySelector(".hud-list")?.textContent).toContain("1 outside your filter, most likely Bacterium Aurasus 95 %");
+  });
+
+  it("says when nothing here matches the filter", () => {
+    HUD.render({
+      exoOverlayFocusBodyKey: "1:2",
+      bodies: [{ ...body("1:2", "A 2", []), filtered: { count: 1, noMatch: true, leader: "Bacterium Aurasus 95 %" } }],
+    });
+    expect(document.body.textContent).toContain("Nothing here matches your filter");
+    expect(document.body.textContent).toContain("most likely Bacterium Aurasus 95 %");
   });
 
   it("orders by value when asked", () => {
@@ -280,26 +316,23 @@ describe("HUD tracker", () => {
     expect(run(2, 5)).toContain("first footfall 5×");
   });
 
-  it("completes at the list price where the footfall was another commander's, codex entry new or not", () => {
-    for (const analyseWasLogged of [false, true]) {
-      HUD.render({
-        exoMinimap: { headingDeg: 0, radiusM: 500, minSampleDistanceM: 500, marks: [] },
-        exoOrganicOverlay: {
-          visible: true,
-          phase: "celebrate",
-          sampleCount: 3,
-          minSampleDistanceM: 500,
-          speciesDisplay: "Bacterium Acies",
-          payEstimate: 1_000_000,
-          finalCredits: 1_000_000,
-          analyseWasLogged,
-          footfallMult: 1,
-        },
-      });
-      const pay = document.querySelector('[data-f="pay"]')?.textContent ?? "";
-      expect(pay).toMatch(/1,000,000/);
-      expect(pay).not.toContain("codex");
-    }
+  it("completes at the list price where the footfall was another commander's", () => {
+    HUD.render({
+      exoMinimap: { headingDeg: 0, radiusM: 500, minSampleDistanceM: 500, marks: [] },
+      exoOrganicOverlay: {
+        visible: true,
+        phase: "celebrate",
+        sampleCount: 3,
+        minSampleDistanceM: 500,
+        speciesDisplay: "Bacterium Acies",
+        payEstimate: 1_000_000,
+        finalCredits: 1_000_000,
+        footfallMult: 1,
+      },
+    });
+    const pay = document.querySelector('[data-f="pay"]')?.textContent ?? "";
+    expect(pay).toMatch(/1,000,000/);
+    expect(pay).not.toContain("codex");
   });
 
   it("stops the radar's sweep while the tracker is folded (nothing of it shows)", async () => {
@@ -459,6 +492,25 @@ describe("HUD size and opacity", () => {
     localStorage.removeItem("edexoHudOpacity");
     expect(HUD.readScale()).toBe(1);
     expect(HUD.readOpacity()).toBe(0.45);
+    localStorage.setItem("edexoHudOpacity", "0");
+    expect(HUD.readOpacity()).toBe(0); // no background at all
+  });
+
+  it("puts the launcher's shadow behind the Elite Style, none until it is set", async () => {
+    const shadow = () => document.documentElement.style.getPropertyValue("--hud-shadow");
+    (await loadHud()).mount(["jump"], { noTimers: true });
+    expect(shadow()).toBe("0");
+    localStorage.setItem("edexoHudShadow", "0.35");
+    (await loadHud()).mount(["jump"], { noTimers: true });
+    expect(shadow()).toBe("0.35");
+    // the cockpit's copy and a phone have none of their own (the DLL draws the cockpit's)
+    for (const page of ["?cockpit=1", "?phone=1"]) {
+      window.history.replaceState(null, "", page);
+      (await loadHud()).mount(["jump"], { noTimers: true });
+      expect(shadow()).toBe("0");
+    }
+    window.history.replaceState(null, "", "?");
+    localStorage.removeItem("edexoHudShadow");
   });
 });
 
@@ -469,7 +521,6 @@ describe("HUD audio cues", () => {
     HUD.onCue = (k: string) => cues.push(k);
     const eo = (sampleCount: number, meets: boolean | null) => ({
       visible: true,
-      bodyKeyOnFoot: "1:2",
       speciesDisplay: "Tubus compagibus",
       sampleCount,
       nearestSampleMeetsMin: meets,
@@ -511,13 +562,44 @@ describe("HUD next jump", () => {
   it("renders the target and flips to arrived", async () => {
     const HUD = await loadHud();
     HUD.mount(["jump"], { noTimers: true });
-    HUD.render({ jumpTarget: { starSystem: "Traikee GL-S c6-0", starClass: "G", arrived: false } });
-    expect(document.querySelector('[data-f="sys"]')?.textContent).toBe("Traikee GL-S c6-0");
+    HUD.render({ jumpTarget: { starSystem: "Traikaae GL-S c6-0", starClass: "G", arrived: false } });
+    expect(document.querySelector('[data-f="sys"]')?.textContent).toBe("Traikaae GL-S c6-0");
     expect(document.querySelector(".jump")?.className).toContain("jump--scoop");
     expect(document.querySelector('[data-f="status"]')?.textContent).toBe("Jumping");
-    HUD.render({ jumpTarget: { starSystem: "Traikee GL-S c6-0", starClass: "H", arrived: true } });
+    HUD.render({ jumpTarget: { starSystem: "Traikaae GL-S c6-0", starClass: "H", arrived: true } });
     expect(document.querySelector(".jump")?.className).toContain("jump--hole");
     expect(document.querySelector('[data-f="status"]')?.textContent).toBe("Arrived");
+  });
+
+  it("says when the plotted route's destination is reached, not between the stops of a run", async () => {
+    const HUD = await loadHud();
+    HUD.mount(["jump"], { noTimers: true });
+    const there = () => !document.querySelector<HTMLElement>('[data-f="there"]')!.hidden;
+    const at = { starSystem: "Eol Prou AB-C d1-7", systemAddress: 7, starClass: "G", at: "", arrived: true, source: "jump", likelyFirstFootfall: null };
+    HUD.render({ jumpTarget: null });
+    expect(there()).toBe(false);
+    HUD.render({ jumpTarget: at });
+    expect(there()).toBe(false);
+    HUD.render({ jumpTarget: { ...at, destination: true } });
+    expect(there()).toBe(true);
+    expect(document.querySelector('[data-f="there"]')?.textContent).toBe("Arrived at destination");
+    expect(document.querySelector('[data-f="sys"]')?.textContent).toBe("Eol Prou AB-C d1-7");
+    // A stop on the way: each is plotted on its own.
+    const neutron = { carrier: false, destination: "Far", next: "Eol Prou AB-C d1-9", nextJumps: 1 };
+    HUD.render({ jumpTarget: { ...at, destination: true }, neutronLive: { ...neutron, done: false } });
+    expect(there()).toBe(false);
+    HUD.render({ jumpTarget: { ...at, destination: true }, neutronLive: { ...neutron, done: true } });
+    expect(there()).toBe(true);
+    HUD.render({ jumpTarget: { ...at, destination: true }, neutronLive: null, boxelCopied: { name: "Eol Prou AB-C d1-8", at: "", run: true } });
+    expect(there()).toBe(false);
+    // The run is over, or its last system is this one.
+    HUD.render({ jumpTarget: { ...at, destination: true }, boxelCopied: { name: "Eol Prou AB-C d1-8", at: "", run: false } });
+    expect(there()).toBe(true);
+    HUD.render({ jumpTarget: { ...at, destination: true }, boxelCopied: { name: "Eol Prou AB-C d1-7", at: "", run: true } });
+    expect(there()).toBe(true);
+    // The next system targeted: gone.
+    HUD.render({ jumpTarget: { ...at, starSystem: "Next", arrived: false, source: "target" } });
+    expect(there()).toBe(false);
   });
 
   it("says which boxel system is on the clipboard, and when a boxel run is on (2026-10-06)", async () => {
@@ -671,7 +753,7 @@ describe("HUD merged panel", () => {
   });
 });
 
-describe("only when relevant (guild tester report, 2026-09-30)", () => {
+describe("only when relevant", () => {
   const idle = (n: string) => document.querySelector(`[data-section="${n}"]`)!.classList.contains("hud-section--idle");
   const snap = (extra: Record<string, unknown> = {}) => ({
     dScanBodies: { systemName: "X", found: 10, total: 10, complete: true, honked: true },
@@ -697,7 +779,7 @@ describe("only when relevant (guild tester report, 2026-09-30)", () => {
     HUD.mount(["jump", "fss", "candidates", "notable", "notices"], { noTimers: true });
     HUD.render(snap());
     expect(idle("jump")).toBe(false); // no rule: always shown
-    expect(idle("fss")).toBe(true); // system finished
+    expect(idle("fss")).toBe(false); // the same, in a system already scanned as well
     expect(idle("candidates")).toBe(true); // no body in focus
     expect(idle("notable")).toBe(true);
     expect(idle("notices")).toBe(true); // "old" was there when the page opened
@@ -713,10 +795,34 @@ describe("only when relevant (guild tester report, 2026-09-30)", () => {
         },
       }),
     );
-    expect(idle("fss")).toBe(false);
     expect(idle("notable")).toBe(false);
     expect(idle("notices")).toBe(false);
     expect(document.querySelector('[data-section="notable"] .hud-mail')?.textContent).toContain("4");
+  });
+
+  it("the discovery scan stays: nothing known yet, before the honk, all found, and after the hold", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      window.localStorage.clear();
+      window.localStorage.setItem("edexoHudRelevant", "1");
+      const HUD = (await loadHud()) as HudApi & { applyRelevance: () => void };
+      HUD.mount(["fss"], { noTimers: true });
+      const scans = [
+        null,
+        { systemName: "X", found: 1, total: 1, complete: false, honked: false },
+        { systemName: "X", found: 10, total: 10, complete: true, honked: true },
+      ];
+      for (const dScanBodies of scans) {
+        HUD.render(snap({ dScanBodies }));
+        vi.advanceTimersByTime(60_000);
+        HUD.applyRelevance();
+        expect(idle("fss")).toBe(false);
+        expect(document.querySelector(".shell")?.classList.contains("shell--idle")).toBe(false);
+      }
+      expect(document.querySelector(".fss-line .nums")?.textContent).toContain("10 / 10");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("waits five seconds before stepping aside", async () => {
@@ -725,17 +831,17 @@ describe("only when relevant (guild tester report, 2026-09-30)", () => {
       window.localStorage.clear();
       window.localStorage.setItem("edexoHudRelevant", "1");
       const HUD = (await loadHud()) as HudApi & { applyRelevance: () => void };
-      HUD.mount(["fss"], { noTimers: true });
-      HUD.render(snap({ dScanBodies: { systemName: "X", found: 3, total: 10, complete: false, honked: true } }));
-      expect(idle("fss")).toBe(false);
+      HUD.mount(["notable"], { noTimers: true });
+      HUD.render(snap({ notableBodies: [{ bodyLabelShort: "3", tag: "Water world", bodyId: 3, dssMapped: false }] }));
+      expect(idle("notable")).toBe(false);
       HUD.render(snap());
-      expect(idle("fss")).toBe(false);
+      expect(idle("notable")).toBe(false);
       vi.advanceTimersByTime(4000);
       HUD.applyRelevance();
-      expect(idle("fss")).toBe(false);
+      expect(idle("notable")).toBe(false);
       vi.advanceTimersByTime(1500);
       HUD.applyRelevance();
-      expect(idle("fss")).toBe(true);
+      expect(idle("notable")).toBe(true);
       expect(document.querySelector(".shell")?.classList.contains("shell--idle")).toBe(true);
     } finally {
       vi.useRealTimers();
@@ -912,8 +1018,8 @@ describe("HUD carrier (owner, 2026-11-02: carrier jump timer)", () => {
       HUD.onCue = (k: string) => cues.push(k);
       HUD.mount(["carrier"], { noTimers: true });
       const cj = {
-        name: "NO MONEY FOR SQUADRON",
-        callsign: "KBX-05T",
+        name: "A CARRIER WITH A NAME",
+        callsign: "Q0Q-00Q",
         fuel: 512,
         system: "Col 285 Sector DR-C c13-20",
         pending: { system: "G 224-46", body: null, departureMs: dep, lockdownMs: dep - 200_000, arriveMs: dep + 60_000 },
@@ -924,7 +1030,7 @@ describe("HUD carrier (owner, 2026-11-02: carrier jump timer)", () => {
       expect(f("status")).toBe("10:00");
       expect(f("to")).toBe("G 224-46");
       expect(f("lockdown")).toBe("06:40");
-      expect(f("who")).toBe("NO MONEY FOR SQUADRON (KBX-05T) · 512 t tritium");
+      expect(f("who")).toBe("A CARRIER WITH A NAME (Q0Q-00Q) · 512 t tritium");
       // The same snapshot later: the page's one-second clock draws the countdown again (sections draw on their own
       // fields since 2026-12-10, plan-1.4.6 §88a item 5).
       const clock = () => (HUD as unknown as { applyRelevance: () => void }).applyRelevance();

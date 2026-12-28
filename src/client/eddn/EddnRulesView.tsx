@@ -13,18 +13,8 @@ import {
   type EddnCondition,
   type EddnOp,
 } from "@shared/eddnCollect";
-import { eddnBodySummary, eddnCollect, eddnFieldLabel } from "./eddnCollectClient";
-
-const GROUPS: readonly [string, string][] = [
-  ["life", "Life"],
-  ["finds", "Finds"],
-  ["signals", "Signals"],
-  ["planet", "Planet"],
-  ["atmosphere", "Atmosphere"],
-  ["star", "Stars"],
-  ["place", "Place"],
-  ["meta", "Upload"],
-];
+import { EDDN_GROUPS, eddnBodySummary, eddnCollect, eddnFieldLabel } from "./eddnCollectClient";
+import { useTabInFront } from "../tabs/TabHost";
 
 const FIELD = new Map(EDDN_FIELDS.map((f) => [f.key, f]));
 const OP = new Map(EDDN_OPS.map((o) => [o.op, o]));
@@ -56,16 +46,18 @@ export function EddnRulesView({ onChanged }: { onChanged: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<{ pending: number; kept: number; sample: EddnBodyRowDTO[] } | null>(null);
   const [busy, setBusy] = useState(false);
+  const inFront = useTabInFront();
 
   const load = useCallback(async () => {
     const r = await eddnCollect.rules();
     if (r) setRules(r);
   }, []);
   useEffect(() => {
+    if (!inFront) return;
     void load();
     const t = setInterval(() => void load(), 10_000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [inFront, load]);
 
   const after = (r: { ok: boolean; error?: string; rules?: EddnCollectRule[] }) => {
     if (!r.ok) {
@@ -172,7 +164,7 @@ export function EddnRulesView({ onChanged }: { onChanged: () => void }) {
             return (
               <div key={i} className="eddn-tab__bar eddn-rule-edit__cond">
                 <select aria-label="Field" value={c.field} onChange={(ev) => setCond(i, { field: ev.target.value })}>
-                  {GROUPS.map(([g, label]) => (
+                  {EDDN_GROUPS.map(([g, label]) => (
                     <optgroup key={g} label={label}>
                       {EDDN_FIELDS.filter((f) => f.group === g).map((f) => (
                         <option key={f.key} value={f.key}>
@@ -230,7 +222,7 @@ export function EddnRulesView({ onChanged }: { onChanged: () => void }) {
               Add a condition
             </button>
             {draft.action === "keep" ? (
-              <label className="options-toggle" title="A notice in the bell when this rule keeps a body (the hourly limit in Options → Notify me applies)">
+              <label className="options-toggle" title="A notice in the bell when this rule keeps a body (the hourly limit in Options → Notices applies)">
                 <input type="checkbox" checked={draft.notify} onChange={(ev) => setDraft({ ...draft, notify: ev.target.checked })} />
                 <span>Ring the bell when it keeps one</span>
               </label>

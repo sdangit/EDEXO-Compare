@@ -1,6 +1,8 @@
 import type { CSSProperties } from "react";
 import type { EstimatedSurfaceTempBand } from "@shared/types";
 import { journalSurfaceGravityToG, journalPressureToAtm, ATM_TO_PA } from "@shared/journalPhysics";
+import { planetClassLabel } from "../shared/planetClassLabel";
+import { isNoAtmosphereText } from "../shared/atmosphereText";
 
 export const EARTH_TEMP_REF_K = 288;
 export { ATM_TO_PA, journalPressureToAtm };
@@ -164,24 +166,12 @@ export function pressHeatStyle(atm: number): CSSProperties {
   };
 }
 
-/** Map node palette: the system map draws these with `bodyColours` in SystemMapDrawing. */
+/** A body's class as the system map words it; the colours are `bodyColours` in SystemMapDrawing. */
 export function planetClassToMapBaseLabel(planetClass: string): string {
   const pc = planetClass.trim();
   if (!pc) return "";
-  if (pc === "High metal content body") return "HMC";
-  if (pc === "Earthlike body") return "ELW";
-  if (pc === "Water world") return "WW";
-  if (pc === "Ammonia world") return "AW";
-  if (pc === "Metal rich body") return "MR";
-  if (pc === "Rocky body") return "R";
-  if (pc === "Rocky ice body") return "RI";
-  if (pc === "Icy body") return "I";
-  if (/Sudarsky class I gas giant/i.test(pc)) return "GG1";
-  if (/Sudarsky class II gas giant/i.test(pc)) return "GG2";
-  if (/Sudarsky class III gas giant/i.test(pc)) return "GG3";
-  if (/Sudarsky class IV gas giant/i.test(pc)) return "GG4";
-  if (/Sudarsky class V gas giant/i.test(pc)) return "GG5";
-  if (/gas giant/i.test(pc)) return "GG";
+  const label = planetClassLabel(pc);
+  if (label) return label;
   return pc
     .replace(/\s+body$/i, "")
     .split(/\s+/)
@@ -223,7 +213,7 @@ const ATMOSPHERE_PALETTE: { test: (s: string) => boolean; rgb: string }[] = [
 
 export function atmospherePillStyle(atmosphereRaw: string): CSSProperties {
   const s = atmosphereRaw.trim();
-  if (!s || /^no\s atmosphere/i.test(s) || s.toLowerCase() === "none") {
+  if (!s || isNoAtmosphereText(s)) {
     return { borderColor: "#6b7280", color: "#d1d5db", background: "rgba(107,114,128,0.2)" };
   }
   const low = s.toLowerCase();
@@ -249,7 +239,7 @@ export function atmospherePillStyle(atmosphereRaw: string): CSSProperties {
 /** CSS color for neon dotted ring on system map (atmosphere). */
 export function atmosphereRingColor(atmosphereRaw: string | undefined | null): string | null {
   const s = (atmosphereRaw ?? "").trim();
-  if (!s || /^no\s atmosphere/i.test(s) || s.toLowerCase() === "none") return null;
+  if (!s || isNoAtmosphereText(s)) return null;
   const st = atmospherePillStyle(s);
   const bc = st.borderColor;
   return typeof bc === "string" ? bc : null;

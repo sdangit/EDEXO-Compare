@@ -2,7 +2,7 @@
  * Boxels that replace their heavier arrival stars by small ones, read from the boxels round a place (owner,
  * 2026-11-29: "ship the file and my scans override"). Whether a boxel does it is a property of its region, about
  * 160 ly across: the mass code d boxels of one mass code e boxel agree 95 % of the time, and two nearest scanned
- * boxels that replace say the next one does 98.5 % of the time (docs/boxel-star-placement-23112026.md §3w). It is
+ * boxels that replace say the next one does 98.5 % of the time (boxel-star-placement-23112026 §3w). It is
  * not on the boxel's own dice, so it ships: `data/boxel/boxel-replaced.bin`, built by
  * docs/perf/ggg-study-23112026/forge_replaced_export.py from the EDDN year's arrival-star scans (577,879 mass code d
  * and 80,504 e boxels, 0.8 MB). Judged on a quarter held out: the stars called dead by their age that are the small
@@ -13,7 +13,9 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { readBoxelHeader, readVarint } from "./boxelFile.js";
 import type { Vec3 } from "../shared/boxelOrder.js";
+import { inInnerGap } from "../shared/heavyStarGap.js";
 import { SECTOR_ORIGIN } from "../shared/sectorName.js";
 
 const MAGIC = "EDEXOREP";
@@ -98,67 +100,62 @@ const cellKey = (x: number, y: number, z: number) =>
 
 /** Parses the file; throws on anything that is not one. */
 export function parseReplacedTable(buf: Buffer): ReplacedTable {
-  if (buf.length < 16 || buf.toString("latin1", 0, 8) !== MAGIC) throw new Error("not a boxel-replaced file");
-  const version = buf.readUInt32LE(8);
-  if (version !== 1) throw new Error(`boxel-replaced version ${version} is not supported`);
-  const metaLen = buf.readUInt32LE(12);
-  let at = 16 + metaLen;
-  if (at > buf.length) throw new Error("boxel-replaced file is truncated");
-  const meta = JSON.parse(buf.toString("utf8", 16, at)) as Record<string, unknown>;
-  const bases: number[] = [];
-  const flags: number[] = [];
-  while (at < buf.length) {
-    if (at + 5 > buf.length) throw new Error("boxel-replaced file is truncated");
-    const mc = buf.readUInt8(at);
-    const count = buf.readUInt32LE(at + 1);
-    at += 5;
+  const { meta, at } = readBoxelHeader(buf, MAGIC, "boxel-replaced");
+  const c = { at };
+  // Each mass code's boxels in arrays of their own size, joined below.
+  const parts: { bases: Float64Array; replaced: Uint8Array }[] = [];
+  let n = 0;
+  while (c.at < buf.length) {
+    if (c.at + 5 > buf.length) throw new Error("boxel-replaced file is truncated");
+    const mc = buf.readUInt8(c.at);
+    const count = buf.readUInt32LE(c.at + 1);
+    c.at += 5;
+    // A count past the file's own bytes is not one: no array is made for it.
+    if (count > buf.length) throw new Error("boxel-replaced file is truncated");
+    const codeBases = new Float64Array(count);
+    const codeReplaced = new Uint8Array(count);
     let key = 0;
-    const first = bases.length;
     for (let i = 0; i < count; i++) {
-      let gap = 0;
-      let scale = 1;
-      for (;;) {
-        if (at >= buf.length) throw new Error("boxel-replaced file is truncated");
-        const b = buf[at++]!;
-        gap += (b & 0x7f) * scale;
-        scale *= 128;
-        if (b < 0x80) break;
-      }
+      const gap = readVarint(buf, c);
       if (i > 0 && gap === 0) throw new Error("boxel-replaced file is not sorted");
       key += gap;
-      bases.push(key * 8 + mc);
+      codeBases[i] = key * 8 + mc;
     }
     const bytes = Math.ceil(count / 8);
-    if (at + bytes > buf.length) throw new Error("boxel-replaced file is truncated");
-    for (let i = 0; i < count; i++) flags[first + i] = (buf[at + (i >> 3)]! >> (i & 7)) & 1;
-    at += bytes;
+    if (c.at + bytes > buf.length) throw new Error("boxel-replaced file is truncated");
+    for (let i = 0; i < count; i++) codeReplaced[i] = (buf[c.at + (i >> 3)]! >> (i & 7)) & 1;
+    c.at += bytes;
+    parts.push({ bases: codeBases, replaced: codeReplaced });
+    n += count;
   }
-  const n = bases.length;
-  const b64 = Float64Array.from(bases);
+  const bases = new Float64Array(n);
+  const replaced = new Uint8Array(n);
+  let filled = 0;
+  for (const part of parts) {
+    bases.set(part.bases, filled);
+    replaced.set(part.replaced, filled);
+    filled += part.bases.length;
+  }
   const centres = new Float64Array(n * 3);
-  const keyOf = new Uint32Array(n);
-  for (let i = 0; i < n; i++) {
-    centreInto(b64[i]!, centres, i * 3);
-    keyOf[i] = cellKey(centres[i * 3]!, centres[i * 3 + 1]!, centres[i * 3 + 2]!);
-  }
-  // The distinct cell keys ascending, then each boxel's cell by binary search, counted and placed in index order.
-  const sorted = keyOf.slice().sort();
-  let distinct = 0;
-  for (let i = 0; i < n; i++) if (i === 0 || sorted[i] !== sorted[i - 1]) sorted[distinct++] = sorted[i]!;
-  const cellKeys = sorted.slice(0, distinct);
+  // Each boxel's cell, numbered as they turn up; then the cells by their key, the boxels counted and placed in order.
   const cellOf = new Uint32Array(n);
+  const numberOf = new Map<number, number>();
+  for (let i = 0; i < n; i++) {
+    centreInto(bases[i]!, centres, i * 3);
+    const k = cellKey(centres[i * 3]!, centres[i * 3 + 1]!, centres[i * 3 + 2]!);
+    let cell = numberOf.get(k);
+    if (cell === undefined) numberOf.set(k, (cell = numberOf.size));
+    cellOf[i] = cell;
+  }
+  const distinct = numberOf.size;
+  const cellKeys = Uint32Array.from(numberOf.keys()).sort();
+  const placeOf = new Uint32Array(distinct);
+  for (let j = 0; j < distinct; j++) placeOf[numberOf.get(cellKeys[j]!)!] = j;
   const cellStart = new Uint32Array(distinct + 1);
   for (let i = 0; i < n; i++) {
-    const k = keyOf[i]!;
-    let lo = 0;
-    let hi = distinct - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (cellKeys[mid]! < k) lo = mid + 1;
-      else hi = mid;
-    }
-    cellOf[i] = lo;
-    cellStart[lo + 1] = cellStart[lo + 1]! + 1;
+    const j = placeOf[cellOf[i]!]!;
+    cellOf[i] = j;
+    cellStart[j + 1] = cellStart[j + 1]! + 1;
   }
   for (let j = 0; j < distinct; j++) cellStart[j + 1] = cellStart[j + 1]! + cellStart[j]!;
   const fill = cellStart.slice(0, distinct);
@@ -168,7 +165,7 @@ export function parseReplacedTable(buf: Buffer): ReplacedTable {
     cellOrder[fill[j]!] = i;
     fill[j] = fill[j]! + 1;
   }
-  return { meta, bases: b64, centres, replaced: Uint8Array.from(flags), cellKeys, cellStart, cellOrder };
+  return { meta, bases, centres, replaced, cellKeys, cellStart, cellOrder };
 }
 
 /** A boxel's verdict that does not come from the file: one of his own. */
@@ -180,7 +177,9 @@ export interface OwnReplaced {
 /**
  * The share of heavy stars replaced at `at`, from the nearest boxels with a verdict (the file's, his own over them)
  * and the tables' share for the place (`prior`), which counts as one neighbour 80 ly away. `exclude`: a boxel whose
- * own verdict is left out (the self-check judges a boxel without it). `witnesses`: how many neighbours spoke.
+ * own verdict is left out (the self-check judges a boxel without it). `witnesses`: how many neighbours spoke. The
+ * boxels of the void cross are no witnesses: they replace their stars for where they are, and only they do
+ * (shared/heavyStarGap.ts); the callers answer for a boxel in it without asking here.
  */
 export function nearReplaced(
   table: ReplacedTable | null,
@@ -189,8 +188,11 @@ export function nearReplaced(
   opts: { exclude?: number; own?: ReadonlyMap<number, OwnReplaced> } = {},
 ): { share: number; witnesses: number } {
   const near: [number, number][] = [];
-  const consider = (d: number, replaced: boolean) => {
-    if (d <= REPLACED_RADIUS_LY) near.push([d, replaced ? 1 : 0]);
+  const consider = (base: number, x: number, y: number, z: number, replaced: boolean) => {
+    const d = Math.hypot(x - at[0], y - at[1], z - at[2]);
+    if (d > REPLACED_RADIUS_LY) return;
+    const half = 5 * 2 ** (base % 8);
+    if (!inInnerGap([x - half, y - half, z - half])) near.push([d, replaced ? 1 : 0]);
   };
   if (table) {
     const ix = Math.floor(at[0] / CELL_LY);
@@ -204,15 +206,12 @@ export function nearReplaced(
             const base = table.bases[i]!;
             if (base === opts.exclude || opts.own?.has(base)) continue;
             const c = i * 3;
-            consider(
-              Math.hypot(table.centres[c]! - at[0], table.centres[c + 1]! - at[1], table.centres[c + 2]! - at[2]),
-              table.replaced[i] === 1,
-            );
+            consider(base, table.centres[c]!, table.centres[c + 1]!, table.centres[c + 2]!, table.replaced[i] === 1);
           }
         }
   }
   for (const [base, o] of opts.own ?? []) {
-    if (base !== opts.exclude) consider(Math.hypot(o.at[0] - at[0], o.at[1] - at[1], o.at[2] - at[2]), o.replaced);
+    if (base !== opts.exclude) consider(base, o.at[0], o.at[1], o.at[2], o.replaced);
   }
   near.sort((a, b) => a[0] - b[0]);
   let weight = 0;
@@ -243,10 +242,6 @@ export function loadReplacedTable(root: string): ReplacedTable | null {
   }
   cache = { root, table };
   return table;
-}
-
-export function clearReplacedTable(): void {
-  cache = null;
 }
 
 const own = new Map<number, OwnReplaced>();

@@ -6,14 +6,15 @@
   their Loadout slot - each coloured by its health. A module the data does not place keeps the old spot (core modules
   down the middle, weapons on the wings, utilities along the spine, the internals as one block); a ship it does not
   know (a newer one) gets the old dart. Under it, the parts that are not whole, worst first, with their damage. The
-  hull is live (HullDamage); a module is as of the last Loadout or AFMU, and the note says when.
+  hull is live (HullDamage); a module is as of the last Loadout or AFMU, the only lines that say its health, so once the
+  hull was hit after that the section says how old the figures are.
 
   Its vehicles (1.3.1, owner 2026-10-25: "ship deployed vehicles ... Nomad, Rhino, the SRVs"): a row each for an SRV,
   fighter or Nomad that is out, lost, or back damaged, with its hull and who drives it; while the commander is in one,
   that vehicle is the picture and the ship becomes a row (vehicleOutlines.tsx).
 */
 import type { ShipDamageState, ShipPart, ShipVehicle } from "../../../shared/shipDamage";
-import { healthTier } from "../../../shared/shipDamage";
+import { healthTier, partTier } from "../../../shared/shipDamage";
 import { SHIP_OUTLINES, type ShipOutline as Outline } from "../../../shared/shipOutlines";
 import type { HudSnapshot } from "../types";
 import { Head, type HudSection } from "../parts";
@@ -106,7 +107,7 @@ function ShipOutline({ s }: { s: ShipDamageState }) {
       {placedInternals.map((p) => {
         const at = slotAt(o, p.slot)!;
         return (
-          <circle key={p.slot} className={`ship-part ship--${healthTier(p.health)}`} cx={X(at[0])} cy={Y(at[1])} r="3">
+          <circle key={p.slot} className={`ship-part ship--${partTier(p)}`} cx={X(at[0])} cy={Y(at[1])} r="3">
             {title(p)}
           </circle>
         );
@@ -114,7 +115,7 @@ function ShipOutline({ s }: { s: ShipDamageState }) {
       {core.map((p) => {
         const at = slotAt(o, p.slot) ?? [0, top + (CORE_ALONG[p.slot] ?? 0.5) * len];
         return (
-          <circle key={p.slot} className={`ship-part ship--${healthTier(p.health)}`} cx={X(at[0])} cy={Y(at[1])} r="4.5">
+          <circle key={p.slot} className={`ship-part ship--${partTier(p)}`} cx={X(at[0])} cy={Y(at[1])} r="4.5">
             {title(p)}
           </circle>
         );
@@ -123,7 +124,7 @@ function ShipOutline({ s }: { s: ShipDamageState }) {
         const side = i % 2 === 0 ? -1 : 1;
         const at = slotAt(o, p.slot) ?? [side * Math.min(span * 0.6, 8 + Math.floor(i / 2) * 5), top + 0.3 * len + Math.floor(i / 2) * 6];
         return (
-          <rect key={p.slot} className={`ship-part ship--${healthTier(p.health)}`} x={X(at[0]) - 3.5} y={Y(at[1]) - 3.5} width="7" height="7">
+          <rect key={p.slot} className={`ship-part ship--${partTier(p)}`} x={X(at[0]) - 3.5} y={Y(at[1]) - 3.5} width="7" height="7">
             {title(p)}
           </rect>
         );
@@ -131,7 +132,7 @@ function ShipOutline({ s }: { s: ShipDamageState }) {
       {utility.map((p, i) => {
         const at = slotAt(o, p.slot) ?? [(i % 2 ? 1 : -1) * Math.min(span * 0.4, 5), top + 0.2 * len + Math.floor(i / 2) * 6];
         return (
-          <circle key={p.slot} className={`ship-part ship--${healthTier(p.health)}`} cx={X(at[0])} cy={Y(at[1])} r="2.5">
+          <circle key={p.slot} className={`ship-part ship--${partTier(p)}`} cx={X(at[0])} cy={Y(at[1])} r="2.5">
             {title(p)}
           </circle>
         );
@@ -165,16 +166,16 @@ function GenericOutline({ s }: { s: ShipDamageState }) {
       />
       {internals.length ? <rect className={`ship-part ship-block ship--${healthTier(worst(internals))}`} x="108" y="48" width="24" height="70" rx="3" /> : null}
       {core.map((p) => (
-        <circle key={p.slot} className={`ship-part ship--${healthTier(p.health)}`} cx="120" cy={CORE_AT[p.slot] ?? 70} r="5.5">
+        <circle key={p.slot} className={`ship-part ship--${partTier(p)}`} cx="120" cy={CORE_AT[p.slot] ?? 70} r="5.5">
           <title>{`${p.label} ${pct(p.health)}`}</title>
         </circle>
       ))}
       {weapons.map((p, i) => {
         const at = wing(i);
-        return <rect key={p.slot} className={`ship-part ship--${healthTier(p.health)}`} x={at.x - 4} y={at.y - 4} width="8" height="8" />;
+        return <rect key={p.slot} className={`ship-part ship--${partTier(p)}`} x={at.x - 4} y={at.y - 4} width="8" height="8" />;
       })}
       {utility.map((p, i) => (
-        <circle key={p.slot} className={`ship-part ship--${healthTier(p.health)}`} cx={i % 2 ? 132 : 108} cy={30 + Math.floor(i / 2) * 9} r="3" />
+        <circle key={p.slot} className={`ship-part ship--${partTier(p)}`} cx={i % 2 ? 132 : 108} cy={30 + Math.floor(i / 2) * 9} r="3" />
       ))}
       <text className="ship-hull-label" x="120" y="146" textAnchor="middle">
         {`hull ${pct(s.hull)}`}
@@ -236,9 +237,12 @@ function Ship({ s }: { s: ShipDamageState }) {
   const inside = s.inVehicle ? (s.vehicles ?? []).find((v) => v.key === s.inVehicle) : undefined;
   if (inside) return <InVehicle s={s} v={inside} />;
   const hurt = s.parts.filter((p) => p.health != null && p.health < DAMAGED).sort((a, b) => (a.health ?? 1) - (b.health ?? 1));
+  const rebooted = s.parts.filter((p) => p.rebooted);
   const worn = s.parts.filter((p) => p.health != null && p.health >= DAMAGED && p.health < 0.995).length;
   const name = s.shipName || s.ship || "Your ship";
   const vehicles = vehicleRows(s);
+  // Shot at since the modules were last read: the figures are from before it.
+  const hitSince = s.hullAt != null && s.loadoutAt != null && s.hullAt > s.loadoutAt && s.hull != null && s.hull < 1;
   return (
     <>
       <Head title="Ship" status={`hull ${pct(s.hull)}`} />
@@ -247,25 +251,32 @@ function Ship({ s }: { s: ShipDamageState }) {
         {s.shipIdent ? <small>{` ${s.shipIdent}`}</small> : null}
       </div>
       <ShipOutline s={s} />
-      {hurt.length ? (
-        hurt.slice(0, LIST).map((p) => (
-          <div key={p.slot} className={`row ship-row--${healthTier(p.health)}`}>
-            <span className="k">{p.label}</span>
-            <span className="v">
-              {pct(p.health)}
-              <small>{` −${dmg(p.health)}`}</small>
-            </span>
-          </div>
-        ))
-      ) : (
-        <p className="hud-note">{worn ? "No module damaged." : "Every module whole."}</p>
+      {rebooted.map((p) => (
+        <div key={p.slot} className="row ship-row--warn">
+          <span className="k">{p.label}</span>
+          <span className="v">rebooted</span>
+        </div>
+      ))}
+      {hurt.slice(0, LIST).map((p) => (
+        <div key={p.slot} className={`row ship-row--${healthTier(p.health)}`}>
+          <span className="k">{p.label}</span>
+          <span className="v">
+            {pct(p.health)}
+            <small>{` −${dmg(p.health)}`}</small>
+          </span>
+        </div>
+      ))}
+      {hurt.length || rebooted.length ? null : (
+        <p className="hud-note">{`${worn ? "No module damaged" : "Every module whole"}${hitSince ? " before the hull was hit" : ""}.`}</p>
       )}
       {hurt.length > LIST ? <p className="hud-note">{`+${hurt.length - LIST} more`}</p> : null}
       {worn ? <p className="hud-note">{`${worn} lightly worn (95 % or more)`}</p> : null}
       {vehicles.map((v) => (
         <VehicleRow key={v.key} v={v} />
       ))}
-      <p className="hud-note hud-explain">{`Hull live; modules as of the last outfitting or repair, ${ago(s.loadoutAt)}.`}</p>
+      {rebooted.length ? <p className="hud-note">Health after a reboot is not in the journal; the other modules gave some of theirs.</p> : null}
+      {hitSince ? <p className="hud-note">{`Module health read ${ago(s.loadoutAt)}; the game gives it only when you board, repair or load in.`}</p> : null}
+      <p className="hud-note hud-explain">{`Hull live; modules as of the last boarding, outfitting or repair, ${ago(s.loadoutAt)}.`}</p>
     </>
   );
 }
@@ -280,7 +291,7 @@ export const ship: HudSection = {
     return (
       !!s &&
       ((s.hull != null && s.hull < DAMAGED) ||
-        s.parts.some((p) => p.health != null && p.health < DAMAGED) ||
+        s.parts.some((p) => p.rebooted || (p.health != null && p.health < DAMAGED)) ||
         // A vehicle out there taking hits (1.3.1).
         (s.vehicles ?? []).some((v) => v.state === "out" && v.hull != null && v.hull < DAMAGED))
     );

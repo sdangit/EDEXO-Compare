@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { mergeDataOverlays } from "./mergeDataOverlay.mjs";
 import { copyDataTree } from "./packagedData.mjs";
+import { writeProgramFiles } from "./programFiles.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -79,11 +80,11 @@ mergeDataOverlays(join(staging, "data"));
 const readme = `EDEXO — Windows Electron build (single portable + unpacked folder)
 
 Output: dist/electron-out/
-- EDExoCompare.exe — portable launcher (journal + HUD). Default: binds 0.0.0.0:7111 (LAN + this PC).
+- EDExoCompare.exe — portable launcher (journal + HUD). Default: binds 127.0.0.1:7111 (this PC only).
 - win-unpacked/ — unpacked tree; species JSON lives under win-unpacked/resources/data/species/<Genus>/
   Large exomastery packs: keep them under data/species/ in the repo, OR put the same tree under ./exomastery-overlay/ (or EDEXO_DATA_OVERLAY=path) so each build merges them into the pack — do not copy only into win-unpacked (rebuilds wipe it).
 
-Localhost-only: run EDExoCompare.exe --local  (binds 127.0.0.1:7111).
+For a phone or second PC: switch on LAN in the launcher, or run EDExoCompare.exe --lan  (binds 0.0.0.0:7111).
 
 Console-only builds: npm run dist:win:cli  → dist/cli-pack/EDExoCompare-*-CLI.exe
 
@@ -189,7 +190,6 @@ function runBuilder(label) {
 }
 
 rimrafRetry(join("dist", "electron-out"));
-delete process.env.EDEXO_ELECTRON_MODE;
 
 runBuilder("Portable (server+client in one folder)");
 
@@ -206,7 +206,21 @@ if (process.env.EDEXO_OWNER_TOOLS === "1") {
   if (existsSync(join(res, "web", "index.html"))) {
     writeFileSync(join(res, "owner-tools.flag"), "Research tools on (owner build only; never ship this file).\n", "utf8");
     console.info("[dist:win] owner tools: on in win-unpacked only");
+    // The owner's own extra parts (native/edexo-hud/src/ext.h, src/server/ownerExtra.ts): EDEXO_OWNER_EXTRA names his
+    // script, outside this repository, that builds them into this resources folder.
+    const extra = process.env.EDEXO_OWNER_EXTRA;
+    if (extra) {
+      const r = spawnSync(process.execPath, [extra, process.cwd(), res], { stdio: "inherit" });
+      if (r.status !== 0) throw new Error(`EDEXO_OWNER_EXTRA failed (${r.status ?? r.error?.message})`);
+    } else {
+      console.warn("[dist:win] owner tools: EDEXO_OWNER_EXTRA not set, win-unpacked has none of the owner's extra parts");
+    }
   }
+}
+
+// Last: the list names everything above. The release step writes it again after adding its own files.
+if (existsSync(join(out, "win-unpacked", "resources"))) {
+  console.info(`[dist:win] ${writeProgramFiles(join(out, "win-unpacked"))} program files listed for the updater`);
 }
 
 console.info("\nPackaged:");

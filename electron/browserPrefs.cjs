@@ -13,6 +13,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { writeFileAtomic } = require("./atomicWrite.cjs");
+const { passwordOrigin } = require("./browserPasswords.cjs");
 
 /** @type {Record<string, { label: string; url: string }>} */
 const SEARCH_ENGINES = {
@@ -45,8 +46,8 @@ const MAX_NEVER = 2000;
  * @returns {string | null}
  */
 function httpsOrigin(raw) {
-  const u = httpUrl(raw);
-  return u && u.protocol === "https:" && u.origin === raw ? u.origin : null;
+  const origin = passwordOrigin(raw);
+  return origin === raw ? origin : null;
 }
 
 /**
@@ -197,7 +198,7 @@ function createBrowserPrefs(o) {
       if (!u || !n || data.links.length >= MAX_LINKS) return false;
       // One link per address (1.2.19 review): links are keyed and removed by address, so a second copy of a link, or
       // of a built-in one, could not be told apart and removing one removed both.
-      if (DEFAULT_LINKS.some((l) => l.url === u.href) || data.links.some((l) => l.url === u.href)) return false;
+      if (DEFAULT_LINKS.some((l) => new URL(l.url).href === u.href) || data.links.some((l) => l.url === u.href)) return false;
       data.links.push({ name: n, url: u.href });
       save();
       return true;

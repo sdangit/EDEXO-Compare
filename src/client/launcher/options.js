@@ -3,7 +3,8 @@
   Options: the journal folder, the two live-file poll rates and the sample radar's radius.
   Split out of public/launcher.js (discuss item 19, 1.3.1).
 */
-import { btnOptions, btnPollFromOverlay, hudPollSummary, journalInput, modal, modalCancel, modalSave, optErr, overlayPickModal, poll, pollApplied, pollDefaults, pollJournalMs, pollSection, pollStatusMs, radarRadiusM, radarRadiusRow } from "./status.js";
+import { btnOptions, journalInput, modal, modalCancel, modalSave, optErr, poll, pollApplied, pollDefaults, pollJournalMs, pollSection, pollStatusMs, radarRadiusM, radarRadiusRow } from "./status.js";
+import { waitFor } from "./commanders.js";
 import { apiUrl } from "./network.js";
 
 /*
@@ -33,9 +34,6 @@ export function renderPollRates(rates) {
   pollJournalMs.max = String(rates.journalMaxMs);
   if (document.activeElement !== pollStatusMs) pollStatusMs.value = String(rates.statusPollMs);
   if (document.activeElement !== pollJournalMs) pollJournalMs.value = String(rates.journalPollMs);
-  if (hudPollSummary) {
-    hudPollSummary.textContent = "The HUDs follow Status.json, read every " + rates.statusPollMs + " ms";
-  }
 }
 
 function flashPollApplied() {
@@ -167,6 +165,8 @@ export function start() {
         return;
       }
       modal.classList.remove("on");
+      // Another commander's folder: the app's server is starting again for them.
+      if (j.commander) return waitFor(j.commander.fid);
       await poll();
     } catch (e) {
       optErr.textContent = String(e);
@@ -186,15 +186,6 @@ export function start() {
     });
   }
 
-  if (btnPollFromOverlay) {
-    btnPollFromOverlay.addEventListener("click", function () {
-      // Out of the overlay panel and into the one place the controls live. Leaving the overlay
-      // modal open behind it would stack two dialogs over each other.
-      if (overlayPickModal) overlayPickModal.classList.remove("on");
-      btnOptions.click();
-      if (pollStatusMs) pollStatusMs.focus();
-    });
-  }
   if (pollDefaults) {
     pollDefaults.addEventListener("click", function () {
       if (!pollBounds) return;

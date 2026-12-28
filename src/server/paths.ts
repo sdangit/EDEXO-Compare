@@ -177,7 +177,7 @@ export function resolveBoxelStarMissLogPath(): string {
 
 /**
  * Every visited system's arrival star as the star predictor would have shown it, against what it was, with the bodies
- * seen there (procgenChecks.ts; owner 2026-12-01, docs/plan-01122026-procgen-checks.md). Beside the other evidence logs.
+ * seen there (procgenChecks.ts; owner 2026-12-01, plan-01122026-procgen-checks). Beside the other evidence logs.
  */
 export function resolveStarChecksPath(): string {
   return join(dirname(resolveUserSettingsJsonPath()), "edexo-star-checks.jsonl");
@@ -189,6 +189,11 @@ export function resolveStarChecksPath(): string {
  */
 export function resolveNeutronCheckLogPath(): string {
   return join(dirname(resolveUserSettingsJsonPath()), "edexo-neutron-checks.jsonl");
+}
+
+/** The last Unfinished business list (firstDiscoveryBacklog.ts), shown at once while a new one is worked out. */
+export function resolveBacklogListPath(): string {
+  return join(dirname(resolveUserSettingsJsonPath()), "edexo-unfinished-business.json");
 }
 
 /**
@@ -466,7 +471,7 @@ function portableCandidateDirs(): string[] {
  * Everything below answers by probing the filesystem, and the answer cannot change while the process
  * lives: it is derived from `process.execPath`, `argv` and environment variables that are all fixed
  * before the server starts. Recomputing it was costing more than everything else in the app put
- * together — a CPU profile of one system-map build (27 bodies, Blu Thua ML-P b47-2) spent **82 % of
+ * together — a CPU profile of one system-map build (27 bodies) spent **82 % of
  * its time in `existsSync`**, because the matcher asks each of the six observation modules for the
  * project root, once per species, once per body, three times over. Roughly a quarter of a million
  * stat calls to learn the same path. The map took 2.5 seconds to build and the window went
@@ -553,6 +558,11 @@ function computeElectronPackagedResourcesRoot(): string | null {
  * Portable: folder containing the .exe (peer `web/` + `data/`).
  * Electron: resources folder with `web/index.html`.
  */
+/** A worker thread takes the app's answer: what the app works it out from is not all there in a thread. */
+export function setProjectRoot(root: string): void {
+  cachedProjectRoot = { v: root };
+}
+
 export function getProjectRoot(): string {
   if (cachedProjectRoot) return cachedProjectRoot.v;
   const v = computeProjectRoot();

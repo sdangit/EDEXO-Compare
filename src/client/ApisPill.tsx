@@ -16,6 +16,7 @@ import {
 } from "@shared/apiServices";
 import { Popover } from "./ui/Popover";
 import { useFdevServerStatus, type FdevServerStatusDisplay } from "./useFdevServerStatus";
+import { OptionsLink } from "./options/OptionsLink";
 
 /** The light's own look once a minute; every 5 s while the list is open. */
 const POLL_MS = 60_000;
@@ -77,33 +78,32 @@ function receiveLine(
     const servers = `Game servers: ${fdev.statusText}${fdev.fromEdsm ? " (via EDSM)" : ""}`;
     return fdev.healthy ? { tone: asked.tone, text: `${servers}. ${asked.text}` } : { tone: "err", text: `${servers}. ${asked.text}` };
   }
+  if (s.id === "edsm" && snap.lookups?.edsm === false) return { tone: "off", text: "Not asked: switched off in Options → Online data" };
   if (s.id !== "edexo-api") return asked;
   const mode = snap.lookups?.mode ?? "api-then-others";
-  if (mode === "others-only") return { tone: "off", text: "Not asked: Look-ups is set to Spansh and EDSM only" };
-  if (snap.edexoApiUpload?.comingSoon)
-    return snap.edexoApiUpload.live
-      ? { tone: "err", text: "Not answering right now; Spansh and EDSM answer meanwhile (asked again every 2 min)" }
-      : { tone: "off", text: "Coming soon" };
+  const edsm = snap.lookups?.edsm !== false;
+  const beside = [mode === "api-only" ? "" : "Spansh", edsm ? "EDSM" : ""].filter(Boolean);
+  if (mode === "others-only") return { tone: "off", text: "Not asked: switched off in Options → Online data" };
+  if (snap.edexoApiUpload?.down)
+    return { tone: "err", text: `Not answering right now; ${edsm ? "Spansh and EDSM answer" : "Spansh answers"} meanwhile (asked again every 2 min)` };
   const fronts = Object.entries(snap.lookups?.fronts ?? {});
   const thin = fronts.filter(([, v]) => v === "thin").map(([k]) => k);
   const off = fronts.filter(([, v]) => v === "off").map(([k]) => k);
   const where = row?.local ? "Your PC's own service answers (owner tools). " : "";
   const notes = [thin.length ? `Still thin: ${thin.join(", ")}` : "", off.length ? `Not served yet: ${off.join(", ")}` : ""].filter(Boolean);
-  return { tone: asked.tone, text: `${where}${asked.text}${notes.length ? `. ${notes.join("; ")} (Spansh and EDSM fill in)` : ""}` };
+  return { tone: asked.tone, text: `${where}${asked.text}${notes.length ? `. ${notes.join("; ")}${beside.length ? ` (${beside.join(" and ")} fill${beside.length > 1 ? "" : "s"} in)` : ""}` : ""}` };
 }
 
 function sendLine(s: ApiService, row: ApiActivityRow | undefined, snap: AppSnapshot, now: number): Line {
   const on = sendSwitch(s.id, snap);
-  if (s.id === "edexo-api" && snap.edexoApiUpload?.comingSoon)
-    return snap.edexoApiUpload.live
-      ? // Grey, not red: the look-up row carries the red. Events wait in the queue and go when it is back.
-        snap.edexoApiUpload.switchOn
-        ? {
-            tone: "off",
-            text: `Not answering right now: ${snap.edexoApiUpload.pending ? plural(snap.edexoApiUpload.pending, "event") : "your events"} wait and go when it is back`,
-          }
-        : { tone: "off", text: "Off (Options → Online data); not answering right now" }
-      : { tone: "off", text: "Coming soon" };
+  // Grey, not red: the look-up row carries the red. Events wait in the queue and go when it is back.
+  if (s.id === "edexo-api" && snap.edexoApiUpload?.down)
+    return snap.edexoApiUpload.switchOn
+      ? {
+          tone: "off",
+          text: `Not answering right now: ${snap.edexoApiUpload.pending ? plural(snap.edexoApiUpload.pending, "event") : "your events"} wait and go when it is back`,
+        }
+      : { tone: "off", text: "Off (Options → Online data); not answering right now" };
   if (on === false) return { tone: "off", text: "Off (Options → Online data)" };
   const line = activityLine(row?.sent, now, { done: "call", none: "On; nothing sent yet this session" });
   const pending = s.id === "edexo-api" && snap.edexoApiUpload?.pending ? `; ${plural(snap.edexoApiUpload.pending, "event")} waiting` : "";
@@ -226,7 +226,8 @@ export function ApisPill({ snap }: { snap: AppSnapshot }) {
           <span className="dim tiny">this session</span>
         </div>
         <p className="dim tiny apis-panel__intro">
-          What EDEXO asks for and sends, and where. Sending is always your choice in Options → Online data.
+          What EDEXO asks for and sends, and where. Sending is always your choice in{" "}
+          <OptionsLink to="online" />.
         </p>
         {!activity ? <p className="dim tiny">Asking EDEXO&hellip;</p> : null}
         <div className="apis-group__title">EDEXO asks</div>

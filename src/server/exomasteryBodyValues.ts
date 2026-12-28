@@ -4,6 +4,7 @@
 import { NO_VOLCANISM } from "../feeder/parameterImportance.js";
 import { journalStarPrimarySpectralLetter } from "../shared/genusStarColorSoft.js";
 import { journalPressureToAtm, journalSurfaceGravityToG } from "../shared/journalPhysics.js";
+import { atmosphereCompositionKey } from "../shared/scanAtmosphereMatch.js";
 import {
   isFeederHostStarLuminosityPath,
   isFeederHostStarSpectralPath,
@@ -25,8 +26,10 @@ export function journalSolidPercentFromRaw(elementKey: string, raw: number): num
   return SOLID_FRACTION_ELEMENT_KEYS.has(elementKey.toLowerCase()) ? raw * 100 : raw;
 }
 
-/** Map EDSM-style profile paths to values from journal scan / exploration record (SI + AU as stored in profile). */
-/** Exported for the ranking model, which reads the same paths out of the same scan. */
+/**
+ * Map EDSM-style profile paths to values from journal scan / exploration record (SI + AU as stored in profile).
+ * Exported for the ranking model, which reads the same paths out of the same scan.
+ */
 export function valueForNumericPath(
   path: string,
   scan: PlanetScan,
@@ -78,7 +81,7 @@ export function valueForNumericPath(
    * Wiring them through {@link crustMaterialValue} was measured rather than assumed, and it is a
    * loss on every axis: mean rank 3.260 -> 3.294, top-1 165 -> 164, top-3 310 -> 303, and the
    * reliability of "Chance here" within a genus more than doubled its error, 0.0050 -> 0.0107.
-   * Averaging the terms instead of summing them (`--per-term`) does not rescue it, so it is not the
+   * Averaging the terms instead of summing them does not rescue it, so it is not the
    * term count: fourteen percentages that sum to a hundred over the same crust are one fact counted
    * fourteen times, and each repeat makes the posterior more certain without making it more right.
    * Crust materials stay where they are useful — the habitat similarity, which weights them by
@@ -245,11 +248,12 @@ export function atmoGasValue(
   if (isNoAtmosphereScan(scan, rec)) return { v: 0, known: true };
   const raw = journalAtmosphereCompositionArray(scan, rec);
   if (raw == null) return { v: null, known: false };
-  const want = sym.toLowerCase();
+  // The journal writes "CarbonDioxide", the profiles and Spansh "Carbon dioxide": as text, a 99 % body read 0 %.
+  const want = atmosphereCompositionKey(sym);
   for (const m of raw) {
     if (!m || typeof m !== "object") continue;
     const o = m as Record<string, unknown>;
-    const name = String(o.Name ?? o.name ?? "").toLowerCase();
+    const name = atmosphereCompositionKey(String(o.Name ?? o.name ?? ""));
     const pct = journalPercentNumber(o.Percent ?? o.percent);
     if (name === want && pct != null) return { v: pct, known: true };
   }
@@ -328,8 +332,10 @@ export function solidValue(
   return { v: journalSolidPercentFromRaw(el, v), known: true };
 }
 
-/** String fields from scan/rec for profile categorical paths (EDSM/journal wording). */
-/** Exported for the ranking model, which reads the same paths out of the same scan. */
+/**
+ * String fields from scan/rec for profile categorical paths (EDSM/journal wording).
+ * Exported for the ranking model, which reads the same paths out of the same scan.
+ */
 export function valueForCategoricalPath(
   path: string,
   scan: PlanetScan,

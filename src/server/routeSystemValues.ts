@@ -3,7 +3,7 @@
  * route, discovered systems along the way show high value bodies on the right panel"; "values for FSS and DSS of
  * entire systems"). The bodies come from Spansh as a looked-up system's do (remoteSystems.ts); the values are the
  * app's own: the FSS / DSS formulas of the data value (explorationDataEstimate.ts) and the species prediction of the
- * system the ship is in (bodyCompute.ts), at 1× — other commanders reported the system.
+ * system the ship is in (bodyComputeCore.ts), at 1× — other commanders reported the system.
  *
  * Fetched one system at a time (a 150-hop route asks for 150 systems), answered from the 30-day lookup cache when
  * it has the system, and kept for the session; while EDEXO-API is online many at once (many(), owner 2026-12-10: a
@@ -16,11 +16,12 @@ import type { RouteSystemBodyDTO, RouteSystemValuesDTO } from "../shared/dto/rou
 import type { GameStateStore } from "./gameState.js";
 import { bodyScanValueCredits, starScanValueCredits, systemHonkCredits, type HonkBody } from "./explorationValue.js";
 import { explorationRecordIsStellar } from "./explorationStellar.js";
+import { isBelt, systemContents } from "./systemContents.js";
 import { isTerraformableState } from "../shared/terraformState.js";
-import { EDEXO_API_NO_RECORD, fetchRemoteSystem, readRemoteSystemsCache, remoteBodyStates, remoteFromEdexoApiDump } from "./remoteSystems.js";
+import { EDEXO_API_NO_RECORD, fetchRemoteSystem, readRemoteSystemsCache, remoteBodyStates, remoteFromEdexoApiDump, withRemoteSystem } from "./remoteSystems.js";
 import { edexoApiSystemDumps } from "./edexoApiRemoteSystem.js";
 import { notableTagForRecord } from "./snapshotSystemInfo.js";
-import { computeBodyUncached } from "./bodyCompute.js";
+import { computeBodyUncached } from "./bodyComputeCore.js";
 import { statSync } from "node:fs";
 import { remoteSystemsCachePath } from "./remoteSystems.js";
 import { getCachedPrices, getCachedSpeciesDatabase } from "./speciesDb.js";
@@ -48,9 +49,6 @@ function cachedLookup(addr: number): RemoteSystemRecord | undefined {
   }
   return lookupMemo.byAddr.get(addr);
 }
-
-const isBelt = (r: ExplorationScanRecord) =>
-  /asteroidcluster/i.test((r.bodyType ?? "").replace(/\s+/g, "")) || /belt cluster/i.test(r.bodyName ?? "");
 
 /** FSS and DSS of the whole system from its records: every body scanned, the notable planets mapped. */
 export function systemScanValues(records: readonly ExplorationScanRecord[]): {
@@ -105,10 +103,8 @@ export function systemScanValues(records: readonly ExplorationScanRecord[]): {
  */
 export function routeSystemValues(store: GameStateStore, sys: RemoteSystemRecord): RouteSystemValuesDTO {
   const scan = systemScanValues(sys.records);
-  const had = store.remoteSystems.get(sys.systemAddress);
-  store.remoteSystems.set(sys.systemAddress, sys);
   const bio = new Map<number, Pick<RouteSystemBodyDTO, "bioSignals" | "bioCr" | "species" | "codexNew" | "codexFirst">>();
-  try {
+  withRemoteSystem(store, sys, () => {
     const db = getCachedSpeciesDatabase();
     const prices = getCachedPrices();
     for (const state of remoteBodyStates(sys)) {
@@ -133,10 +129,7 @@ export function routeSystemValues(store: GameStateStore, sys: RemoteSystemRecord
         ...likelyCodex(computed.matches),
       });
     }
-  } finally {
-    if (had) store.remoteSystems.set(sys.systemAddress, had);
-    else store.remoteSystems.delete(sys.systemAddress);
-  }
+  });
   const names = new Map(sys.records.map((r) => [r.bodyId, r.bodyName]));
   const out: RouteSystemBodyDTO[] = [];
   for (const id of new Set([...scan.bodies.keys(), ...bio.keys()])) {
@@ -157,6 +150,7 @@ export function routeSystemValues(store: GameStateStore, sys: RemoteSystemRecord
   }
   const worth = (x: RouteSystemBodyDTO) => (x.tag ? (x.dssCr ?? 0) : 0) + (x.bioCr ?? 0);
   out.sort((a, b) => worth(b) - worth(a));
+  const contents = systemContents(sys.records);
   return {
     addr: String(sys.systemAddress),
     name: sys.starSystem,
@@ -172,6 +166,7 @@ export function routeSystemValues(store: GameStateStore, sys: RemoteSystemRecord
     codexNew: out.reduce((a, x) => a + x.codexNew, 0),
     codexFirst: out.reduce((a, x) => a + x.codexFirst, 0),
     bodies: out,
+    ...(contents ? { contents } : {}),
     fetchedAt: sys.fetchedAt,
     ...(sys.source === "edexo-api" ? { source: "edexo-api" as const } : {}),
   };

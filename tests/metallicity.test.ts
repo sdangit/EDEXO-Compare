@@ -1,5 +1,5 @@
 /**
- * A boxel's metallicity (owner 2026-12-05: "start the build"; docs/plan-1.4.5.md §1d; src/shared/metallicity.ts,
+ * A boxel's metallicity (owner 2026-12-05: "start the build"; plan-1.4.5 §1d; src/shared/metallicity.ts,
  * src/server/boxelMetal.ts): its stars' temperature factor is one hidden value with its gas giants' helium, and it
  * moves how many bodies its systems hold when they have planets, their gas giants and whether those are helium-rich.
  */
@@ -174,9 +174,8 @@ describe("the shipped boxel metallicity file", () => {
 
 describe("his own scans of a mass code e boxel (owner 2026-12-05: \"No chip on the e-boxel\")", () => {
   it("an e arrival star witnesses the boxel's metallicity, though e star classes do not use it", async () => {
-    const { starDice, STAR_CLASS_SHARE } = await import("../src/shared/stellarClass.js");
+    const { starDice } = await import("../src/shared/stellarClass.js");
     const { temperatureWitness } = await import("../src/shared/stellarScoop.js");
-    expect(STAR_CLASS_SHARE.e?.sharpened).toBeNull();
     // A main-sequence e star with its dice's birth mass, 0.4 % hotter than its dice say: find an address whose dice
     // land in the temperature rule's range.
     let got: { ratio: number; calm: boolean } | null = null;
@@ -191,6 +190,23 @@ describe("his own scans of a mass code e boxel (owner 2026-12-05: \"No chip on t
     }
     expect(plain).toBeNull();
     expect(got!.ratio).toBeCloseTo(1.004, 6);
+  });
+
+  it("reads a heavy star's temperature by the age its scan gives", async () => {
+    const { starDice } = await import("../src/shared/stellarClass.js");
+    const { temperatureWitness } = await import("../src/shared/stellarScoop.js");
+    let asked = 0;
+    for (let n = 0n; n < 400n; n++) {
+      const address = 4n | (n << 32n);
+      const old = starDice(address, "e", 0, 240)!;
+      const none = starDice(address, "e", 0)!;
+      if (Math.abs(none.temperature / old.temperature - 1) < 0.1) continue;
+      asked++;
+      const scan = { starType: "B", stellarMass: old.birthMass / 256, temperature: old.temperature * 1.004 };
+      expect(temperatureWitness(address, "e", 0, { ...scan, age: 240 }, true)!.ratio).toBeCloseTo(1.004, 6);
+      expect(temperatureWitness(address, "e", 0, scan, true)).toBeNull();
+    }
+    expect(asked).toBeGreaterThan(0);
   });
 });
 

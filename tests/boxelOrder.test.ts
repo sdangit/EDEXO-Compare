@@ -9,7 +9,7 @@ import { createBoxelRun } from "../src/server/boxelRun.js";
 import { createSavedBoxels } from "../src/server/savedBoxels.js";
 import { spanshSearchSystemFacts } from "../src/server/boxelLookup.js";
 
-// His Eembaids EG-Y boxel, g0 to g21: the positions his plotted routes gave (2026-11-04), rounded.
+// His Eembaism EG-Y boxel, g0 to g21: the positions his plotted routes gave (2026-11-04), rounded.
 const EG: Record<number, Vec3> = {
   0: [5255, 360, 30443], 1: [5435, 478, 30857], 2: [5303, 74, 30443], 3: [5633, 135, 30447], 4: [5610, 321, 30561],
   5: [5442, 426, 30307], 6: [5314, 495, 30521], 7: [5567, 487, 30483], 8: [5165, 559, 30906], 9: [5062, 323, 30467],
@@ -65,6 +65,20 @@ describe("the shortest boxel order", () => {
     }
   });
 
+  it("goes by number when no system has a position, wherever he is", () => {
+    const o = shortestBoxelOrder([3, 1, 2], new Map(), [120, -4, 9000]);
+    expect(o).toEqual({ order: [1, 2, 3], legs: [null, null, null], placed: 0, orderLy: 0, numericLy: 0 });
+  });
+
+  it("from thousands of light years away: the nearest system first, then a path as short as from beside the boxel", () => {
+    const big = new Map(Array.from({ length: 900 }, (_, i) => [i, [(i * 37) % 640, (i * 91) % 640, (i * 53) % 640] as Vec3] as const));
+    const far = shortestBoxelOrder([...big.keys()], big, [-21000, 40, 18000]);
+    const near = shortestBoxelOrder([...big.keys()], big, [-10, 0, 640]);
+    expect([...far.order].sort((a, b) => a - b)).toEqual([...big.keys()]);
+    const inside = (o: typeof far) => o.orderLy - o.legs[0]!;
+    expect(inside(far)).toBeLessThan(inside(near) * 1.1);
+  });
+
   it("puts systems with no position after the placed ones, by number", () => {
     const o = shortestBoxelOrder([3, 40, 7, 25, 13], pos, null);
     expect(o.order.slice(3)).toEqual([40, 25].sort((a, b) => a - b));
@@ -76,8 +90,8 @@ describe("the shortest boxel order", () => {
 describe("a boxel run in the shortest order", () => {
   function setup() {
     const saved = createSavedBoxels({ filePath: null });
-    let current: string | null = "Eembaids EG-Y g0";
-    const visited = ["Eembaids EG-Y g0"];
+    let current: string | null = "Eembaism EG-Y g0";
+    const visited = ["Eembaism EG-Y g0"];
     const copied: string[] = [];
     const run = createBoxelRun({
       saved,
@@ -88,51 +102,51 @@ describe("a boxel run in the shortest order", () => {
       positions: () => pos,
       here: () => EG[0]!,
     });
-    const { id } = saved.add("Eembaids EG-Y g21")!;
-    return { saved, run, id, copied, jump: (n: number) => (visited.push(`Eembaids EG-Y g${n}`), (current = `Eembaids EG-Y g${n}`)) };
+    const { id } = saved.add("Eembaism EG-Y g21")!;
+    return { saved, run, id, copied, jump: (n: number) => (visited.push(`Eembaism EG-Y g${n}`), (current = `Eembaism EG-Y g${n}`)) };
   }
 
   it("copies by number until switched on, then the nearest first and steps along the order", () => {
     const t = setup();
-    expect(t.run.copyNext()).toBe("Eembaids EG-Y g1");
+    expect(t.run.copyNext()).toBe("Eembaism EG-Y g1");
     t.saved.setShortest(t.id, true);
     const want = shortestBoxelOrder(all.filter((n) => n !== 0), pos, EG[0]!).order;
-    expect(t.run.copyNext()).toBe(`Eembaids EG-Y g${want[0]}`);
-    expect(t.run.step(1)).toBe(`Eembaids EG-Y g${want[1]}`);
-    expect(t.run.step(1)).toBe(`Eembaids EG-Y g${want[2]}`);
-    expect(t.run.step(-1)).toBe(`Eembaids EG-Y g${want[1]}`);
+    expect(t.run.copyNext()).toBe(`Eembaism EG-Y g${want[0]}`);
+    expect(t.run.step(1)).toBe(`Eembaism EG-Y g${want[1]}`);
+    expect(t.run.step(1)).toBe(`Eembaism EG-Y g${want[2]}`);
+    expect(t.run.step(-1)).toBe(`Eembaism EG-Y g${want[1]}`);
     expect(t.saved.remaining(t.id, [], [], null)!.shortest).toBe(true);
     t.saved.setShortest(t.id, false);
-    expect(t.run.copyNext()).toBe("Eembaids EG-Y g1");
+    expect(t.run.copyNext()).toBe("Eembaism EG-Y g1");
   });
 
   it("with no position known, takes the next in line as before, not the lowest number (review 2026-11-05)", () => {
     const saved = createSavedBoxels({ filePath: null });
-    const { id } = saved.add("Eembaids EG-Y g21")!;
+    const { id } = saved.add("Eembaism EG-Y g21")!;
     saved.setShortest(id, true);
     const run = createBoxelRun({
       saved,
-      visited: () => ["Eembaids EG-Y g5"],
+      visited: () => ["Eembaism EG-Y g5"],
       sightings: () => [],
-      currentSystem: () => "Eembaids EG-Y g5",
+      currentSystem: () => "Eembaism EG-Y g5",
       deliver: () => {},
       positions: () => new Map(),
       here: () => null,
     });
-    expect(run.copyNext()).toBe("Eembaids EG-Y g6");
+    expect(run.copyNext()).toBe("Eembaism EG-Y g6");
   });
 });
 
 describe("Spansh's look-up", () => {
   it("keeps where each system is", () => {
-    const f = spanshSearchSystemFacts({ name: "Eembaids EG-Y g22", x: 5459.4, y: 95.1, z: 30748.2, bodies: [] }, () => false);
+    const f = spanshSearchSystemFacts({ name: "Eembaism EG-Y g22", x: 5459.4, y: 95.1, z: 30748.2, bodies: [] }, () => false);
     expect(f?.pos).toEqual([5459.4, 95.1, 30748.2]);
     expect(spanshSearchSystemFacts({ name: "x", bodies: [] }, () => false)?.pos).toBeUndefined();
   });
 });
 
 /*
-  Owner 2026-11-30: his Eembaids EG-Y g listed to 2,608, all of it predicted now; the order's two scans of every pair
+  Owner 2026-11-30: his Eembaism EG-Y g listed to 2,608, all of it predicted now; the order's two scans of every pair
   took 380 of its 410 ms. They search cubes instead: the same nearest ones, so the same order.
 */
 describe("the nearest searches by cubes", () => {

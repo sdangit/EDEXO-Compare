@@ -9,7 +9,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { photoCreditTitle } from "../photoCredit";
 import { RarityGem } from "../RarityGem";
 import { ExomasteryPlanetsBody } from "../EncyclopediaPanels";
-import { GuideColoursBlock, GuideMeasuredBlock, type GuideBody } from "../FieldGuide";
+import { GuideColourCountsBlock, GuideColoursBlock, GuideMeasuredBlock, type GuideBody } from "../FieldGuide";
 import { GuideBandsBlock, GuideWithinBlock } from "../FieldGuideBands";
 import { EncyclopediaSpeciesConditions, type CardVerdicts } from "./conditions";
 import type { GuideMaps } from "./data";
@@ -156,7 +156,6 @@ export function EncyclopediaSpeciesRow({
             photoUrl={photoUrl}
             displayName={entry.displayName}
             className="fg-photo-img"
-            size="card"
           />
           {(photoUrls?.length ?? 0) > 1 ? (
             <span className="fg-photo-count">{photoUrls!.length} photos</span>
@@ -212,11 +211,16 @@ export function EncyclopediaSpeciesRow({
             </p>
           ) : null}
           <GuideColoursBlock c={g?.colours ?? null} />
+          <GuideColourCountsBlock
+            counts={g?.colourCounts}
+            tableColours={[...new Set((g?.colours?.map ?? []).map(([, c]) => c))]}
+            asOf={guide?.colourCounts?.asOf ?? null}
+          />
           <div className="encyclopedia-species-actions">
             <button
               type="button"
               className="btn-ency-found"
-              title="Show matching rows from your foot catalog for this species"
+              title="Where you found this species, on foot or with the composition scanner"
               onClick={() => setFoundFor(entry)}
             >
               Found ({foundN})
@@ -250,17 +254,13 @@ export function EncyclopediaSpeciesRow({
               <div className="encyclopedia-exomastery-inline-head">
                 <div className="encyclopedia-exomastery-inline-head-text">
                   <strong className="encyclopedia-exomastery-inline-title">
-                    {inlineExo?.data?.source === "profile"
-                      ? "Exomastery profile"
-                      : "Exomastery sample bodies"}
+                    Exomastery profile
                   </strong>
                   {inlineExo?.data ? (
                     <span className="dim tiny encyclopedia-exomastery-inline-sub">
-                      {inlineExo.data.source === "profile"
-                        ? inlineExo.data.sampleCount > 0
-                          ? `n ≤ ${inlineExo.data.sampleCount} (feeder counts)`
-                          : "feeder rollups"
-                        : `n = ${inlineExo.data.sampleCount}`}
+                      {inlineExo.data.sampleCount > 0
+                        ? `n ≤ ${inlineExo.data.sampleCount} (feeder counts)`
+                        : "feeder rollups"}
                     </span>
                   ) : null}
                 </div>

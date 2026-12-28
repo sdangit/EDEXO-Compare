@@ -18,14 +18,31 @@ export interface Layout {
   text?: Rect[];
 }
 
+/** It lies over the header rather than in it (a menu, a list, a badge). */
+const isOver = (cs: CSSStyleDeclaration): boolean => cs.position === "absolute" || cs.position === "fixed";
+/** It has a box one can see. */
+const isBox = (cs: CSSStyleDeclaration): boolean => cs.backgroundColor !== "rgba(0, 0, 0, 0)" || cs.backgroundImage !== "none" || parseFloat(cs.borderTopWidth) > 0;
+const isText = (n: Node): boolean => n.nodeType === Node.TEXT_NODE && !!n.textContent?.trim();
+
+/** Where the pointer is, only the picture shows: neither `at` nor what it is in, up to the header, draws anything. */
+export function onlyPicture(at: Element, host: Element): boolean {
+  if (at.closest("img, svg, button, a, input")) return false;
+  for (let el: Element | null = at; el !== host; el = el.parentElement) {
+    if (!el) return false;
+    const cs = getComputedStyle(el);
+    if (isOver(cs) || isBox(cs) || [...el.childNodes].some(isText)) return false;
+  }
+  return true;
+}
+
 /** Every box laid out in the header and every run of bare text; the runs of text also go in `text`, if given. */
 export function drawnRects(host: HTMLElement, art: Element, text?: Rect[]): Rect[] {
   const box = host.getBoundingClientRect();
   const out: Rect[] = [];
   const add = (r: DOMRect) => out.push([r.left - box.left, r.top - box.top, r.right - box.left, r.bottom - box.top]);
   /*
-    What lies over the header rather than in it is not layout (owner, 2026-11-16: opening Notices made the plants
-    vanish and come back): a menu, the Notices list, a search dropdown, a badge. They are drawn over the picture
+    What lies over the header rather than in it is not layout, or opening Notices makes the plants vanish and come
+    back: a menu, the Notices list, a search dropdown, a badge. They are drawn over the picture
     like over anything else, so they and everything inside them are passed over.
   */
   let over: Element | null = null;
@@ -33,20 +50,20 @@ export function drawnRects(host: HTMLElement, art: Element, text?: Rect[]): Rect
     if (el === art || art.contains(el)) continue;
     if (over?.contains(el)) continue;
     const cs = getComputedStyle(el);
-    if (cs.position === "absolute" || cs.position === "fixed") {
+    if (isOver(cs)) {
       over = el;
       continue;
     }
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) continue;
     if (cs.visibility === "hidden") continue;
-    if (cs.backgroundColor !== "rgba(0, 0, 0, 0)" || cs.backgroundImage !== "none" || parseFloat(cs.borderTopWidth) > 0) {
+    if (isBox(cs)) {
       add(r);
       continue;
     }
     // Bare text: the text itself, not its box (a full-width line with a few words on the left).
     for (const n of el.childNodes) {
-      if (n.nodeType !== Node.TEXT_NODE || !n.textContent?.trim()) continue;
+      if (!isText(n)) continue;
       const range = document.createRange();
       range.selectNodeContents(n);
       const t = range.getBoundingClientRect();

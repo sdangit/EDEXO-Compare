@@ -10,16 +10,18 @@ import type { HttpServerOptions } from "../httpServerTypes.js";
 import { loadEngStations, nearestEngStations } from "../engineeringStations.js";
 import { findMaterialBodies } from "../materialBodies.js";
 import { loadMaterialSites, nearestMaterialSites } from "../materialSites.js";
-import { loadoutEvent, slefOf } from "../../shared/shipExport.js";
-import { edsyImportUrl } from "../shipLinks.js";
+import { loadoutEvent, slefOf, slefOfLoadouts } from "../../shared/shipExport.js";
+import { edsyImportUrl, importUrl, keptBuilds } from "../shipLinks.js";
 import { APP_VERSION } from "../appVersion.js";
 import { errorText } from "../errorText.js";
+import { NO_POSITION, pointFromQuery } from "./httpHelpers.js";
 
 /**
  * data/engineering/engineering.json (built by docs/perf/build_engineering.py) with each engineer's system position
  * from data/engineering/stations.json joined in, read once.
  */
 let dataText: Promise<string> | null = null;
+let shipStatsText: Promise<string> | null = null;
 function engineeringData(): Promise<string> {
   dataText ??= Promise.all([
     readFile(path.join(getProjectRoot(), "data", "engineering", "engineering.json"), "utf8"),
@@ -58,9 +60,9 @@ export function registerEngineeringRoutes(app: express.Express, opts: HttpServer
     const store = opts.getJournalStore?.() ?? null;
     const st = store?.engineering ?? newEngineering();
     const jp = store?.jumponium ?? null;
-    // The hold and locker files are the game's live ones: when it plays another commander they are not this one's
-    // (as Status.json; review 2026-12-13).
-    const dir = gameIsAnotherCommander(opts) ? null : (opts.getJournalDir?.() ?? null);
+    // The hold and locker files are the game's live ones: when another commander plays, or played last, they are not
+    // this one's (as Status.json; review 2026-12-13, 2026-12-15).
+    const dir = liveFilesAreAnotherCommanders(opts) ? null : (opts.getJournalDir?.() ?? null);
     const [cargo, lockerFile] = dir ? await Promise.all([readCargoFile(dir), readLockerFile(dir)]) : [null, null];
     res.json({
       rev: store?.engineeringRev ?? 0,
@@ -75,11 +77,8 @@ export function registerEngineeringRoutes(app: express.Express, opts: HttpServer
     const q = req.query;
     const what = q.what === "broker" ? "broker" : q.what === "trader" ? "trader" : null;
     if (!what) return void res.status(400).json({ error: "what=trader or what=broker" });
-    const x = Number(q.x);
-    const y = Number(q.y);
-    const z = Number(q.z);
-    const from = q.x !== undefined && [x, y, z].every(Number.isFinite) ? { x, y, z } : (opts.getCommanderPosition?.() ?? null);
-    if (!from) return void res.status(400).json({ error: "No position: give x, y, z, or fly a jump so the journals have one." });
+    const from = pointFromQuery(q, opts.getCommanderPosition?.());
+    if (!from) return void res.status(400).json({ error: NO_POSITION });
     let data;
     try {
       data = await loadEngStations();
@@ -111,11 +110,8 @@ export function registerEngineeringRoutes(app: express.Express, opts: HttpServer
     const q = req.query;
     const name = typeof q.name === "string" ? q.name.trim() : "";
     if (!/^[A-Za-z ]{2,40}$/.test(name)) return void res.status(400).json({ error: "name= an element, as the game names it" });
-    const x = Number(q.x);
-    const y = Number(q.y);
-    const z = Number(q.z);
-    const from = q.x !== undefined && [x, y, z].every(Number.isFinite) ? { x, y, z } : (opts.getCommanderPosition?.() ?? null);
-    if (!from) return void res.status(400).json({ error: "No position: give x, y, z, or fly a jump so the journals have one." });
+    const from = pointFromQuery(q, opts.getCommanderPosition?.());
+    if (!from) return void res.status(400).json({ error: NO_POSITION });
     try {
       res.json(await findMaterialBodies(name, from));
     } catch (e) {
@@ -125,10 +121,12 @@ export function registerEngineeringRoutes(app: express.Express, opts: HttpServer
 
   /*
     A ship for EDSY, Inara and the other outfitting tools (shared/shipExport.ts; owner 2026-12-13): SLEF for one ship or
-    every ship with known modules, and EDSY's import link. /ship-link answers with a redirect to that link, so the app
-    can hand the commander's browser a short local address (Electron's shell.openExternal stops at 2,081 characters on
-    Windows; the link is longer).
+    every ship with known modules, and EDSY's import link. /ship-link answers with a redirect to EDSY's or Coriolis's
+    (`site=coriolis`), so the app can hand the commander's browser a short local address (Electron's shell.openExternal
+    stops at 2,081 characters on Windows; the link is longer). A saved build lives in the page: it sends the build to
+    /build-link and gets the same, and the id its short link takes (`build=`).
   */
+  const shownBuilds = keptBuilds();
   const shipsFor = (q: unknown): EngShip[] => {
     const st = opts.getJournalStore?.()?.engineering;
     if (!st) return [];
@@ -144,10 +142,21 @@ export function registerEngineeringRoutes(app: express.Express, opts: HttpServer
     res.json({ ships: ships.length, slef: slefOf(ships, APP_VERSION), edsyUrl: one ? edsyImportUrl(one) : null });
   });
   app.get("/api/engineering/ship-link", (req, res) => {
+    const { build, site } = req.query;
+    if (build != null) {
+      const lo = shownBuilds.get(build);
+      if (!lo) return void res.status(404).type("text/plain").send("This link has run out: open the build in EDEXO again.");
+      return void res.redirect(302, importUrl(site, lo));
+    }
     const [ship] = shipsFor(req.query.ship);
     const lo = ship ? loadoutEvent(ship) : null;
     if (!lo) return void res.status(404).type("text/plain").send("No ship with known modules by that id: board it once.");
-    res.redirect(302, edsyImportUrl(lo));
+    res.redirect(302, importUrl(site, lo));
+  });
+  app.post("/api/engineering/build-link", (req, res) => {
+    const lo = (req.body as { loadout?: Record<string, unknown> } | undefined)?.loadout;
+    if (!lo || typeof lo.Ship !== "string" || !Array.isArray(lo.Modules) || !lo.Modules.length) return void res.status(400).json({ error: "Not a build." });
+    res.json({ id: shownBuilds.keep(lo), slef: slefOfLoadouts([lo], APP_VERSION), edsyUrl: edsyImportUrl(lo) });
   });
 
   /*
@@ -157,11 +166,8 @@ export function registerEngineeringRoutes(app: express.Express, opts: HttpServer
   app.get("/api/engineering/material-sites", (req, res) => {
     const q = req.query;
     const syms = (typeof q.syms === "string" ? q.syms : "").split(",").map((s) => s.trim()).filter((s) => /^[a-z0-9_]{2,60}$/.test(s)).slice(0, 80);
-    const x = Number(q.x);
-    const y = Number(q.y);
-    const z = Number(q.z);
-    const from = q.x !== undefined && [x, y, z].every(Number.isFinite) ? { x, y, z } : (opts.getCommanderPosition?.() ?? null);
-    if (!from) return void res.status(400).json({ error: "No position: give x, y, z, or fly a jump so the journals have one." });
+    const from = pointFromQuery(q, opts.getCommanderPosition?.());
+    if (!from) return void res.status(400).json({ error: NO_POSITION });
     try {
       res.json({ from, sites: nearestMaterialSites(loadMaterialSites(), syms, from) });
     } catch (e) {
@@ -183,10 +189,27 @@ export function registerEngineeringRoutes(app: express.Express, opts: HttpServer
     }
   });
   app.put("/api/engineering/list", (req, res) => {
+/** The list as sent, checked: short strings, small numbers, at most 300 entries; null when it is not a list. */
     const items = cleanList((req.body as { items?: unknown } | undefined)?.items);
     if (!items) return void res.status(400).json({ error: "items: a list of at most 300 entries" });
     writeFileAtomic(listFile(), JSON.stringify({ items }, null, 1));
     res.json({ ok: true, count: items.length });
+  });
+
+  /*
+    Ship and module base values for the build comparison's combat numbers (shared/shipStats.ts; owner 2026-12-18:
+    "shields, damage per second, everything"), built by docs/perf/build_shipstats.py. Read once, sent as it is.
+  */
+  app.get("/api/engineering/shipstats", async (_req, res) => {
+    try {
+      shipStatsText ??= readFile(path.join(getProjectRoot(), "data", "engineering", "shipstats.json"), "utf8").catch((e: unknown) => {
+        shipStatsText = null;
+        throw e;
+      });
+      res.type("application/json").send(await shipStatsText);
+    } catch {
+      res.status(503).json({ error: "ship stats data missing" });
+    }
   });
 
   app.get("/api/engineering/data", async (_req, res) => {
@@ -198,10 +221,16 @@ export function registerEngineeringRoutes(app: express.Express, opts: HttpServer
   });
 }
 
-/** The game plays a commander other than this run's (commanderWatch's Keep): its live files are not ours. */
-export function gameIsAnotherCommander(opts: Pick<HttpServerOptions, "getCommanders">): boolean {
+/**
+ * The game's live files (Cargo.json, ShipLocker.json) are another commander's: the one it plays, or once it is closed
+ * or at the main menu the one who played last (the journals' newest owner), is not this run's (commanderWatch's
+ * Keep). Fable review 2026-12-15 G5: with `game` null the files, still the other commander's, were read as ours.
+ */
+export function liveFilesAreAnotherCommanders(opts: Pick<HttpServerOptions, "getCommanders">): boolean {
   const c = opts.getCommanders?.();
-  return !!c?.active && !!c.game && c.game.fid !== c.active.fid;
+  if (!c?.active) return false;
+  const last = c.game ?? c.list[0] ?? null;
+  return !!last && last.fid !== c.active.fid;
 }
 
 /**
@@ -258,11 +287,17 @@ export interface EngListItem {
   /** How many times (synthesis, rolls bought ahead). */
   qty: number;
   label: string;
-  /** The EDSY build it came from (Plan from EDSY). */
+  /** The EDSY build it came from (Paste an EDSY build). */
   plan?: string;
+  /**
+   * The fitted module the line is for (owner 2026-12-15): the ship's id (the journal's ShipID), the slot and the module
+   * in it. Kept only together (ship and slot); a list saved before has none and is read as it was.
+   */
+  ship?: number;
+  slot?: string;
+  item?: string;
 }
 
-/** The list as sent, checked: short strings, small numbers, at most 300 entries; null when it is not a list. */
 const LIST_KINDS = new Set(["blueprint", "effect", "synthesis", "broker", "onfoot"]);
 
 export function cleanList(v: unknown): EngListItem[] | null {
@@ -284,6 +319,14 @@ export function cleanList(v: unknown): EngListItem[] | null {
     if (to !== undefined) it.to = to;
     if (typeof o.quality === "number" && Number.isFinite(o.quality) && o.quality >= 0 && o.quality < 1) it.quality = Math.round(o.quality * 1000) / 1000;
     if (typeof o.plan === "string" && o.plan) it.plan = s(o.plan, 120);
+    // A module's line: a ShipID (a whole number) and a slot name ("TinyHardpoint3"), the module's symbol beside them.
+    const slot = s(o.slot, 60);
+    if (typeof o.ship === "number" && Number.isSafeInteger(o.ship) && o.ship >= 0 && slot) {
+      it.ship = o.ship;
+      it.slot = slot;
+      const item = s(o.item);
+      if (item) it.item = item;
+    }
     out.push(it);
   }
   return out;

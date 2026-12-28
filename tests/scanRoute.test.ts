@@ -5,8 +5,9 @@
 import { describe, expect, it } from "vitest";
 import type { ExplorationScanRecord } from "../src/shared/types.js";
 import { distLs, METRES_PER_LS, orbitOffset, systemPositions, type Vec3 } from "../src/shared/orbitPositions.js";
-import { EXACT_MAX, shortestScanRoute } from "../src/shared/scanRoute.js";
+import { EXACT_MAX, SKIP_MAX, shortestScanRoute, skipParam, skipsFor } from "../src/shared/scanRoute.js";
 import { buildScanRoute } from "../src/server/scanRouteView.js";
+import { travelSeconds } from "../src/shared/scanRouteTime.js";
 
 const EPOCH = Date.parse("2026-10-30T00:00:00Z");
 const DAY = 86_400;
@@ -122,6 +123,17 @@ describe("the scan view", () => {
     atMs: EPOCH,
   };
 
+  it("gives a gas giant the cloud colours read from the game, and asks for no other body's", () => {
+    const seven = Array.from({ length: 7 }, (_, i): [number, number, number] => [i, i, i]);
+    const giant = (id: number) => rec(id, { planetClass: "Sudarsky class II gas giant", massEM: 300, parents: [{ Star: 0 }], ...orbit(900) });
+    const asked: string[] = [];
+    const giantColours = (key: string) => (asked.push(key), key.endsWith(":4") ? seven : null);
+    const v = buildScanRoute({ ...input, records: [...input.records, giant(4), giant(5)], giantColours });
+    expect(v.bodies.find((b) => b.id === 4)!.giantColours).toEqual(seven);
+    expect(v.bodies.filter((b) => "giantColours" in b).map((b) => b.id)).toEqual([4]);
+    expect(asked.map((k) => k.split(":")[1])).toEqual(["4", "5"]);
+  });
+
   it("routes the planets worth mapping and the bodies with biology, from the arrival star", () => {
     const v = buildScanRoute(input);
     expect(v.startId).toBe(0);
@@ -134,6 +146,53 @@ describe("the scan view", () => {
     expect(v.routeDssCr).toBe(v.bodies.find((b) => b.id === 1)!.dssCr);
     // The honk counted 6: two not scanned.
     expect(v.bodyCount).toEqual({ known: 4, total: 6, missing: 2 });
+  });
+
+  it("plans the route again without a skipped stop, its minutes and values too, and says what was skipped", () => {
+    const v = buildScanRoute({ ...input, skip: new Set([3, 2]) });
+    expect(v.route.order).toEqual([1]);
+    expect(v.route.totalLs).toBeCloseTo(500, 6);
+    expect(v.time!.legS).toEqual([Math.round(travelSeconds(500))]);
+    expect(v.routeBioCr).toBe(0);
+    // Body 2 was never a stop: only what the skip took off the route is listed. The body still says what it is good for.
+    expect(v.skipped).toEqual([3]);
+    expect(v.bodies.find((b) => b.id === 3)!.target).toBe("bio");
+    expect("skipped" in buildScanRoute(input)).toBe(false);
+  });
+
+  it("a skip list counts for its own system only, and nonsense in it for nothing", () => {
+    expect(skipParam("42", [3, 1])).toBe("42:3,1");
+    expect(skipParam("42", [])).toBe("");
+    expect(skipsFor(42, "42:3,1")).toEqual(new Set([3, 1]));
+    expect(skipsFor(43, "42:3,1").size).toBe(0);
+    expect(skipsFor(42, "42:x,,1e3,7")).toEqual(new Set([7]));
+    for (const bad of [undefined, "", "42", "42:", ["42:3"]]) expect(skipsFor(42, bad).size).toBe(0);
+    expect(skipsFor(42, `42:${Array.from({ length: 900 }, (_, i) => i).join(",")}`).size).toBe(SKIP_MAX);
+  });
+
+  it("times the route: supercruise to each stop, the work there, his pace once two stops are done (owner 2026-12-19)", () => {
+    const work = { dssS: 100, speciesS: 200, landS: 60, liftS: 30, n: { dss: 9, species: 9, land: 9, lift: 9 } };
+    const v = buildScanRoute({ ...input, bio: new Map([[3, { signals: 2, cr: 9_000_000, left: true, speciesLeft: 2, codexNew: 0, codexFirst: 0 }]]), work });
+    const t = v.time!;
+    expect(t.legS).toEqual([Math.round(travelSeconds(50)), Math.round(travelSeconds(distLs(v.bodies[3]!.pos, v.bodies[1]!.pos)))]);
+    // Body 3: biology, two species left; body 1: mapping.
+    expect(t.workS).toEqual([60 + 2 * 200 + 30, 100]);
+    expect(t.totalS).toBe(t.travelS + t.workTotalS);
+    expect(t.model).toBe(work);
+    expect(t.pace).toBeNull();
+    // Not the current system: no count; the current one: bodies done since arriving, each once.
+    expect(t.doneHere).toBeNull();
+    const here = buildScanRoute({
+      ...input,
+      work,
+      done: [
+        { bodyId: 2, atMs: 1, kind: "dss" },
+        { bodyId: 3, atMs: 2, kind: "species" },
+        { bodyId: 3, atMs: 3, kind: "species" },
+      ],
+    });
+    expect(here.time!.doneHere).toBe(2);
+    expect(v.bodies.map((b) => b.group)).toEqual(["0", "1", "2", "3"]);
   });
 
   it("leaves out a planet already mapped and a body sampled out", () => {
@@ -173,6 +232,50 @@ describe("the scan view", () => {
     expect(v.totals.currentCr).toBe(12_345);
     expect(v.bodies.find((b) => b.id === 2)!.others).toBe(true);
     expect(v.bodies.find((b) => b.id === 1)!.others).toBe(false);
+  });
+});
+
+describe("stars and belts in the scan view", () => {
+  const ring = (name: string, inner: number, outer: number) => ({ name, ringClass: "eRingClass_Rocky", massMt: 1e14, innerRadM: inner * METRES_PER_LS, outerRadM: outer * METRES_PER_LS });
+  const star = rec(0, {
+    starType: "K",
+    distanceFromArrivalLs: 0,
+    stellarMass: 0.8,
+    radius: 5e8,
+    surfaceTemperature: 4_800,
+    ageMy: 900,
+    rotationPeriod: 250_000,
+    belts: [ring("Test A Belt", 10, 14), ring("Test B Belt", 300, 420)],
+  });
+  const cluster = rec(9, { bodyName: "Test A Belt Cluster 1", parents: [{ Ring: 8 }, { Star: 0 }] });
+  const planet = (ls: number) => rec(1, { planetClass: "Icy body", parents: [{ Star: 0 }], ...orbit(ls) });
+  const show = (records: ExplorationScanRecord[]) =>
+    buildScanRoute({ addr: 42, name: "Test", records, source: "journal", bio: new Map(), totalBodies: null, minDssCr: 1e12, atMs: EPOCH });
+
+  it("gives a star what its picture is made of, and its belts, not their clusters as bodies", () => {
+    const d = show([star, cluster, planet(100)]);
+    expect(d.bodies.map((b) => b.id)).toEqual([0, 1]);
+    expect(d.bodies[0]).toMatchObject({ tempK: 4_800, ageMy: 900, rotationS: 250_000 });
+    expect(d.bodies[0]!.belts!.map((b) => [b.name, b.cls, b.clusters])).toEqual([["A Belt", "rocky", 1], ["B Belt", "rocky", 0]]);
+    expect(d.bodies[0]!.belts![0]!.ls[1]).toBeCloseTo(14, 6);
+    expect(d.bodies[1]!.belts).toBeUndefined();
+  });
+
+  it("puts a belt where a planet at its edge would be, on the compact scale too", () => {
+    const edge = show([star, planet(300)]);
+    const at = edge.bodies[1]!.viewPos;
+    expect(edge.bodies[0]!.belts![1]!.view[0]).toBeCloseTo(Math.hypot(at.x, at.y), 6);
+    // A star that orbits a barycentre: its planets, and its belts, are on the next level's scale.
+    const pair = rec(-1001, { isBarycentreJournal: true, journalBarycentreNullId: 5, parents: [] });
+    const second = { ...star, bodyId: 2, parents: [{ Null: 5 }, { Null: 0 }], ...orbit(5_000) };
+    const its = rec(3, { planetClass: "Icy body", parents: [{ Star: 2 }, { Null: 5 }, { Null: 0 }], ...orbit(300) });
+    const d = show([pair, second, its]);
+    const [s, p] = [2, 3].map((id) => d.bodies.find((b) => b.id === id)!);
+    expect(s!.belts![1]!.view[0]).toBeCloseTo(Math.hypot(p!.viewPos.x - s!.viewPos.x, p!.viewPos.y - s!.viewPos.y), 6);
+  });
+
+  it("leaves out a belt known only by its clusters: nothing says how far out it is", () => {
+    expect(show([{ ...star, belts: undefined }, cluster]).bodies[0]!.belts).toBeUndefined();
   });
 });
 

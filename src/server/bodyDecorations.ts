@@ -1,7 +1,6 @@
 /**
  * What a body's candidate rows carry beyond the match: other-match cards, genus certainty and likelihoods, codex
- * and colour novelty, rarity, the colour sweep, low-chance reasons, achievements (split out of bodyCompute.ts,
- * 1.4.4 §4: moves only).
+ * and colour novelty, rarity, the colour sweep, low-chance reasons, achievements.
  */
 import { getCachedSpeciesDatabase, tagRarity } from "./speciesDb.js";
 import { codexFirstCheck, codexFirstDataDate } from "./codexFirst.js";
@@ -29,7 +28,7 @@ import { achievementAdvanceFor, trackedAchievementSummary, trackedSet } from "./
 import { journalHostObservationFromSpeciesContext } from "./journalHostObservation.js";
 import { mergeScanForExomastery } from "./footScannedCatalog.js";
 import { buildOtherMatchDetailDecks, otherMatchHasSimilarity } from "./exomasteryOtherMatch.js";
-import { buildOtherMatchDetailCards, exomasteryOtherMatchCardDeckScore } from "./exomasteryProfile.js";
+import { exomasteryOtherMatchCardDeckScore } from "./exomasteryProfile.js";
 import { collectOwnOrganicLockSpeciesIds } from "./organicLocks.js";
 import { loadGenusCooccurrenceTable } from "./genusCooccurrenceTable.js";
 import { codexHasSpecies, codexNewColoursInRegion, codexSpeciesKey, gameOrderSpeciesName } from "../shared/codexLog.js";
@@ -40,10 +39,10 @@ import { syncRaritySightings } from "./speciesRarityData.js";
 import { floorKeptReason } from "./presenceFloors.js";
 import { bodyKey } from "../shared/bodyKey.js";
 import { computeBodyCache } from "./bodyComputeCore.js";
-export { bodyTabLabel, resolveStarForBodyTab } from "./bodyTabLabel.js";
+export { bodyTabLabel } from "./bodyTabLabel.js";
 
 /**
- * Options → Notify me, "[CODEX FIRST] at 1 % or less" (owner, 2026-10-09): on, such a row stays in the
+ * Options → Notices, "[CODEX FIRST] at 1 % or less": on, such a row stays in the
  * list with a red tint and a [?]; off, it goes to the unlikely list. The bootstrap hands in the notices
  * setting; on until it does.
  */
@@ -90,11 +89,7 @@ export type CandidateDecks = Map<string, ReturnType<typeof buildOtherMatchDetail
 export function attachOtherMatchDetailCardsToMatches(
   matches: SpeciesMatch[],
   scanForExo: PlanetScan | null,
-  explorationRec: ExplorationScanRecord | null | undefined,
-  root: string,
-  journalHost: ReturnType<typeof journalHostObservationFromSpeciesContext>,
   decks: CandidateDecks,
-  ctx: SpeciesMatchContext | null = null,
 ): SpeciesMatch[] {
   if (!scanForExo) {
     return matches.map((m) => ({ ...m, otherMatchDetailCards: null }));
@@ -102,23 +97,9 @@ export function attachOtherMatchDetailCardsToMatches(
   return matches.map((m) => {
     if (!m.exomasteryProfilePresent) return { ...m, otherMatchDetailCards: null };
     const both = decks.get(m.entry.id);
-    if (both) {
-      const sim = otherMatchHasSimilarity(m.exomasterySimilarityPercent ?? null);
-      return { ...m, otherMatchDetailCards: sim ? both.withSimilarity : both.withoutSimilarity };
-    }
-    // A row added after the scores were taken (none today): built as it always was.
-    const prof = profileForBody(root, m.entry, ctx, scanForExo).profile;
-    if (!prof) return { ...m, otherMatchDetailCards: null };
-    return {
-      ...m,
-      otherMatchDetailCards: buildOtherMatchDetailCards(
-        prof,
-        scanForExo,
-        explorationRec ?? undefined,
-        m.exomasterySimilarityPercent ?? null,
-        journalHost,
-      ),
-    };
+    if (!both) return { ...m, otherMatchDetailCards: null };
+    const sim = otherMatchHasSimilarity(m.exomasterySimilarityPercent ?? null);
+    return { ...m, otherMatchDetailCards: sim ? both.withSimilarity : both.withoutSimilarity };
   });
 }
 
@@ -148,14 +129,10 @@ export function syncRarity(store: GameStateStore, db: SpeciesDatabase): void {
  * the unlikely tier are excluded for the same reason — a verdict has to be about the list the
  * commander is actually shown, or "certain" means nothing.
  */
-export function genusCertaintyForBodyForTests(
+export function genusCertaintyForBody(
   b: BodyExoState,
   matches: SpeciesMatch[],
 ): GenusCertaintyDTO | null {
-  return genusCertaintyForBody(b, matches);
-}
-
-export function genusCertaintyForBody(b: BodyExoState, matches: SpeciesMatch[]): GenusCertaintyDTO | null {
   const signalCount = b.biologicalSignals;
   if (signalCount == null || !Number.isFinite(signalCount) || signalCount <= 0) return null;
 
@@ -175,8 +152,8 @@ export function genusCertaintyForBody(b: BodyExoState, matches: SpeciesMatch[]):
   if (candidateGenera === 0) return null;
 
   /*
-    A count met only by putting demoted rows back is not a certainty. Tegnae HT-Z d13-1 1 a (owner,
-    2026-09-25): one signal, nothing passing the gates, so Anemone — never recorded under an F star —
+    A count met only by putting demoted rows back is not a certainty. The case that
+    found it: one signal, nothing passing the gates, so Anemone — never recorded under an F star —
     was put back and the line read "confirmed from the signal count alone". The plant was Bark Mounds,
     which the data did not have yet.
   */
@@ -235,7 +212,8 @@ export function genusLikelihoodsForBody(
     ...new Set(db.species.filter((e) => confirmedIds.has(e.id)).map((e) => e.genusDataDir)),
   ].filter((g) => candidates.includes(g));
 
-  return genusLikelihoods(table, candidates, signalCount, known)?.likelihoods ?? null;
+  const out = genusLikelihoods(table, candidates, signalCount, known)?.likelihoods ?? null;
+  return out;
 }
 
 /**
@@ -254,17 +232,16 @@ export function attachCodexNovelty(matches: SpeciesMatch[], store: GameStateStor
 
 /**
  * The colour each species was actually logged in on this body ("Stratum Tectonicas - Green" gives
- * "Green"), and the ones that are not what the app predicted: flagged on the row and returned for the
- * outliers file (owner, 2026-09-26).
+ * "Green"), and a flag on the ones the app predicted otherwise. {@link sweepColourOutliers} writes those to the
+ * outliers file.
  */
 export function attachConfirmedColours(
   matches: SpeciesMatch[],
   b: BodyExoState,
   ctx: SpeciesMatchContext | null,
   scan: PlanetScan | null,
-): { speciesId: string; speciesName: string; predicted: string; logged: string }[] {
-  const misses: { speciesId: string; speciesName: string; predicted: string; logged: string }[] = [];
-  if (!b.confirmedVariants?.length) return misses;
+): void {
+  if (!b.confirmedVariants?.length) return;
   const byKey = new Map<string, string>();
   for (const v of b.confirmedVariants) {
     const dash = v.indexOf(" - ");
@@ -275,11 +252,8 @@ export function attachConfirmedColours(
     if (!c) continue;
     m.confirmedColour = c;
     const predicted = colourPredictionMissed(m.entry, c, ctx, scan);
-    if (!predicted) continue;
-    m.colourMismatchPredicted = predicted;
-    misses.push({ speciesId: m.entry.id, speciesName: m.entry.displayName, predicted, logged: c });
+    if (predicted) m.colourMismatchPredicted = predicted;
   }
-  return misses;
 }
 
 /**
@@ -317,17 +291,16 @@ const colourSweptAt = new WeakMap<GameStateStore, number>();
 export function sweepColourOutliers(store: GameStateStore, db: SpeciesDatabase): number {
   // ~2 ms a snapshot on his journals for a pass that almost never finds anything (2026-10-01).
   if (colourSweptAt.get(store) === store.confirmedVariantsRevision) return 0;
-  // It reads sold bodies' physics: not before the sold archive is read (lazySoldScans.ts), which a snapshot then sees.
-  if (!store.soldExplorationScans.isRead) return 0;
   colourSweptAt.set(store, store.confirmedVariantsRevision);
-  const pending = [...store.bodies.values()]
-    .filter((b) => (b.confirmedVariants?.length ?? 0) > (colourSweepSeen.get(b.key) ?? 0))
+  const pending = [...store.bodies.withLife()]
+    .filter((b) => b.confirmedVariants.length > (colourSweepSeen.get(b.key) ?? 0))
     .sort((a, b) => a.systemAddress - b.systemAddress);
   if (!pending.length) return 0;
   const byName = new Map(db.species.map((e) => [codexSpeciesKey(gameOrderSpeciesName(e.displayName)), e]));
   let written = 0;
-  for (const b of pending) {
-    colourSweepSeen.set(b.key, b.confirmedVariants!.length);
+  for (const { key } of pending) {
+    const b = store.bodies.get(key)!;
+    colourSweepSeen.set(key, b.confirmedVariants.length);
     const scan = mergeScanForExomastery(
       b.scan,
       store.physicsExplorationScan(bodyKey(b.systemAddress, b.bodyId)),
@@ -335,7 +308,7 @@ export function sweepColourOutliers(store: GameStateStore, db: SpeciesDatabase):
     if (!scan) continue;
     const ctx = buildSpeciesMatchContext(b, store);
     const misses: { speciesId: string; speciesName: string; predicted: string; logged: string }[] = [];
-    for (const v of b.confirmedVariants!) {
+    for (const v of b.confirmedVariants) {
       const dash = v.indexOf(" - ");
       if (dash <= 0) continue;
       const entry = byName.get(codexSpeciesKey(v.slice(0, dash)));
@@ -349,7 +322,8 @@ export function sweepColourOutliers(store: GameStateStore, db: SpeciesDatabase):
         body: b,
         misses,
         colourStarType: ctx.colourStarType ?? ctx.parentStarType ?? null,
-        candidates: misses.map((m) => m.speciesId),
+        // Not worked out here: the misses alone would read as the whole list.
+        candidates: [],
       });
     }
   }
@@ -442,7 +416,7 @@ export function explainLowChanceCodexFirst(matches: SpeciesMatch[]): void {
         ...(m.unlikelyReasons ?? []),
         {
           field: "Chance here",
-          detail: `${pct.toFixed(1)} % — a first codex entry, but Options → Notify me keeps those at 1 % or less out of the list.`,
+          detail: `${pct.toFixed(1)} % — a first codex entry, but Options → Notices keeps those at 1 % or less out of the list.`,
         },
       ];
       continue;
@@ -474,7 +448,7 @@ export function lowChanceWhy(m: SpeciesMatch, k: { why: string; pct: number } | 
   return (
     `Shown at ${pct < 0.05 ? "under 0.1" : pct.toFixed(1)} %: ${why} ` +
     `It is a [CODEX FIRST]: nobody has logged it in this region yet, so it is worth a look. ` +
-    `Options → Notify me can keep these out of the list.`
+    `Options → Notices can keep these out of the list.`
   );
 }
 

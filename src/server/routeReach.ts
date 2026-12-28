@@ -32,7 +32,6 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   // routes/navRouteRoutes.ts
   "GET /api/navroutes": "lan",
   "GET /api/navroutes/plotted": "lan",
-  "GET /api/navroutes/system": "lan",
   "POST /api/navroutes/edsm-check": "lan",
   "DELETE /api/navroutes": "pc",
   // routes/galaxyMapRoutes.ts
@@ -59,17 +58,33 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/galaxy/worth": "lan",
   // routes/dataDownloadRoutes.ts: Options → Download / update data (the downloads run on this PC)
   "GET /api/data-downloads": "lan",
+  "GET /api/data-downloads/due": "lan",
   "POST /api/data-downloads/all": "pc",
+  "GET /api/hud-dll": "pc",
+  "POST /api/hud-dll/install": "pc",
+  "POST /api/hud-dll/uninstall": "pc",
+  "POST /api/hud-dll/open": "pc",
+  "POST /api/hud-dll/texture-fix": "pc",
+  "POST /api/hud-dll/antialiasing": "pc",
+  "GET /api/screenshots/list": "pc",
+  "GET /api/screenshots/file": "pc",
+  "POST /api/screenshots/save": "pc",
+  "GET /api/screenshots/shot-info": "pc",
+  // routes/traderRoutes.ts: reads only (the Trader window may sit on a phone or tablet beside the game)
+  "GET /api/trader/state": "lan",
+  "GET /api/trader/routes": "lan",
   "POST /api/data-downloads/:key": "pc",
   // routes/ownerRoutes.ts: the owner's research trackers, his exe only (404 elsewhere), this PC only
   "GET /api/owner/status": "pc",
   "GET /api/owner/bodies": "pc",
   "GET /api/owner/materials": "pc",
   "POST /api/owner/export": "pc",
-  "GET /api/owner/photo-targets": "pc",
-  "POST /api/owner/nudge-test": "pc",
+  "POST /api/owner/photo-mode": "pc",
+  "GET /api/owner/photo-plants": "pc",
+  "POST /api/owner/photo-plants/taken": "pc",
   // routes/boxelRoutes.ts
   "GET /api/boxel": "lan",
+  "GET /api/boxel/preview": "lan",
   "GET /api/boxel/metal": "lan", // the System card's metallicity chip: read-only, like the boxel itself
   "GET /api/boxels": "lan",
   "POST /api/boxels": "lan",
@@ -83,6 +98,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "DELETE /api/boxels/:id": "pc",
   // routes/discoveriesRoutes.ts
   "GET /api/discoveries": "lan",
+  "GET /api/discoveries/metals": "lan",
   "GET /api/backlog-map": "lan",
   "GET /api/achievements": "lan",
   "GET /api/achievements/detail": "lan",
@@ -124,6 +140,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/route/system-values": "lan",
   "POST /api/route/system-values": "lan",
   "GET /api/scan-route": "lan",
+  "GET /api/scan-route/body": "lan",
   // routes/spanshRouteRoutes.ts
   "GET /api/spansh-route": "lan",
   "POST /api/spansh-route/import": "lan",
@@ -135,19 +152,20 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "POST /api/galaxy/finder/download": "pc",
   "POST /api/galaxy/finder": "lan",
   // routes/colonizeRoutes.ts
-  "GET /api/colonize/status": "lan",
   "GET /api/colonize/ui-state": "lan",
   "PUT /api/colonize/ui-state": "pc",
   "POST /api/colonize/rpc/:method": "lan",
   // routes/systemInfoRoutes.ts
+  "GET /api/system/about": "lan",
   "GET /api/commander-position": "lan",
   "GET /api/status": "lan",
   "GET /api/system/linux-check": "lan",
   "GET /api/elite-view": "lan",
+  "GET /api/game-hud-colour": "pc",
+  "POST /api/game-hud-colour": "pc",
   "GET /api/hud-colours/edhm": "lan",
   "GET /api/elite-display-mode": "lan",
   // routes/carriersPoiRoutes.ts
-  "GET /api/carriers/status": "lan",
   "GET /api/stations/status": "lan",
   "POST /api/stations/download": "pc",
   "GET /api/stations/search": "lan",
@@ -158,7 +176,6 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/statistics/progress": "lan",
   "GET /api/statistics": "lan",
   "GET /api/predictions/quality": "lan",
-  "GET /api/poi/status": "lan",
   "GET /api/nsp/status": "lan",
   "POST /api/nsp/fetch": "pc",
   "POST /api/poi/fetch": "pc",
@@ -169,6 +186,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/data-refresh": "lan",
   "POST /api/data-refresh": "pc",
   "GET /api/tritium": "lan",
+  "GET /api/looking-for": "lan",
   "GET /api/carriers/query": "lan",
   // routes/jumponiumRoutes.ts
   "GET /api/jumponium/near": "lan",
@@ -188,11 +206,13 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/journal-log/stats": "lan",
   "GET /api/engineering": "lan",
   "GET /api/engineering/data": "lan",
+  "GET /api/engineering/shipstats": "lan",
   "GET /api/engineering/nearest": "lan",
   "GET /api/engineering/material-bodies": "lan",
   "GET /api/engineering/material-sites": "lan",
   "GET /api/engineering/ship-export": "lan",
   "GET /api/engineering/ship-link": "lan",
+  "POST /api/engineering/build-link": "lan", // a build of the device's own, back as links
   "GET /api/engineering/list": "lan",
   "PUT /api/engineering/list": "pc",
   "GET /api/elite-server-status/orerve": "lan",
@@ -227,7 +247,7 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "GET /api/settings/collection-focus": "lan",
   "POST /api/settings/collection-focus": "lan",
   "POST /api/settings/radar-radius": "lan",
-  "POST /api/settings/include-bacterium": "lan",
+  "POST /api/settings/exo-filter": "lan",
   "POST /api/settings/include-exploration-scan-data": "lan",
   "POST /api/settings/pranav-antal-bonus": "lan",
   "POST /api/settings/fleet-carrier-sale": "lan",
@@ -235,7 +255,6 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "POST /api/settings/fleet-carrier-own": "lan",
   "POST /api/settings/photo-stamp": "lan",
   "POST /api/settings/system-card-chips": "lan",
-  "POST /api/settings/foot-travel-odometer": "lan",
   "POST /api/settings/exo-map-tiers": "lan",
   // routes/journalSettingsRoutes.ts
   "POST /api/settings/journal-directory": "pc",
@@ -273,7 +292,6 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "POST /api/notices/clear-read": "pc",
   // routes/communityRoutes.ts
   "GET /api/system/spansh-search": "lan",
-  "POST /api/system/hydrate-from-spansh": "lan",
   "GET /api/system/edsm-search": "lan",
   "GET /api/settings/edsm-credentials": "pc",
   "POST /api/settings/edsm-credentials": "pc",
@@ -286,25 +304,24 @@ export const ROUTE_REACH: Readonly<Record<string, RouteReach>> = {
   "POST /api/settings/canonn-upload": "pc",
   "POST /api/settings/eddn-upload": "pc",
   "POST /api/settings/edexo-api-upload": "pc",
-  "POST /api/settings/lookup-backup": "pc",
   "POST /api/settings/lookup-mode": "pc",
+  "POST /api/settings/edsm-lookups": "pc",
   "POST /api/settings/contribute-prompt": "pc",
-  "POST /api/system/hydrate-from-edsm": "lan",
   // routes/uiRoutes.ts
   "POST /api/ui/view-system": "lan",
   "POST /api/ui/selected-body": "lan",
+  "POST /api/ui/body-order": "lan",
   "GET /api/ui/mirror": "lan",
   "POST /api/ui/mirror": "pc",
   "POST /api/ui/open-external": "pc",
   "POST /api/settings/open-miss-log": "pc",
   // routes/exoDataRoutes.ts
   "POST /api/exo-data-alerts/fix": "pc",
-  "POST /api/exobiology/reset": "pc",
   // routes/hudRoutes.ts
   "POST /api/hud-pitch": "pc",
   "POST /api/hud-target-distance": "pc",
   "GET /api/system-facts": "lan", // the main app’s System card
-  "GET /api/hud/next-dice": "lan", // the Next jump HUD's dice grid; the phone's HUD asks too
+  "GET /api/hud/next-dice": "lan", // the Next jump HUD's info grid; the phone's HUD asks too
   "GET /api/hud/overlay": "lan",
   // The HUD's windows on the PC's screen: the phone is a window or a HUD, it does not drive the PC (owner 2026-11-13;
   // was "lan" under the 2026-11-07 rule). The PC's own windows use IPC, not these.

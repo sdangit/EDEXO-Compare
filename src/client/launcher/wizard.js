@@ -5,7 +5,7 @@
 */
 import { btnOptions } from "./status.js";
 import { lanAccessToggle, readBoolLs, saveLanAccess, writeBoolLs } from "./network.js";
-import { HUD_W, pickOverlay } from "./hudOverlays.js";
+import { pickOverlay } from "./hudOverlays.js";
 import { linuxSetupModal, linuxSetupPending, loadLinuxSetup, setLinuxSetupPending } from "./linuxSetup.js";
 import { renderTrayPref, trayWhere } from "./trayGraphics.js";
 
@@ -18,10 +18,12 @@ export function maybeShowWizard(data) {
   if (wizardShown || !wizardModal || data.journalBoot) return;
   if (readBoolLs(LS_WIZARD, false)) return;
   wizardShown = true;
+  // Not "not found": the AppImage catalog's test runs with no journals and reads this card; its text check takes
+  // "not found" for an error message and holds the listing back (PR 11415, 2026-12-16).
   var ok = data.journalDirConfiguredOk === true && data.journalFileCount > 0;
   var st = document.getElementById("wzJournal");
   var dir = document.getElementById("wzJournalDir");
-  if (st) { st.textContent = ok ? "found, " + data.journalFileCount + " log file(s)" : data.journalDirConfiguredOk ? "folder found, no logs yet" : "not found — set it"; st.className = "st " + (ok ? "ok" : "bad"); }
+  if (st) { st.textContent = ok ? "found, " + data.journalFileCount + " log file(s)" : data.journalDirConfiguredOk ? "folder found, no logs yet" : "not set yet — choose it below"; st.className = "st " + (ok ? "ok" : "bad"); }
   if (dir) dir.textContent = data.journalDir || "";
   fillWizardQuestions(data);
   // A Linux setup card already up steps aside and comes back when this one closes.
@@ -60,7 +62,7 @@ function renderWzLan(la) {
       ? "on after a restart"
       : "off after a restart"
     : la.active
-      ? "on: the links are under Network"
+      ? "on: the links are in Settings, under Network settings"
       : "off: this PC only";
 }
 /** @param {any} data  the server's /api/status answer */
@@ -113,7 +115,7 @@ export function start() {
   if (wzDone) wzDone.addEventListener("click", function () { writeBoolLs(LS_WIZARD, true); closeWizard(); });
   if (wzSetJournal) wzSetJournal.addEventListener("click", function () { closeWizard(); if (btnOptions) btnOptions.click(); });
   if (wzOpenHud) wzOpenHud.addEventListener("click", function () {
-    void pickOverlay("/distance-overlay.html", HUD_W, 330).then(function () {
+    void pickOverlay("distance", true).then(function () {
       var s = document.getElementById("wzHud");
       if (s) { s.textContent = "opened — look at the top right of your screen"; s.className = "st ok"; }
     });

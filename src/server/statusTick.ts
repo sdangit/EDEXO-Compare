@@ -7,6 +7,7 @@ import path from "node:path";
 import { readFileSync } from "node:fs";
 import { platformFeatures } from "./platformFeatures.js";
 import type { ExoLiveDTO } from "../shared/types.js";
+import { inRhino } from "../shared/shipDamage.js";
 import type { GameStateStore } from "./gameState.js";
 import type { createJournalSideFiles } from "./journalSideFiles.js";
 import { parseStatusJson, statusDestination, statusFootFix, statusFuel } from "./footTravelStatus.js";
@@ -24,6 +25,10 @@ export type StatusTickDeps = {
   broadcastExoLive: (live: ExoLiveDTO) => void;
   buildExoLive: () => ExoLiveDTO;
   push: () => void;
+  /** What the game has in front (Status.json `GuiFocus`), on every change: 0 the view ahead, else a panel, a map, a menu. */
+  onGuiFocus?: (focus: number) => void;
+  /** The commander got into a Rhino (true) or out of it: the cockpit HUD is larger in there. */
+  onRhino?: (inside: boolean) => void;
   readStatus?: (file: string) => string;
 };
 
@@ -33,16 +38,14 @@ export function createStatusTick(d: StatusTickDeps): () => void {
   const readStatus = d.readStatus ?? ((file: string) => readFileSync(file, "utf8"));
   let lastJumpKey: string | null = null;
   /*
-    While a sample run or the foot odometer is on, what the snapshot shows of it: the radar's frame and the metres
-    walked (HUD review 2026-12-10, plan-1.4.6 §88a item 1). Every tick used to push, and the 250 ms window made that four
-    full snapshot builds a second for the whole time on a body, while Status.json changes about once in two seconds:
-    nine in ten of those frames went out identical and were dropped. Now only a change pushes. A time-driven change
-    (the celebration's countdown, its end) shows in the radar's frame, which is built on every tick.
+    While a sample run is on, what the snapshot shows of it: the radar's frame. Every tick used to push, and the 250 ms
+    window made that four full snapshot builds a second for the whole time on a body, while Status.json changes about
+    once in two seconds: nine in ten of those frames went out identical and were dropped. Now only a change pushes. A
+    time-driven change (the celebration's countdown, its end) shows in the radar's frame, which is built on every tick.
   */
   let lastTrackKey: string | null = null;
-  const trackChangedNow = (live: ExoLiveDTO | null, footHud: boolean): boolean => {
-    const on = footHud || !!store.exoOrganicTracker;
-    const key = on ? `${JSON.stringify(live)}|${footHud ? Math.round(store.footTravelDistanceMeters * 10) : ""}` : null;
+  const trackChangedNow = (live: ExoLiveDTO | null): boolean => {
+    const key = store.exoOrganicTracker ? JSON.stringify(live) : null;
     if (key === lastTrackKey) return false;
     lastTrackKey = key;
     return key !== null;
@@ -80,8 +83,27 @@ export function createStatusTick(d: StatusTickDeps): () => void {
     lastJumpKey = key;
     return true;
   };
+  // Not in the file (on foot, in the main menu) counts as the view ahead.
+  let guiFocus = 0;
+  const guiFocusIs = (v: unknown): void => {
+    const now = typeof v === "number" && Number.isFinite(v) ? v : 0;
+    if (now === guiFocus) return;
+    guiFocus = now;
+    d.onGuiFocus?.(now);
+  };
+  let rhino = false;
+  const rhinoIs = (now: boolean): void => {
+    if (now === rhino) return;
+    rhino = now;
+    d.onRhino?.(now);
+  };
   return () => {
-    if (d.gameIsAnotherCommander()) return;
+    if (d.gameIsAnotherCommander()) {
+      rhinoIs(false);
+      return guiFocusIs(0);
+    }
+    // The journal's word, kept by the store; looked at here because this tick runs anyway.
+    rhinoIs(inRhino(store.shipDamage));
     const navChanged = d.applyNavRoute(d.readLiveNavRouteWaypoints());
     const jumpChanged = jumpChangedNow();
     const statusPath = path.join(d.getJournalDir(), "Status.json");
@@ -96,6 +118,7 @@ export function createStatusTick(d: StatusTickDeps): () => void {
         blanked the radar and re-armed the sample cue.
       */
       if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") return;
+      guiFocusIs(0);
       const jumpGone = store.hyperspaceJump != null;
       store.hyperspaceJump = null;
       const hadFix = store.exoOrganicLastFix != null;
@@ -103,10 +126,9 @@ export function createStatusTick(d: StatusTickDeps): () => void {
       const hadDest = store.statusDestination != null;
       store.statusDestination = null;
       const fuelGone = store.applyLiveShipFuel(null, null);
-      const footHudEmpty = store.footTravelOdometerEnabled && store.footTravelOdometerTracking;
       // The file gone (the game closed): the radar loses its fix once, which is news; every tick after it is not.
       if (hud && hadFix) d.broadcastExoLive(d.buildExoLive());
-      if ((hadFix && (footHudEmpty || store.exoOrganicTracker)) || fuelGone || navChanged || hadDest || jumpChanged || jumpGone) push();
+      if ((hadFix && store.exoOrganicTracker) || fuelGone || navChanged || hadDest || jumpChanged || jumpGone) push();
       return;
     }
     /*
@@ -121,11 +143,12 @@ export function createStatusTick(d: StatusTickDeps): () => void {
     */
     const status = parseStatusJson(raw);
     if (!status) return;
+    guiFocusIs((status as Record<string, unknown>).GuiFocus);
     const flagsRaw = (status as Record<string, unknown>).Flags;
     const jumpEnded = jumpEndedNow(typeof flagsRaw === "number" && Number.isFinite(flagsRaw) ? flagsRaw : null, Date.now());
     const read = statusFootFix(status);
     const fix = read.kind === "fix" ? read.fix : null;
-    // The odometer's sample, the nose's pitch from the flight path, and the radar's fix (null: off the surface).
+    // The nose's pitch from the flight path, and the radar's fix (null: off the surface).
     applyLiveFix(store, fix);
     // The targeted body: the HUD's candidate list, and a one-shot jump to its Body tab. Pushed
     // only when it actually changes — see `applyStatusDestination`.
@@ -149,11 +172,10 @@ export function createStatusTick(d: StatusTickDeps): () => void {
       state frames, which no longer carry the radar (wsChannels.ts). Both builders return nothing without a surface
       position, so in space this is a null frame, sent once.
     */
-    const footHud = store.footTravelOdometerEnabled && store.footTravelOdometerTracking;
-    // On macOS only active tracking needs the frame to detect changes in the main app.
-    const live = hud || footHud || store.exoOrganicTracker ? d.buildExoLive() : null;
+    const live = hud || store.exoOrganicTracker ? d.buildExoLive() : null;
     if (hud && live) d.broadcastExoLive(live);
-    const trackChanged = trackChangedNow(live, footHud);
+
+    const trackChanged = trackChangedNow(live);
     if (trackChanged || fuelChanged || navChanged || destChanged || jumpChanged || jumpEnded) push();
   };
 }

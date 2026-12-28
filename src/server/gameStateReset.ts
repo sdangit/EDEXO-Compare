@@ -1,10 +1,7 @@
 /*
-  The store's resets: the exobiology tracking, and everything the journal put there (gameState.ts), as functions over
-  the store (1.4.4 class refactor: moved out of GameStateStore unchanged, in the same order; the class keeps one-line
-  methods that call these).
+  Emptying the store of everything the journal put there (gameState.ts), as a function over the store; the class keeps
+  a one-line method that calls it.
 */
-import { getProjectRoot } from "./paths.js";
-import { clearPersistedOrganicSampleSession } from "./organicSampleSessionFile.js";
 import { emptyFsdFuel } from "../shared/fsdFuel.js";
 import { newFsdWear } from "../shared/fsdWear.js";
 import { newOwnAssets } from "../shared/ownAssets.js";
@@ -15,44 +12,66 @@ import { emptyJumpRange } from "../shared/jumpRange.js";
 import { CACHED_MAPS, CACHED_SETS } from "./gameStatePayload.js";
 import type { GameStateStore } from "./gameState.js";
 
-/** Clear journal-derived exobiology: scan progress, pending sell value, first-footfall flags. Does not re-read the journal. */
-export function resetExobiologyTracking(s: GameStateStore): void {
-  s.organicAnalyseByKey.clear();
-  s.pendingOrganicSales = [];
-  s.firstFootfallBodies.clear();
-  s.codexLoggedSpecies.clear();
-  s.codexRegionLogged.clear();
-  s.codexMapLogged.clear();
-  s.codexSightings.clear();
-  s.achievementDone.clear();
-  s.codexRegionBySystem.clear();
-  s.greenCodexBodies.clear();
-  s.greenCodexMatcher.clear();
-  s.k10Systems.clear();
-  s.nspSeen.clear();
-  s.landingMinutesSamples.length = 0;
-  s.samplingMinutesSamples.length = 0;
-  s.scExitAt = null;
-  s.organicRunStartedAt.clear();
-  s.bodyDetailedFootfallState.clear();
-  s.bodyFootfallFlag.clear();
-  s.bodyMappedFlag.clear();
-  s.exoOrganicTracker = null;
-  s.exoOrganicLastFix = null;
-  clearPersistedOrganicSampleSession(getProjectRoot());
-  s.resetFootTravelRuntime();
+/**
+ * What {@link resetAll} empties that is about this very moment and in no journal copy: the live files' word (the tank, the
+ * route), the scans EDSM gave, the sample under way, what the screens have open. A new journal means a new session and
+ * starts without them; when only the history is exchanged under the running app ({@link keepLive}) they stay.
+ */
+const LIVE = [
+  "edsmExplorationByKey",
+  "viewingSystemAddress",
+  "scExitAt",
+  "pendingUiAutoSelectBodyKey",
+  "pendingUiAutoSelectByHand",
+  "uiSelectedBodyKey",
+  "uiBodyOrder",
+  "targetLeads",
+  "jetConeBoost",
+  "liveStatusFuelMainT",
+  "liveStatusFuelReserveT",
+  "lastFuelMainT",
+  "lastFuelAt",
+  "lastLiveShipFuelPushKey",
+  "liveNavRoute",
+  "liveNavRouteFile",
+  "liveNavRouteFileAtMs",
+  "rejectedNavRouteKey",
+  "lastLiveNavRoutePushKey",
+  "hyperspaceJump",
+  "footSessionBodyKey",
+  "exoOrganicTracker",
+  "exoOrganicLastFix",
+] as const satisfies readonly (keyof GameStateStore)[];
+
+/** The live fields as they are now; the function returned puts them back. */
+export function keepLive(s: GameStateStore): () => void {
+  const store = s as unknown as Record<string, unknown>;
+  const kept = LIVE.map((k) => [k, store[k] instanceof Map ? new Map(store[k]) : store[k]] as const);
+  return () => {
+    for (const [k, v] of kept) {
+      const here = store[k];
+      if (here instanceof Map && v instanceof Map) {
+        here.clear();
+        for (const [a, b] of v) here.set(a, b);
+      } else store[k] = v;
+    }
+  };
 }
 
 /**
  * Journal file rolled or full re-parse — clears commander session context.
- * `includeBacteriumInSearch`, `includeExplorationScanDataInDataValue`, exo map tier thresholds, and
+ * `exoFilter`, `includeExplorationScanDataInDataValue`, exo map tier thresholds, and
  * DSS physical slack percents are user prefs and are intentionally preserved.
  */
 export function resetAll(s: GameStateStore): void {
+  s.timesEmptied += 1;
+  s.organicLocksRevision += 1;
   // The journal Maps and Sets the cache carries, from its one table (gameStatePayload.ts CACHED_MAPS / CACHED_SETS).
   for (const k of CACHED_MAPS) s[k].clear();
   for (const k of CACHED_SETS) s[k].clear();
-  s.bodyKeysBySystem = null;
+  s.bodies.clear();
+  s.soldExplorationScans.clear();
+  s.soldScanLists.clear();
   s.confirmedVariantsRevision += 1;
   s.explorationScansRevision += 1;
   s.edsmExplorationByKey.clear();
@@ -66,6 +85,7 @@ export function resetAll(s: GameStateStore): void {
   s.systemStarClass.clear();
   s.targetedSystems.clear();
   s.visitedSystemNames = null;
+  s.visitedAddressByName = null;
   s.lastEventIso = null;
   s.aboard = null;
   s.greenCodexMatcher.clear();
@@ -82,7 +102,10 @@ export function resetAll(s: GameStateStore): void {
   s.orbitParentRevision += 1;
   s.footJournalContextBuffer.length = 0;
   s.pendingUiAutoSelectBodyKey = null;
+  s.pendingUiAutoSelectByHand = false;
   s.uiSelectedBodyKey = null;
+  s.uiBodyOrder = [];
+  s.targetLeads = false;
   s.overlayTouchdownBodyKey = null;
   s.currentBodyKey = null;
   s.shipFlight = "unknown";
@@ -92,6 +115,9 @@ export function resetAll(s: GameStateStore): void {
   s.systemPositions.clear();
   s.remainingJumpsInRoute = null;
   s.loadoutMaxJumpRangeLy = null;
+  s.loadoutShipType = null;
+  s.loadoutShipName = null;
+  s.loadoutCargoCapacityT = null;
   s.loadoutFuelMainCapacityT = null;
   s.loadoutFuelReserveCapacityT = null;
   s.lastFsdJumpFuelUsedT = null;
@@ -117,7 +143,7 @@ export function resetAll(s: GameStateStore): void {
   s.fsdTarget = null;
   s.lastJumpTarget = null;
   s.hyperspaceJump = null;
-  s.resetFootTravelRuntime();
+  s.footSessionBodyKey = null;
   s.exoOrganicTracker = null;
   s.exoOrganicLastFix = null;
 }

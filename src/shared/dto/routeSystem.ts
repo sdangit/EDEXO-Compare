@@ -3,6 +3,9 @@
  * valued the way the app values the system the ship is in. Values at 1×: other commanders reported the system, so
  * no first-discovery, first-mapped or first-footfall bonus.
  */
+import type { ScanPace, ScanWorkModel } from "../scanRouteTime.js";
+import type { MapBeltDTO } from "./systemMap.js";
+
 export interface RouteSystemBodyDTO {
   name: string;
   /** The Notable card's tag ("Earth-like", "HMC - Terraformable"), or null for a bio-only body. */
@@ -18,6 +21,25 @@ export interface RouteSystemBodyDTO {
   /** CODEX ×N: the likeliest species of each genus not yet in the commander's codex here; of them, firsts (shared/codexCount.ts). */
   codexNew: number;
   codexFirst: number;
+}
+
+/** What a system holds, counted from its scanned bodies (server/systemContents.ts). */
+export interface SystemContentsDTO {
+  /** By the journal's StarType, the arrival star's first. */
+  stars: { type: string; n: number }[];
+  /** By the journal's PlanetClass (moons with them), the most frequent first. */
+  planets: { type: string; n: number }[];
+  landable: number;
+  /** Of the landable ones, those with an atmosphere. */
+  landableAtmosphere: number;
+  terraformable: number;
+  /** Bodies with rings (a star's own too, not its belts). */
+  ringed: number;
+  volcanic: number;
+  /** Asteroid clusters of its belts. */
+  clusters: number;
+  /** The farthest body from the arrival star, light-seconds. */
+  farthestLs: number;
 }
 
 export interface RouteSystemValuesDTO {
@@ -46,7 +68,16 @@ export interface RouteSystemValuesDTO {
   codexFirst: number;
   /** Notable planets and bodies with biology, most valuable first. */
   bodies: RouteSystemBodyDTO[];
+  /** What it holds, by type; absent without a scanned body. */
+  contents?: SystemContentsDTO;
   fetchedAt: string | null;
+}
+
+/** An asteroid belt whose edges its star's scan gave, for the scan view. */
+export interface ScanRouteBeltDTO extends MapBeltDTO {
+  /** Its inner and outer edge from the star: true (ls), and on the compact view's scale. */
+  ls: [inner: number, outer: number];
+  view: [inner: number, outer: number];
 }
 
 /** One body of the scan view (plan 1.3.3 R-4). Positions in light-seconds from the system's root, at `atMs`. */
@@ -74,11 +105,18 @@ export interface ScanRouteBodyDTO {
   moon: boolean;
   orbitLs: number | null;
   radiusKm: number | null;
-  /** Planets: journal SurfaceTemperature (K) and MassEM, for the gas giant look (shared/gasGiantLook.ts). */
+  /** Journal SurfaceTemperature (K): the gas giant look (shared/gasGiantLook.ts) and the star's (client/starLook.ts). */
   tempK?: number | null;
+  /** Stars: age (millions of years) and one turn (seconds, negative: backwards), for their look; their belts. */
+  ageMy?: number;
+  rotationS?: number;
+  belts?: ScanRouteBeltDTO[];
   /** The temperature is EDSM's (whole kelvin): no default green from it. */
   edsmTemp?: boolean;
+  /** Planets: MassEM, for the gas giant look. */
   massEM?: number | null;
+  /** Gas giants: the seven cloud colours read from the game, as SystemMapBodyDetailDTO has them. */
+  giantColours?: [r: number, g: number, b: number][] | null;
   fssCr: number;
   /** Mapped value (planets), at the rate this commander would get. */
   dssCr: number | null;
@@ -96,6 +134,10 @@ export interface ScanRouteBodyDTO {
   codexFirst: number;
   /** Known only from EDSM / Spansh: others discovered it, the commander has not scanned it (plan 1.3.4 S-1). */
   others: boolean;
+  /** Its planetary system by name ("AB 1" for "AB 1 c"; shared/scanRouteTime.ts planetarySystemOf): the list's groups. */
+  group: string;
+  /** Biological signals not sampled yet (the signals less the species analysed); null when unknown. */
+  speciesLeft?: number | null;
 }
 
 /** The ship's flight state from the journal's events (shipInSystem.ts). */
@@ -176,9 +218,28 @@ export interface ScanRouteDTO {
   bodies: ScanRouteBodyDTO[];
   /** Body ids in the order to fly them, and the whole way (ls). */
   route: { order: number[]; totalLs: number };
+  /** Bodies that would be stops and were skipped on the screen: left out of the route, its minutes and its values. */
+  skipped?: number[];
   /** Bodies known here, the honk's count when known, and the difference. */
   bodyCount: { known: number; total: number | null; missing: number };
   /** The route's values: mapping the DSS targets, sampling the bio ones. */
   routeDssCr: number;
   routeBioCr: number;
+  /** How long the route takes (shared/scanRouteTime.ts); absent where nothing was asked for it. */
+  time?: ScanRouteTimeDTO;
+}
+
+/** The route's minutes: per stop (in `route.order`), the travel to it and the work there, the totals, the model, the pace. */
+export interface ScanRouteTimeDTO {
+  legS: number[];
+  workS: number[];
+  travelS: number;
+  workTotalS: number;
+  totalS: number;
+  /** The work times used and how many of his own measurements each rests on (0: the default). */
+  model: ScanWorkModel;
+  /** His pace in this system so far against the model (two finished legs at least); null before. */
+  pace: ScanPace | null;
+  /** Bodies finished in this system since arriving (mapped, or a species analysed): the current system only, else null. */
+  doneHere?: number | null;
 }

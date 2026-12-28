@@ -19,7 +19,6 @@ import { runDemotionPasses } from "./demotionPasses.js";
 export { speciesMatchesExcludingTempPressure, type CriteriaMatchResult } from "./matchSpeciesGates.js";
 import { speciesMatchesCriteria } from "./matchSpeciesCriteria.js";
 export { speciesMatchesCriteria };
-export { REQUIRED_GAS_MIN_SHARE_PCT } from "../shared/atmosphereGasShare.js";
 export { PRESENCE_BRANCH_FIELDS } from "../shared/presenceBranches.js";
 export { gameGravityLimitG, gameTemperatureCeilingK } from "../shared/gameLimits.js";
 export { describeTempBand, NUMERIC_GATE_TOLERANCE, resolvePlanetTemperatureBand } from "./matchSpeciesBands.js";
@@ -29,7 +28,6 @@ export {
   demoteFailedHostStarGates,
   demoteFailedSystemBodyGates,
   weighOutsideStarlight,
-  OBSERVED_TEMP_TOLERANCE_K,
   demoteRegionallyRareSiblings,
 } from "./demotionPasses.js";
 
@@ -42,7 +40,7 @@ function injectOrganicLockConfirmedSpecies(
 ): { matches: Omit<SpeciesMatch, "photoUrl" | "photoNote" | "priceCredits">[]; injected: boolean } {
   // The body's own finds only: a sibling moon's species are a hint (its genus is merged into this
   // body's genus hints), and injected here they said "ScanOrganic on this body" about a moon nobody
-  // had landed on (Skaude EX-A d1-228 5 c, 2026-10-03).
+  // had landed on.
   const wantIds = collectOwnOrganicLockSpeciesIds(organicGenusLocks, db);
   if (!wantIds.length) return { matches, injected: false };
   const have = new Set(matches.map((m) => m.entry.id));
@@ -84,7 +82,6 @@ export function shownSpeciesMatches<T extends { unlikely?: boolean }>(matches: T
 export interface MatchDatabaseRun {
   matches: Omit<SpeciesMatch, "photoUrl" | "photoNote" | "priceCredits">[];
   genusFilterActive: boolean;
-  dssGenusNarrowing: boolean;
   estimatedSurfaceTempK: EstimatedSurfaceTempBand | null;
   approximateMatchingUsed: boolean;
 }
@@ -96,7 +93,6 @@ export function matchDatabaseToScan(
   genusEvidence: GenusEvidence | null,
   organicGenusLocks: OrganicGenusLock[] | null | undefined,
   options?: {
-    includeBacterium?: boolean;
     matchContext?: SpeciesMatchContext | null;
     /** Phase 7 point catalogues. Absent means the spatial gates simply do not run. */
     spatialCatalogue?: SpatialCatalogue | null;
@@ -109,21 +105,18 @@ export function matchDatabaseToScan(
      * {@link restoreDemotionsBelowSignalCount}.
      */
     biologicalSignals?: number | null;
-    /** True when `biologicalSignals` is a stand-in (an AutoScan-only body), not the game's count. */
-    signalCountAssumed?: boolean;
   },
 ): MatchDatabaseRun {
   const genusHints = filteringGenera(genusEvidence);
-  const includeBacterium = options?.includeBacterium === true;
   const matchContext = options?.matchContext ?? null;
-  const species = includeBacterium ? db.species : db.species.filter((e) => !isBacteriumSpeciesEntry(e));
+  const species = db.species;
 
   let narrowed = filterByGenusHints(species, genusHints);
   /**
    * When DSS lists Bacterium (or bacterial codex hints), optionally keep bacterium rows alongside
    * other DSS genera. If DSS does not mention bacterium, do not re-inject it here — genus filter stands.
    */
-  if (includeBacterium && dssHintsIncludeBacterium(genusHints)) {
+  if (dssHintsIncludeBacterium(genusHints)) {
     const bacteriumRows = species.filter(isBacteriumSpeciesEntry);
     const seen = new Set(narrowed.map((e) => e.id));
     for (const e of bacteriumRows) {
@@ -147,7 +140,6 @@ export function matchDatabaseToScan(
     if (e.criteria?.outsideSignalCount && !narrowed.some((x) => x.id === e.id)) narrowed.push(e);
   }
   const genusFilterActive = !!(genusHints && genusHints.length);
-  const dssGenusNarrowing = genusFilterActive;
   /*
     DSS-only rows (the Thargoid entries, owner 2026-10-04): never predicted from the body. Only a DSS
     naming their genus lists them, then without any test of the body; a logged one comes back below
@@ -205,7 +197,6 @@ export function matchDatabaseToScan(
     matchContext,
     spatialCatalogue: options?.spatialCatalogue ?? null,
     biologicalSignals: options?.biologicalSignals ?? null,
-    signalCountAssumed: options?.signalCountAssumed === true,
     dssNamed: (e) => genusFilterActive && filterByGenusHints([e], genusHints).length > 0,
     restoreGenera: genusFilterActive ? new Set(narrowed.map((e) => e.genusDataDir)) : null,
     restore: true,
@@ -220,7 +211,6 @@ export function matchDatabaseToScan(
     return {
       matches,
       genusFilterActive,
-      dssGenusNarrowing,
       estimatedSurfaceTempK,
       // A demoted row is a real candidate with a named reason, not a distance guess, so it does not
       // put the whole panel into "approximate" mode.
@@ -245,7 +235,6 @@ export function matchDatabaseToScan(
   return {
     matches,
     genusFilterActive,
-    dssGenusNarrowing,
     estimatedSurfaceTempK,
     approximateMatchingUsed: matches.length > 0,
   };

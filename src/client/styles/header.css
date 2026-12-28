@@ -167,16 +167,7 @@
   justify-content: center;
 }
 
-/* Card titles: DATA VALUE, D-SCAN, ROUTE — same face as Data value label */
-.header-data-value-row .header-metric-card-label {
-  font-size: var(--header-card-label-size) !important;
-  font-weight: 800 !important;
-  letter-spacing: 0.08em !important;
-  text-transform: uppercase !important;
-}
-
 /* Values: credits line, system name, body counts, route jumps — same face as Data value amount */
-.header-data-value-row .header-metric-card-value,
 .header-data-value-row .d-scan-card__nums {
   font-size: var(--header-card-value-size) !important;
   font-weight: 700 !important;
@@ -184,20 +175,9 @@
 
 .header-data-value-row .d-scan-card__sys,
 .header-data-value-row .d-scan-card__sep,
-.header-data-value-row .d-scan-card__suffix,
-.header-data-value-row .d-scan-card__placeholder-text {
+.header-data-value-row .d-scan-card__suffix {
   font-size: var(--header-card-value-size) !important;
   font-weight: 700 !important;
-}
-
-.header-data-value-row .header-route-line {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: center;
-  gap: 0.15rem 0.35rem;
-  font-size: inherit;
-  font-weight: inherit;
 }
 
 .header-data-value-row .header-route-num {
@@ -238,13 +218,6 @@
 .header-route-mini.d-scan-card.header-next-boxel {
   flex: 0 1 auto;
   max-width: 100%;
-}
-.header-next-boxel .header-route-line {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .d-scan-card--route {
@@ -388,10 +361,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.header-route-line--compact {
-  line-height: 1.25;
-}
-
 /** Thin strip: blue = fraction of *remaining* jumps coverable on tank; red = rest of plotted route (hover for numbers). */
 .header-route-bar-track {
   width: 100%;
@@ -437,16 +406,6 @@
   font-weight: inherit;
   letter-spacing: inherit;
   line-height: inherit;
-}
-
-.header-route-line {
-  display: block;
-  width: 100%;
-  text-align: center;
-  font-weight: 700;
-  font-size: inherit;
-  letter-spacing: 0.03em;
-  line-height: 1.35;
 }
 
 .header-route-num {
@@ -535,33 +494,6 @@
   border-bottom: 1px solid var(--accent-a15);
 }
 
-/*
-  Notify me's sections (owner, 2026-10-13: "collapsable per title"): folds inside the panel, lighter than a panel of
-  their own — no box, a hairline between them, the title a step smaller.
-*/
-.options-notify-section.fold.panel {
-  margin: 0;
-  padding: 0.15rem 0;
-  border: 0;
-  border-top: 1px solid var(--accent-a12);
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-}
-.options-notify-section.fold.panel:first-of-type {
-  border-top: 0;
-}
-.options-notify-section .fold-title {
-  font-size: var(--fs-md);
-  /* A long title ("EDDN watch: other commanders' finds") wraps on a phone instead of pushing the row, and the
-     panel with it, wider than the screen. It never shrinks (any shrink at all would wrap it with room to spare),
-     the summary beside it gives way; it is only capped at its row's width less the chevron. */
-  white-space: normal;
-  max-width: calc(100% - 7px - 0.6rem);
-}
-.options-notify-section .fold-inner {
-  padding-left: 0.9rem;
-}
 .options-inline-num {
   width: 4.2em;
 }
@@ -582,52 +514,11 @@
   gap: var(--s-4);
 }
 
-/* Options › Look › Motion: one switch per effect (owner 2026-11-05). */
-.options-motion-fx {
-  display: grid;
-  gap: 0.25rem;
-  margin: 0 0 0.5rem;
-}
-.options-motion-fx__row {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.options-oneline-label {
-  font-weight: 600;
-  color: var(--muted);
-  font-size: var(--fs-md);
-}
-
-.options-oneline-value {
-  font-size: var(--fs-lg);
-  color: var(--text);
-}
-
 /* The buttons on these rows sit beside text, so they take the row's height rather
    than a form control's. */
 .options-oneline .btn {
   padding: 0.15rem 0.5rem;
   font-size: var(--fs-sm);
-}
-
-/* Title, one line of lead, then the two bars — see "Body on system map marking". */
-.options-tier-group .options-tier-lead {
-  margin: 0 0 0.75rem;
-  font-size: var(--fs-sm);
-  line-height: 1.45;
-}
-
-.options-last-event {
-  margin: 0 0 0.45rem;
-  font-size: var(--fs-md);
-}
-
-.options-last-event-label {
-  font-weight: 600;
-  color: var(--muted);
 }
 
 .options-journal-line {
@@ -675,26 +566,7 @@
   margin-top: 0.75rem;
 }
 
-/* About this install (F-1.6): the diagnostics fold at the bottom of Options. */
-.options-about > summary {
-  cursor: pointer;
-  font-weight: 600;
-  color: var(--muted);
-  font-size: var(--fs-md);
-}
-
-.options-about[open] > summary {
-  margin-bottom: 0.5rem;
-}
-
-.options-diagnostics {
-  margin: 0.6rem 0;
-}
-
-.options-diagnostics-hint {
-  font-size: var(--fs-sm);
-}
-
+/* Copy diagnostics: the text, to read and to copy by hand. */
 .options-diagnostics-text {
   display: block;
   width: 100%;
@@ -703,12 +575,6 @@
   font-size: var(--fs-sm);
   white-space: pre;
   resize: vertical;
-}
-
-.options-reset-exo {
-  width: 100%;
-  margin-top: 1.25rem;
-  padding: 0.5rem 0.75rem;
 }
 
 /* Data value window: the Pranav Antal toggle under the three totals (owner, 2026-10-03). */
@@ -731,27 +597,7 @@
   padding-left: 1.4rem;
 }
 
-/* Options in groups (owner, 2026-10-04): a quiet heading per kind of setting, explained on hover. */
-.options-group-head {
-  margin: 1.1rem 0 0.35rem;
-  padding-bottom: 0.2rem;
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--accent);
-  border-bottom: 1px solid var(--accent-a22);
-  cursor: help;
-}
-.options-group-head:first-of-type {
-  margin-top: 0.2rem;
-}
-/* With every panel folded the dialog would shrink to its narrowest title: hold the width it had open. */
-.modal-panel.options-modal {
-  width: min(640px, 100%);
-}
-
-/* Options › Research, the owner's exe only (options/OwnerToolsPanel.tsx). */
+/* Options › Developer › Research, the owner's exe only (options/OwnerToolsPanel.tsx). */
 .owner-table {
   /* Wider than a narrow Options window: it scrolls sideways rather than spill out. */
   display: block;
@@ -785,10 +631,6 @@
   letter-spacing: 0.06em;
   color: var(--text-dim);
 }
-.owner-table tr.owner-here th[scope="row"] {
-  color: var(--accent);
-  font-weight: 600;
-}
 .owner-legend {
   margin: 0.4rem 0;
   padding-left: 1.1rem;
@@ -799,7 +641,7 @@
   font-size: var(--fs-xs);
 }
 
-/* Options › Download / update data (options/DataDownloadsPanel.tsx). */
+/* Download / update data (options/DataDownloadsPanel.tsx). */
 /* The app's .modal-panel caps panels at 640 px: this one holds a five-column table. */
 .modal-panel.modal-panel--data-dl {
   width: min(1100px, 97vw);
@@ -881,39 +723,6 @@
   .data-dl-table th[scope="row"] {
     grid-column: 1 / -1;
   }
-}
-
-/* The owner's photo targets on the main screen (OwnerPhotoBanner.tsx), his exe only. */
-.owner-photo-banner {
-  margin: 0.4rem 0;
-  padding: 0.4rem 0.6rem;
-  border: 1px solid var(--accent);
-  border-left-width: 4px;
-  background: var(--accent-a12, rgba(255, 140, 0, 0.12));
-  font-size: var(--fs-sm, 13px);
-}
-.owner-photo-banner__head {
-  display: block;
-  font-weight: 700;
-  color: var(--accent);
-  letter-spacing: 0.04em;
-}
-.owner-photo-banner__list {
-  margin: 0.2rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-.owner-photo-banner__list li {
-  padding: 0.1rem 0;
-}
-.owner-photo-banner__done {
-  margin-left: 0.3rem;
-  padding: 0 0.4rem;
-  font-size: var(--fs-2xs);
-  border: 1px solid var(--accent-a22);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
 }
 
 /*

@@ -38,7 +38,9 @@ const {
 } = require("./hudWindows.cjs");
 const { createTrayControl } = require("./tray.cjs");
 const { createAimWindow } = require("./aimWindow.cjs");
+const { createHudCockpit, sectionOrderOf } = require("./hudCockpit.cjs");
 const { createKeybinds } = require("./keybinds.cjs");
+const { createScreenshots, registerScreenshotsIpc, sendShotToLauncher } = require("./screenshots.cjs");
 const { createTabWindows } = require("./tabWindows.cjs");
 const updater = require("./updater.cjs");
 const { watchForegroundOffMain, isGameOrOwn, isGame, nativeWatcherPath } = require("./foregroundWatch.cjs");
@@ -140,7 +142,7 @@ let carryingSettings = false;
  */
 /** @type {Record<string, (arg: any) => unknown>} */
 let hudBridge = {};
-let footOverlayIpcRegistered = false;
+let windowIpcRegistered = false;
 
 /** The screen marker (aimWindow.cjs), created below the HUDs it follows; null until then. */
 /** @type {ReturnType<typeof createAimWindow> | null} */
@@ -152,6 +154,7 @@ const huds = createHudWindows({
   getRuntime: () => runtime,
   getDiag: () => diag,
   preloadPath: path.join(__dirname, "preload.cjs"),
+  getShortcut: () => keybinds.bindFor("hudToggle"),
   // One renderer process for all the HUD panel windows (hudHost.cjs).
   shareRenderer: true,
   guardWindow: (win) => guardWindowNavigation(win, ownBase, shell),
@@ -177,6 +180,23 @@ const huds = createHudWindows({
       }
     }
   },
+});
+
+/*
+  The HUD in the cockpit (hudCockpit.cjs): EDEXO's HUD page drawn off screen for the game's edexo_hud.dll,
+  only while that DLL's settings ask for it. Started with the HUD windows (below), once the app and the server run.
+*/
+const cockpit = createHudCockpit({
+  electron: { BrowserWindow, app },
+  getBaseUrl: () => (runtime ? runtime.getLocalBaseUrl() : null),
+  getPathnames: () => {
+    const open = huds.paths();
+    if (open.length) return open;
+    const l = /** @type {{ lastOpen?: { pathname: string }[] }} */ (huds.layout());
+    return Array.isArray(l.lastOpen) ? l.lastOpen.map((o) => o.pathname) : [];
+  },
+  getOrder: () => sectionOrderOf(/** @type {{ order?: unknown }} */ (huds.layout()).order),
+  log: (m) => huds.log(m),
 });
 
 aim = createAimWindow({
@@ -236,6 +256,26 @@ ipcMain.on("edexo:ui-ack", (_e, r) => {
 });
 
 /*
+  Screenshots (plan-1.4.8 item 14; electron/screenshots.cjs): the "Take a screenshot" bind presses the game's own
+  screenshot key, and the BMP it writes goes to the launcher to be converted. Made at the first use (app.getPath).
+*/
+/** @type {ReturnType<typeof createScreenshots> | null} */
+let screenshots = null;
+function shots() {
+  screenshots ??= createScreenshots({
+    picturesDir: app.getPath("pictures"),
+    resourcesPath: process.resourcesPath,
+    send: sendShotToLauncher(() => mainWindow),
+    // What went wrong (no helper, no folder, no shot), shown in the launcher's Screenshots line.
+    note: (text) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("edexo:screenshot-note", text);
+    },
+    log: (what) => console.log(`[edexo-compare] ${what}`),
+  });
+  return screenshots;
+}
+
+/*
   Key binds (owner, 2026-10-02): the HUD toggle and previous / next body tab, set in the launcher
   (electron/keybinds.cjs). The body keys go through the server to every app page.
 */
@@ -268,6 +308,7 @@ const keybinds = createKeybinds({
     },
     boxelPrev: () => void runtime?.boxelStep?.(-1)?.catch?.(() => {}),
     boxelNext: () => void runtime?.boxelStep?.(1)?.catch?.(() => {}),
+    screenshot: () => shots().take(),
   },
 });
 
@@ -306,7 +347,6 @@ const tabWindows = createTabWindows({
   },
   trackWindowState,
   enableZoom,
-  onExternalLink: (url) => void shell.openExternal(url),
   // appWindows is made just below; a detached window only opens after both exist.
   attachLinks: (win) => appWindows.attachLinks(win),
 });
@@ -403,9 +443,9 @@ function setCloseToTray(on) {
  * The launcher's and the HUD pages' requests (launcherIpc.cjs), registered once.
  * @param {import("electron").NativeImage | null} iconForChild
  */
-function registerFootOverlayIpc(iconForChild) {
-  if (footOverlayIpcRegistered) return;
-  footOverlayIpcRegistered = true;
+function registerWindowIpc(iconForChild) {
+  if (windowIpcRegistered) return;
+  windowIpcRegistered = true;
   registerLauncherIpc(
     {
       electron: { app, dialog, ipcMain, BrowserWindow },
@@ -417,6 +457,7 @@ function registerFootOverlayIpc(iconForChild) {
       quitFlow,
       tray: { closeToTray, setCloseToTray, trayAvailability },
       closeApp: { get: closeAppChoice, set: setCloseAppChoice },
+      cockpit: { get: () => cockpit.getSettings(), set: (patch) => cockpit.setSettings(/** @type {Record<string, unknown>} */ (patch)) },
       graphics,
       gpuSafeDir,
       hotkey: {
@@ -430,6 +471,7 @@ function registerFootOverlayIpc(iconForChild) {
     },
     iconForChild,
   );
+  registerScreenshotsIpc({ ipcMain, shell, getMainWindow: () => mainWindow, screenshots: shots() });
 }
 
 /** The server child's options, kept for a restart (per-commander profiles, 1.3.1). */
@@ -448,6 +490,8 @@ function wireRuntime() {
       huds.setGameAway(!running);
     });
   }
+  if (runtime && typeof runtime.onGuiFocus === "function") runtime.onGuiFocus((focus) => cockpit.setGuiFocus(focus));
+  if (runtime && typeof runtime.onRhino === "function") runtime.onRhino((inside) => cockpit.setRhino(inside));
 }
 
 /*
@@ -745,7 +789,7 @@ async function start() {
   }
 
   huds.setChildIcon(winIcon);
-  registerFootOverlayIpc(winIcon ?? null);
+  registerWindowIpc(winIcon ?? null);
 
   /*
     Hand the HTTP layer a way into these windows.
@@ -907,6 +951,7 @@ async function start() {
       if (restored) return;
       restored = true;
       void huds.restore(winIcon);
+      cockpit.start();
     };
     launcher.webContents.once("did-finish-load", () => setTimeout(restoreHuds, 250));
     setTimeout(restoreHuds, 5000);
@@ -932,6 +977,8 @@ async function start() {
     if (quitFlow.holdExitForBackup(e)) return;
     huds.dispose();
     aim?.dispose();
+    cockpit.dispose();
+    screenshots?.dispose();
     trayControl.destroy();
     // The launcher is still the app: closing it closes the app window too, as it always quit — and every other
     // window (galaxy map, privacy page, torn-off tabs): one left open kept the app alive with no launcher and no tray,
@@ -956,7 +1003,7 @@ async function start() {
 }
 
 /*
-  Linux: run under XWayland (docs/linux-plan-28092026.md). Electron 38+ starts as a native Wayland
+  Linux: run under XWayland (linux-plan-28092026). Electron 38+ starts as a native Wayland
   client on a Wayland desktop, and Wayland lets no app place its windows or keep them above another —
   the HUD stack would pile up wherever the compositor likes, under the game. Under XWayland both work,
   and so does the global hotkey while Elite (itself an XWayland window under Proton) has focus.
@@ -1133,9 +1180,9 @@ app.whenReady().then(() => {
     for (const ses of [session.defaultSession, session.fromPartition(APP_WINDOW_PARTITION), session.fromPartition("persist:hud")]) {
       restrictPermissions(ses);
     }
-    // The screen marker's pitch reader: the game's monitor, to its own page only (aimWindow.cjs); every other ask, nothing.
     const hudSession = session.fromPartition("persist:hud");
-    hudSession.setDisplayMediaRequestHandler((req, cb) => (aim ? aim.displayMedia(req, cb) : cb({})));
+    // No page asks this way: the screen marker's gets the game's monitor by its id (aimWindow.cjs captureSource).
+    hudSession.setDisplayMediaRequestHandler((_req, cb) => cb({}));
     // The same allow-list as every session, plus video (no audio) for the marker's page alone: its screen capture.
     hudSession.setPermissionRequestHandler((wc, permission, cb, details) =>
       cb(
@@ -1225,6 +1272,8 @@ function closeForQuit() {
   }
   huds.dispose();
   aim?.dispose();
+  cockpit.dispose();
+  screenshots?.dispose();
   if (foregroundStartTimer) clearTimeout(foregroundStartTimer);
   foreground?.stop();
   trayControl.destroy();

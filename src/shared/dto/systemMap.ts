@@ -29,10 +29,6 @@ export interface SystemMapNodeDTO {
   children: SystemMapNodeDTO[];
   /** Synthetic node for journal `Parents` `{ Null: id }` (barycentre). */
   isBarycentre?: boolean;
-  /** Journal `DistanceFromArrivalLS === 0` — usual entry star. */
-  isArrivalBody?: boolean;
-  /** First discoverer not yet determined / not in journal — optional UI tint. */
-  isUnexplored?: boolean;
   /** `Scan.SemiMajorAxis` when known — sibling sort on the map. */
   semiMajorAxis?: number | null;
   /** Inferred from naming; no `Scan` / FSS row yet in merged journal. */
@@ -41,8 +37,8 @@ export interface SystemMapNodeDTO {
    * Journal classifies body as stellar (incl. YSO in a planet designation slot). Sun-column `isStar` can still be false.
    */
   journalStellar?: boolean;
-  /** Stars: belt clusters in this star's belt — the map draws the belt when there are any. */
-  beltClusters?: number;
+  /** A star's asteroid belts, inner to outer. */
+  belts?: MapBeltDTO[];
   /** Biological signal count (journal FSS / DSS, or a Spansh lookup) — the ring and its number. */
   bioSignals?: number | null;
   /** A ringed planet: the map draws its ring, as the game's map does. */
@@ -51,6 +47,18 @@ export interface SystemMapNodeDTO {
   firstFootfallX5?: boolean;
   /** The ship is at this body now (arrival body after a jump, then approach / drop / landing). */
   youAreHere?: boolean;
+}
+
+/** An asteroid belt of a star. Its class, mass (Mt) and edges (m) come with the star's scan. */
+export interface MapBeltDTO {
+  /** "A Belt" */
+  name: string;
+  /** Its clusters found so far. */
+  clusters: number;
+  cls?: MapRingDTO["cls"];
+  massMt?: number;
+  innerRadM?: number;
+  outerRadM?: number;
 }
 
 /** One planetary ring for the System map's drawing (1.4.7): its class, mass (Mt) and radii (m), from Scan.Rings. */
@@ -69,6 +77,12 @@ export interface SystemMapBodyDetailDTO {
   green?: GreenGiantVerdict;
   /** The commander's own call on this gas giant (null: none); absent when it cannot be green. */
   greenMark?: GreenGiantMark | null;
+  /**
+   * The seven cloud colours the game paints this gas giant in, lowest layer first (0-255; an outer one can pass either
+   * end by a little), read by edexo_hud.dll's gas giant scanner (server/giantScans.ts). null: not read yet; absent:
+   * not a gas giant, or the scanner has read none at all.
+   */
+  giantColours?: [r: number, g: number, b: number][] | null;
   /** Body features the commander switched on that this body has (shared/bodyFeatures.ts). */
   features?: (BodyFeatureHit | RuleHit)[];
   bodyName: string;
@@ -89,6 +103,9 @@ export interface SystemMapBodyDetailDTO {
   /** Metres (journal `Radius`); the GGG ladder's density needs it. */
   radius?: number;
   stellarMass?: number;
+  /** Stars: one turn, seconds (negative: backwards), and age, millions of years. */
+  rotationPeriod?: number;
+  ageMy?: number;
   semiMajorAxis?: number;
   surfaceTemperature?: number;
   /** The temperature is EDSM's (whole kelvin): the gas giant look draws no default green from it. */
@@ -137,16 +154,12 @@ export interface SystemMapBodyDetailDTO {
   exoPayoutRange: ExoPayoutRangeDTO | null;
   /** Journal parent body id if any. */
   parentBodyId: number | null;
-  /** All Star: ids from Parents chain (circumbinary detection). */
-  parentStarIds: number[];
   /** Naming-inference placeholder on the map (no journal scan yet). */
   isInferredPlaceholder?: boolean;
   /**
    * Journal `ScanBaryCentre` row merged for this synthetic `{ Null: n }` node — used in the map detail popup.
    */
   isMutualBarycentre?: boolean;
-  /** Bodies that directly orbit this mutual barycentre (map children). */
-  baryAffectsBodyIds?: number[];
   /**
    * Journal `ScanBaryCentre` elements (when `isMutualBarycentre`) — the barycentre's own orbit
    * around its parent, **not** the mutual orbit of its children. See `mergeBarycentreJournalLine`.
@@ -167,13 +180,6 @@ export interface SystemMapSnapshot {
   starSystem: string;
   tree: SystemMapNodeDTO[];
   detailsByBodyId: Record<string, SystemMapBodyDetailDTO>;
-  totalFss: number;
-  totalDss: number;
-  totalFssFirstDiscover: number;
-  totalDssFirstDiscover: number;
-  /** Sum of (mapped body DSS − FSS) for planetary bodies with DSS complete — mapping uplift only. */
-  totalDssVersusFssUplift: number;
-  formulaAttribution: string;
   /** Community attachment-style + MattG-ish stars → approximate full-system FSS value. */
   approxSystemFssValue: number;
   /** Same heuristic with planetary DSS mapping × efficiency tails (stars unchanged vs FSS). */

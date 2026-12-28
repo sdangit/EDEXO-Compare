@@ -35,7 +35,6 @@ export interface GalaxyValueHitDTO {
   distanceLy: number | null;
   /** Only the species that clear the threshold, dearest first. */
   species: GalaxyValueSpeciesDTO[];
-  bestCr: number;
   /** Everything the codex knows here, including species under the threshold. */
   totalKnownSpecies: number;
   /** Sum of every known species here at 1x — what the slider tests. */
@@ -48,14 +47,6 @@ export interface GalaxyValueHitDTO {
   bodyCount: number;
 }
 
-/**
- * What a commander asked the galaxy for.
- *
- * Price and species are alternatives, not a pair. Choosing *Stratum tectonicas* fixes the price at
- * 19,010,800, so a price filter beside it is either redundant or contradictory — the UI disables it
- * and says why. Choosing the *genus* Stratum leaves eight species spanning 1 M to 19 M, where "at
- * least 10 M" is a real question, so price stays live.
- */
 /** One row of the genus/species picker: what can be searched for, and what it pays. */
 export interface GalaxySpeciesOptionDTO {
   speciesId: string;
@@ -95,6 +86,14 @@ export interface CommanderSectorsDTO {
   rows: CommanderSectorDTO[];
 }
 
+/**
+ * What a commander asked the galaxy for.
+ *
+ * Price and species are alternatives, not a pair. Choosing *Stratum tectonicas* fixes the price at
+ * 19,010,800, so a price filter beside it is either redundant or contradictory — the UI disables it
+ * and says why. Choosing the *genus* Stratum leaves eight species spanning 1 M to 19 M, where "at
+ * least 10 M" is a real question, so price stays live.
+ */
 export interface GalaxyValueQueryDTO {
   /**
    * Minimum **system** total, in credits, at 1x list price.
@@ -261,8 +260,6 @@ export interface GalaxyBodyScanDTO {
   available: boolean;
   regionId: number;
   regionName: string | null;
-  /** Systems in the region that held at least one body worth handing to the matcher. */
-  systemsWithCandidates: number;
   /**
    * How many of the region's systems the walk actually reached.
    *
@@ -275,16 +272,6 @@ export interface GalaxyBodyScanDTO {
   systemsInRegion: number;
   /** Bodies with biological signals walked in this region. */
   bodiesScanned: number;
-  /** Of those, how many cleared the evidence filter and the numeric bands. */
-  bodiesGated: number;
-  /**
-   * Dropped by {@link GalaxyBodyScanQueryDTO.minGravityOddsPct}, when one was set.
-   *
-   * Reported rather than left implicit: a filter that only makes a list shorter cannot be told apart
-   * from a region with nothing in it, and the commander should be able to see what their own floor
-   * cost them. Always 0 when no floor was asked for.
-   */
-  bodiesBelowGravityFloor?: number;
   /** Of those, how many the full matcher accepted un-demoted. */
   bodiesMatched: number;
   matchedSystems: number;
@@ -330,6 +317,10 @@ export interface FirstDiscoveryBacklogRowDTO {
    * would freeze it at whatever system they were in when the panel was first opened.
    */
   distanceLy: number | null;
+  /** Where the system is, when the journals recorded it (attached per request, like the distance). */
+  x?: number;
+  y?: number;
+  z?: number;
   /**
    * The journal has actually reported this body unwalked, rather than never mentioning it.
    *
@@ -367,8 +358,6 @@ export interface BacklogSystemDTO {
   bodies: number;
   /** Summed guaranteed floor across this system's unfinished bodies, at 5x. */
   floorCr: number;
-  /** Summed ceiling. */
-  ceilingCr: number;
   /** This commander scanned the main star first. */
   firstDiscovery: boolean;
   /** Every body here has a journal statement that it is unwalked. */
@@ -387,13 +376,9 @@ export interface FirstDiscoveryBacklogDTO {
   /** Ranked by `minCr`, highest first. */
   rows: FirstDiscoveryBacklogRowDTO[];
   systemCount: number;
-  /** How many rows are in systems this commander discovered. */
-  firstDiscoveryCount: number;
-  /** How many rows have a journal statement that the body was unwalked. */
-  footfallObservedCount: number;
-  totalMinCr: number;
-  totalMaxCr: number;
   computedAt: string;
+  /** A newer list is being worked out; this is the last finished one (without its rows when the asker holds it). */
+  refreshing?: boolean;
 }
 
 /** One system from the galaxy index, for the 3D map's panel (`/api/galaxy/system?i=`). */

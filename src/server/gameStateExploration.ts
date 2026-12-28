@@ -4,7 +4,7 @@
 */
 import type { ExplorationScanRecord, JournalLine, OrganicGenusLock } from "../shared/types.js";
 import { barycentreSyntheticBodyId, moonPairBarycentreId, planetRingCount } from "./orbitUtils.js";
-import { scanRings } from "../shared/bodyFeatures.js";
+import { scanBelts, scanRings } from "../shared/bodyFeatures.js";
 import { bodyKey } from "../shared/bodyKey.js";
 import {
   buildSiblingPlanetScan,
@@ -22,7 +22,7 @@ import { compositionFromJournal } from "../shared/journalPhysics.js";
  * Journal `ScanBaryCentre`: the orbit of the `{ Null: BodyID }` node in `Scan.Parents`.
  *
  * **These elements describe the barycentre's own orbit around *its* parent — not the mutual orbit
- * of its children**, which is what this comment used to claim. Measured on Swoilz KI-E b4-9:
+ * of its children**, which is what this comment used to claim. Measured on one system:
  * `ScanBaryCentre` for barycentre 7 reports a semi-major axis of 56.6 ls, and its two children,
  * planets 3 and 4, sit at 56.6 ls from the star. Their orbits *around each other* are 0.097 and
  * 0.144 ls. The number is the distance to the star, unambiguously.
@@ -82,7 +82,7 @@ export function mergeBarycentreJournalLine(store: GameStateStore, line: JournalL
   const fresh = store.scanIndexIsFresh();
   store.explorationScans.set(k, rec);
   store.explorationScansRevision += 1;
-  store.patchScanIndex(fresh, [{ kind: "live", rec }]);
+  store.patchScanIndex(fresh, [{ rec }]);
   store.edsmExplorationByKey.delete(k);
 }
 
@@ -104,7 +104,7 @@ export function mergeExplorationScan(store: GameStateStore, line: JournalLine, t
     and the sold copy is deleted once this one is stored, so a re-scan built from the live map alone lost the physics
     a later line does not repeat (a Detailed scan's materials, composition, orbit).
   */
-  const prev = store.explorationScans.get(k) ?? store.soldExplorationScans.getIfHeld(k);
+  const prev = store.explorationScans.get(k) ?? store.soldExplorationScans.get(k);
   const pickStr = (v: unknown): string | undefined =>
     typeof v === "string" && v.trim() ? v.trim() : undefined;
   const pickNum = (v: unknown): number | undefined =>
@@ -172,8 +172,8 @@ export function mergeExplorationScan(store: GameStateStore, line: JournalLine, t
    * other body's flag is about that body alone.
    *
    * **It is not always `BodyID 0`.** That was the original rule here and it is wrong: in
-   * `Pru Aihm BL-U b33-2` the lowest body is 2, the star named "A", and the owner reported a
-   * system he had plainly discovered — every body in it reads `WasDiscovered: false` — missing
+   * one system the lowest body is 2, the star named "A", and a system the
+   * commander had plainly discovered — every body in it reads `WasDiscovered: false` — missing
    * from the first-discovery filter because no body zero existed to record. Multi-star systems
    * routinely start numbering above zero.
    *
@@ -227,6 +227,8 @@ export function mergeExplorationScan(store: GameStateStore, line: JournalLine, t
   if (ringCount !== undefined) rec.ringCount = ringCount;
   const rings = scanRings((line as Record<string, unknown>).Rings);
   if (rings !== undefined) rec.rings = rings;
+  const belts = scanBelts((line as Record<string, unknown>).Rings);
+  if (belts?.length) rec.belts = belts;
   if ((n = pickNum((line as Record<string, unknown>).Age_MY)) !== undefined) rec.ageMy = n;
 
   if (line.AtmosphereComposition !== undefined) {
@@ -276,9 +278,8 @@ export function mergeExplorationScan(store: GameStateStore, line: JournalLine, t
   store.explorationScansRevision += 1;
   store.edsmExplorationByKey.delete(k);
   // Scanned again after the sale: the live row is the better copy of the same physics.
-  // Only where the (possibly unread) archive may hold the system: a new system's scan does not read it (lazySoldScans.ts).
-  const wasSold = store.soldExplorationScans.hasIfHeld(k) && store.soldExplorationScans.delete(k);
-  store.patchScanIndex(fresh, wasSold ? [{ kind: "live", rec }, { kind: "sold", rec, drop: true }] : [{ kind: "live", rec }]);
+  store.soldExplorationScans.delete(k);
+  store.patchScanIndex(fresh, [{ rec }]);
 
   // The barycentre a moon shares with its twin (the map's name is older than the rule).
   const moonOf = moonPairBarycentreId(rec.parents);
@@ -298,21 +299,30 @@ export function mergeExplorationScan(store: GameStateStore, line: JournalLine, t
   }
 }
 
+/** Mapped by this commander, its data sold since or not. */
+const mappedByCommander = (store: GameStateStore, key: string) =>
+  store.dssMappedBodyKeys.has(key) || store.archivedDssMappedBodyKeys.has(key);
+
+/** The game has said how many signals this very body has. A sale takes the FSS mark off, a body from an older cache lacks its own. */
+const hasOwnSignalCount = (store: GameStateStore, key: string) =>
+  store.bodies.get(key)?.ownSignalCount === true || store.fssBodySignalsBodyKeys.has(key) || mappedByCommander(store, key);
+
 /**
  * When a merged `Scan` row establishes a moon's parent planet, pull FSS/DSS/detailed scan data from a sibling
  * if this body was missing it (journal lines can arrive with FSS/DSS on moon B before B's first `Scan`).
  */
 export function syncExoStateFromSiblingMoons(store: GameStateStore, systemAddress: number, bodyId: number, ts: string): void {
   const sk = bodyKey(systemAddress, bodyId);
-  const self = store.bodies.get(sk);
+  const self = store.bodies.edit(sk);
   if (!self) return;
-  const selfRec = store.explorationScans.get(sk) ?? null;
+  // Sold or not: what a body is stays known after its scan is sold.
+  const selfRec = store.physicsExplorationScan(sk);
   let changed = false;
 
   for (const bid of siblingMoonBodyIdsUnified(store, systemAddress, bodyId)) {
     const sib = store.bodies.get(bodyKey(systemAddress, bid));
     if (!sib) continue;
-    const sibRec = store.explorationScans.get(bodyKey(systemAddress, bid)) ?? null;
+    const sibRec = store.physicsExplorationScan(bodyKey(systemAddress, bid));
     if (selfRec && sibRec && !explorationRecordsSimilarForSharedExo(selfRec, sibRec)) continue;
 
     /*
@@ -323,7 +333,7 @@ export function syncExoStateFromSiblingMoons(store: GameStateStore, systemAddres
       the panel would then insist a genus was missing from a body that never had one. Only a body
       the game has not spoken about can inherit a count. See `propagateExoAmongSimilarMoons`.
     */
-    const selfOwnCount = store.fssBodySignalsBodyKeys.has(sk);
+    const selfOwnCount = hasOwnSignalCount(store, sk);
     if (sib.biologicalSignals != null && !selfOwnCount) {
       const n = self.biologicalSignals ?? 0;
       if (sib.biologicalSignals > n) {
@@ -338,7 +348,7 @@ export function syncExoStateFromSiblingMoons(store: GameStateStore, systemAddres
       on that being true. So a neighbour's genus is a *guess* worth having only while this body has
       no answer of its own; once it does, adding to it invents biology the game has ruled out.
 
-      The report that found it, on `Plio Aip NM-U d3-13 4 c`. A DSS emits three lines at once:
+      The report that found it. A DSS emits three lines at once:
 
       ```
         02:33:06  SAAScanComplete   4 c
@@ -353,7 +363,7 @@ export function syncExoStateFromSiblingMoons(store: GameStateStore, systemAddres
       `dssMappedBodyKeys` is the right test (`dssComplete` no longer propagates between siblings either, owner
       2026-11-11, but a cache from before can still hold a copied one).
     */
-    const selfOwnGenera = store.dssMappedBodyKeys.has(sk);
+    const selfOwnGenera = mappedByCommander(store, sk);
     // Kept apart from this body's own list (review 2026-11-10 A3): a twin's genera are a hint, not its DSS.
     if (sib.genusHints?.length && !selfOwnGenera) {
       const merged = mergeGenusHints(self.siblingGenusHints ?? null, sib.genusHints);
@@ -386,11 +396,11 @@ export function propagateExoAmongSimilarMoons(
   const sourceBody = store.bodies.get(sk);
   if (!sourceBody) return;
 
-  const sourceRec = store.explorationScans.get(sk) ?? null;
+  const sourceRec = store.physicsExplorationScan(sk);
   if (!sourceRec && !store.orbitParentPlanetByBody.has(sk)) return;
 
   for (const bid of siblingMoonBodyIdsUnified(store, systemAddress, sourceBodyId)) {
-    const sibRec = store.explorationScans.get(bodyKey(systemAddress, bid)) ?? null;
+    const sibRec = store.physicsExplorationScan(bodyKey(systemAddress, bid));
     if (sourceRec && sibRec && !explorationRecordsSimilarForSharedExo(sourceRec, sibRec)) continue;
 
     const sibName =
@@ -404,8 +414,8 @@ export function propagateExoAmongSimilarMoons(
      * The sibling's own count, when the game has given it one, outranks anything inherited.
      *
      * `FSSBodySignals` is per body: the game says how many signals *that* rock has. Copying a
-     * neighbour's count over it invents biology. On `Plio Aip NM-U d3-13` the owner's 4 c reported
-     * two signals at 02:01:19 and 4 b's DSS reported three at 02:03:50; the propagation overwrote
+     * neighbour's count over it invents biology. One moon, 4 c, reported
+     * two signals and minutes later the DSS of 4 b reported three; the propagation overwrote
      * the two with three, and since 4 b's genera came with it — Bacterium, Tubus, Tussock — the
      * panel then raised "1 genus missing from the candidate list" against a body that never had
      * three signals and was never DSS'd. The gate it accused was correct: 4 c is 154 K and every
@@ -416,13 +426,13 @@ export function propagateExoAmongSimilarMoons(
      * cannot merge — it is a fact about one body, and the sibling's own is the only one that is
      * about this one.
      */
-    const sibOwnCount = store.fssBodySignalsBodyKeys.has(bodyKey(systemAddress, bid));
+    const sibOwnCount = hasOwnSignalCount(store, bodyKey(systemAddress, bid));
     /**
      * And the same for the genus list: a sibling the commander has DSS'd knows its own genera, and
      * `SAASignalsFound` names all of them. Suggesting a neighbour's extra genus there contradicts
      * the game. See the matching note in {@link syncExoStateFromSiblingMoons}.
      */
-    const sibOwnGenera = store.dssMappedBodyKeys.has(bodyKey(systemAddress, bid));
+    const sibOwnGenera = mappedByCommander(store, bodyKey(systemAddress, bid));
 
     if (mode === "fss_signals") {
       if (sourceBody.biologicalSignals != null && !sibOwnCount)

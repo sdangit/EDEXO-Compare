@@ -37,6 +37,11 @@ const NOT_CACHED = new Set([
   "boxelsRevision",
   // A counter the Engineering tab watches (1.4.7): this run's changes, the state itself is cached.
   "engineeringRev",
+  "timesEmptied",
+  // How often the history was exchanged, and an index the first sale makes from the visited systems.
+  "historyRevision",
+  "visitedAddressByName",
+  "organicLocksRevision",
   // The hyperspace jump under way (HUD jump view, 2026-12-10): session only on purpose; lines after the cache replay it.
   "hyperspaceJump",
 ]);
@@ -49,7 +54,7 @@ describe("journal cache round trip", () => {
     const cold = new GameStateStore();
     for (const l of [...fixture, ...extra]) cold.apply(l);
     const warm = new GameStateStore();
-    expect(warm.hydrateJournalMergePayload(JSON.parse(JSON.stringify(cold.serializeJournalMergePayload())))).toBe(true);
+    expect(warm.hydrateJournalMergePayload(structuredClone(cold.serializeJournalMergePayload()))).toBe(true);
     const a = cold as unknown as Record<string, unknown>;
     const b = warm as unknown as Record<string, unknown>;
     const differ = Object.keys(a).filter(

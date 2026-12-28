@@ -7,6 +7,7 @@ import { UiFeedbackProvider } from "./ui/feedback";
 import { applyAppTheme, followAppThemeChanges } from "./appTheme";
 import { applyMotion } from "./motion";
 import { installPressFx } from "./ui/pressFx";
+import { installRadioGroupKeys } from "./ui/radioGroupKeys";
 import { applyUiFont } from "./uiFont";
 import { applyUiStyle } from "./uiStyle";
 import { applyStreamerMode, STREAMER_MODE } from "./streamerMode";
@@ -30,10 +31,12 @@ const SCREENS: Record<string, () => Promise<ComponentType>> = {
   triage: () => import("./SecondScreen").then((m) => m.SecondScreen),
   // `?screen=map`: the galaxy sector map (Phase 10).
   map: () => import("./GalaxyMapScreen").then((m) => m.GalaxyMapScreen),
-  // `?screen=galaxy`: the 3D galaxy map (docs/galaxy-plan-28092026.md), with three.js.
+  // `?screen=galaxy`: the 3D galaxy map (galaxy-plan-28092026), with three.js.
   galaxy: () => import("./GalaxyMap3D").then((m) => m.GalaxyMap3D),
-  // `?screen=colonize`: the Colonize window (1.3.0, docs/plan-colonize-integration.md).
+  // `?screen=colonize`: the Colonize window (1.3.0, plan-colonize-integration).
   colonize: () => import("./colonize/ColonizeScreen").then((m) => m.ColonizeScreen),
+  // `?screen=trader`: EDEXO Trader (plan-1.4.8 item 21).
+  trader: () => import("./trader/TraderScreen").then((m) => m.TraderScreen),
 };
 const screenImport = screen && Object.hasOwn(SCREENS, screen) ? SCREENS[screen]!() : null;
 const appImport = screenImport ? null : import("./App");
@@ -47,6 +50,7 @@ applyAppTheme();
 followAppThemeChanges();
 applyMotion();
 installPressFx();
+installRadioGroupKeys();
 applyUiFont();
 applyUiStyle();
 // `?view=stream`: the same app, as a picture for a stream (streamerMode.ts).

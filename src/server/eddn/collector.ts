@@ -33,6 +33,7 @@ import { EddnScorer } from "./collectScoreboard.js";
 import type { EddnEnvelope } from "./eddnMessage.js";
 import type { WatchBody } from "./watchBodies.js";
 import type { StarPos, WatchEvent } from "./watchEvents.js";
+import { EARTH_G_MS2 } from "../../shared/journalPhysics.js";
 
 type CodexEvent = Extract<WatchEvent, { kind: "codex" }>;
 
@@ -97,12 +98,14 @@ export interface CollectorDeps {
 export const KEPT_MAX = 20_000;
 export const CODEX_ROWS_MAX = 30_000;
 const RECENT_MAX = 60;
+/** The most rows of a list one request gives (the CSV export reads them all, this many at a time). */
+const PAGE_MAX = 5000;
 const TALLY_KEYS_MAX = 200;
 const SYSTEMS_MAX = 50_000;
 const SCORE_DAYS = 90;
 const SAVE_EVERY_MS = 60_000;
 const NEAREST_FIRST = new Set(["distanceFromYouLy", "distanceFromSolLy", "distanceLs"]);
-const G = 9.80665;
+const G = EARTH_G_MS2;
 const ATM = 101325;
 
 export interface EddnCollector {
@@ -119,15 +122,17 @@ export interface EddnCollector {
   /**
    * The kept bodies, filtered and sorted: by a rule field, "keptAt", "lastAt", "body" (its name), "what" (the one-line
    * summary) or "rules"; `dir` 1 up, -1 down (default: newest, biggest, nearest first, names A to Z).
+   * `total`: rows the filter keeps; `all`: the whole list (what "Empty list" removes).
    */
-  /** `total`: rows the filter keeps; `all`: the whole list (what "Empty list" removes). */
   bodies(q: { text?: string; rule?: string; sort?: string; dir?: 1 | -1; page?: number; size?: number }): { total: number; all: number; rows: EddnBodyRowDTO[] };
-  body(key: string): (EddnBodyRowDTO & { codex: BodyCodexHit[]; scan: WatchBody["scan"]; genusTokens: string[]; speciesTokens: string[] }) | null;
+  body(key: string): (EddnBodyRowDTO & { codex: BodyCodexHit[]; scan: WatchBody["scan"] }) | null;
   deleteBody(key: string): boolean;
   /** Empties the kept list (owner 2026-12-08: a way to clear it); returns how many were dropped. */
   clearBodies(): number;
-  /** The codex ledger, sorted by "firstAt" (default, newest first), "lastAt", "name", "region", "place", "count" or "newInRegion". */
-  /** `total`: rows the filter keeps; `all`: the whole ledger (what "Empty list" removes). */
+  /**
+   * The codex ledger, sorted by "firstAt" (default, newest first), "lastAt", "name", "region", "place", "count" or "newInRegion".
+   * `total`: rows the filter keeps; `all`: the whole ledger (what "Empty list" removes).
+   */
   codex(q: { newOnly?: boolean; text?: string; sort?: string; dir?: 1 | -1; page?: number; size?: number }): { total: number; all: number; rows: EddnCodexRowDTO[] };
   /**
    * Empties the codex ledger (owner 2026-12-08: "needs an Empty list"); returns how many rows went. What was first
@@ -370,9 +375,10 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
 
   const rowOf = (k: KeptBody): EddnBodyRowDTO => {
     const v = values(k.body, k.codex);
-    v.distanceFromYouLy = k.distanceLy ?? v.distanceFromYouLy ?? null;
+    // From where the commander is now; from where they were when it was heard while either place is unknown.
+    v.distanceFromYouLy = v.distanceFromYouLy ?? k.distanceLy ?? null;
     v.software = k.software;
-    return { key: k.body.key, system: k.body.system, body: k.body.body, values: v, rules: ruleNames(k.rules), keptAt: k.keptAt, lastAt: k.body.lastAt };
+    return { key: k.body.key, system: k.body.system, body: k.body.body, pos: k.body.pos, values: v, rules: ruleNames(k.rules), keptAt: k.keptAt, lastAt: k.body.lastAt };
   };
 
   /* ---- the pipeline ---- */
@@ -387,7 +393,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
       const v = values(have.body, have.codex);
       const d = eddnDecide(rules, v);
       for (const id of d.kept) if (!have.rules.includes(id)) have.rules.push(id);
-      pushRecent({ at: new Date(now()).toISOString(), kind: "updated", key: b.key, system: b.system, body: b.body, what: `${trigger}: ${what(v)}`, rules: ruleNames(have.rules), distanceLy: have.distanceLy });
+      pushRecent({ at: new Date(now()).toISOString(), kind: "updated", key: b.key, system: b.system, body: b.body, what: `${trigger}: ${what(v)}`, rules: ruleNames(have.rules), distanceLy: have.distanceLy, pos: b.pos });
       changed();
       return;
     }
@@ -416,7 +422,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
     pending.delete(b.key);
     while (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value!);
     for (const id of d.kept) bump(id);
-    pushRecent({ at: k.keptAt, kind: "kept", key: b.key, system: b.system, body: b.body, what: what(v), rules: ruleNames(d.kept), distanceLy: k.distanceLy });
+    pushRecent({ at: k.keptAt, kind: "kept", key: b.key, system: b.system, body: b.body, what: what(v), rules: ruleNames(d.kept), distanceLy: k.distanceLy, pos: b.pos });
     for (const id of d.kept) {
       const r = rules.find((x) => x.id === id);
       if (r?.notify) deps.notify?.(r, k, what(v));
@@ -451,7 +457,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
     A green gas giant's codex entry names the body the SHIP is at (its BodyID: the arrival star in 1,382 of the EDDN
     year's 1,770 green giant entries, the giant itself in 8), so on its own it never reached the giant and a rule
     "Green gas giant is true" missed every nudged GGG. The giant is the one of the entry's class scanned in that
-    system within GREEN_JOIN_MS of the entry: one second apart or less in 1,600 of 1,602 entries (docs/plan-1.4.5.md
+    system within GREEN_JOIN_MS of the entry: one second apart or less in 1,600 of 1,602 entries (plan-1.4.5
     §4n). Either may arrive first; an entry waits GREEN_WAIT_MS for its scan. Two such giants as close: left unjoined.
     The choice is made GREEN_SETTLE_MS after the entry arrives (settleGreen), not at the first fitting scan.
     Replayed over the year (docs/perf/1.4.5/green_join_replay.ts): all 59 green systems joined, against 0 by BodyID;
@@ -716,7 +722,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
         q.dir ??
         (sort === "keptAt" || sort === "lastAt" ? -1 : field?.type === "number" || field?.type === "boolean" ? (NEAREST_FIRST.has(sort) ? 1 : -1) : 1);
       rows.sort((a, b) => compareSort(key(a), key(b), dir));
-      const size = Math.min(500, Math.max(1, q.size ?? 100));
+      const size = Math.min(PAGE_MAX, Math.max(1, q.size ?? 100));
       const page = Math.max(0, q.page ?? 0);
       const total = rows.length;
       rows = rows.slice(page * size, page * size + size);
@@ -725,7 +731,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
     body(key) {
       const k = kept.get(key);
       if (!k) return null;
-      return { ...rowOf(k), codex: k.codex, scan: k.body.scan, genusTokens: k.body.genuses, speciesTokens: k.body.species };
+      return { ...rowOf(k), codex: k.codex, scan: k.body.scan };
     },
     deleteBody(key) {
       const ok = kept.delete(key);
@@ -778,7 +784,7 @@ export function createEddnCollector(deps: CollectorDeps): EddnCollector {
                     : r.firstAt;
       const dir = q.dir ?? (sort === "name" || sort === "region" || sort === "place" ? 1 : -1);
       rows.sort((a, b) => compareSort(key(a), key(b), dir));
-      const size = Math.min(500, Math.max(1, q.size ?? 100));
+      const size = Math.min(PAGE_MAX, Math.max(1, q.size ?? 100));
       const page = Math.max(0, q.page ?? 0);
       return {
         total: rows.length,

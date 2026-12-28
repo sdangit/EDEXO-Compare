@@ -4,6 +4,7 @@
   option bodies moved unchanged; what the server returns that an option calls (`broadcastExoLive`) is read from the
   context when the option runs, as the old closure read it then.
 */
+import { setUiBodyOrder } from "./gameStateSurface.js";
 import { existsSync } from "node:fs";
 import { platformFeatures } from "./platformFeatures.js";
 import { achievementDetail, achievementExists, achievementsList } from "./achievements.js";
@@ -11,10 +12,10 @@ import { clearSharedExomasteryCache } from "./sharedExomastery.js";
 import { openUrlInBrowser, openLocalFile } from "./openUrl.js";
 import { createHttpServer, type HttpServerOptions } from "./httpServer.js";
 import { appViewUrl } from "./appViews.js";
-import { getCachedPriceIndex, getCachedSpeciesDatabase, loadSpeciesDatabase } from "./snapshot.js";
+import { getCachedPrices, getCachedSpeciesDatabase, loadSpeciesDatabase } from "./speciesDb.js";
 import { writeExoDataAlertFixFiles } from "./exoDataAlertFix.js";
 import { buildDiscoveries } from "./discoveries.js";
-import { getProjectRoot, resolveExoOutlierLogPath, resolveStarChecksPath } from "./paths.js";
+import { getProjectRoot, resolveBacklogListPath, resolveExoOutlierLogPath, resolveStarChecksPath } from "./paths.js";
 import { searchEdsmSystemsByName } from "./edsmSystemHydration.js";
 import { searchSpanshSystemsByName } from "./spanshSystemHydration.js";
 import {
@@ -22,6 +23,7 @@ import {
   backlogMap,
   firstDiscoveryBacklogSliced,
   firstDiscoveryBacklogWithDistance,
+  keepBacklogIn,
 } from "./firstDiscoveryBacklog.js";
 import { galaxySpeciesCatalogue, galaxyValueSearch } from "./galaxyValueSearch.js";
 import { galaxyBodyScan, galaxyRegions } from "./galaxyBodyScan.js";
@@ -46,6 +48,7 @@ import type { BootContext } from "./edexoBootContext.js";
 /** The listener, the snapshot and status, the commander and the galaxy searches. */
 function journalAndGalaxyOptions(ctx: BootContext) {
   const { store } = ctx;
+  keepBacklogIn(resolveBacklogListPath(), () => ctx.journal.bootProgress() != null);
   return {
     backup: ctx.backupService,
     port: ctx.port,
@@ -56,7 +59,7 @@ function journalAndGalaxyOptions(ctx: BootContext) {
     getStatus: ctx.getStatus,
     getCommanders: () => ctx.commanderWatch.state(),
     getCommanderPosition: () => store.commanderPos,
-    getFirstDiscoveryBacklog: () => firstDiscoveryBacklogWithDistance(store),
+    getFirstDiscoveryBacklog: (have) => firstDiscoveryBacklogWithDistance(store, have),
     getBacklogMap: async () => backlogMap(store, await firstDiscoveryBacklogSliced(store)),
     // Biology priced from the backlog's ranges (GitHub issue 3); the Stars list has none to price.
     getDiscoveries: async (only) =>
@@ -65,7 +68,7 @@ function journalAndGalaxyOptions(ctx: BootContext) {
         getProjectRoot(),
         ctx.greenExtras,
         only,
-        only === "stars" ? undefined : { prices: getCachedPriceIndex(), ranges: await backlogBodyRanges(store) },
+        only === "stars" ? undefined : { prices: getCachedPrices(), ranges: await backlogBodyRanges(store) },
       ),
     searchGalaxyByValue: (query, limit) => galaxyValueSearch({ ...query, from: store.commanderPos, limit }),
     getGalaxySpecies: () => galaxySpeciesCatalogue(),
@@ -114,9 +117,9 @@ function boxelNeutronOptions(ctx: BootContext) {
   } satisfies Partial<HttpServerOptions>;
 }
 
-/** The commander's own green gas giants on the map, his marks, and where a system is. */
+/** The commander's own green gas giants on the map, his marks, the colours read from the game, and where a system is. */
 function greenGiantOptions(ctx: BootContext) {
-  const { store, greenSources, greenMarks, scanOf } = ctx;
+  const { store, greenSources, greenMarks, giantScans, scanOf } = ctx;
   return {
     ownGreenGiants: () => {
       const out: { x: number; y: number; z: number; body: string; system: string }[] = [];
@@ -124,6 +127,7 @@ function greenGiantOptions(ctx: BootContext) {
       const keys = new Set([
         ...store.greenCodexBodies.keys(),
         ...[...greenMarks.all()].filter(([, m]) => m.mark === "yes").map(([k]) => k),
+        ...[...giantScans.rows()].filter(([, r]) => r.green).map(([k]) => k),
       ]);
       for (const k of keys) {
         const rec = scanOf(k);
@@ -141,6 +145,7 @@ function greenGiantOptions(ctx: BootContext) {
       greenMarks.set(bodyKey(systemAddress, bodyId), mark, { body: rec.bodyName, system: rec.starSystem });
       return greenGiantForRecord(rec, greenSources());
     },
+    giantColours: (key) => giantScans.coloursOf(key),
     systemPositionOf: (addr) => store.systemPositions.get(addr) ?? null,
   } satisfies Partial<HttpServerOptions>;
 }
@@ -248,9 +253,6 @@ function appActionOptions(ctx: BootContext) {
       // The tree too (review 2026-11-10 §5): entries carry observedTemperatureK / colourVariant from the profiles.
       loadSpeciesDatabase();
     },
-    resetExobiology: () => {
-      store.resetExobiologyTracking();
-    },
     setViewingSystem: (addr) => {
       store.setViewingSystemAddress(addr);
     },
@@ -260,13 +262,14 @@ function appActionOptions(ctx: BootContext) {
     lookupSystem: (systemAddress, starSystem) => {
       void ctx.ensureRemoteSystem(systemAddress, starSystem);
     },
-    setUiSelectedBodyKey: (key) => store.setUiSelectedBodyKeyFromClient(key),
+    setUiSelectedBodyKey: (key, auto) => store.setUiSelectedBodyKeyFromClient(key, auto),
     focusUiBody: (key) => {
       const sep = key.indexOf(":");
       const systemAddress = Number(key.slice(0, sep));
       const bodyId = Number(key.slice(sep + 1));
-      if (sep > 0 && Number.isFinite(systemAddress) && Number.isFinite(bodyId)) store.requestUiAutoSelectBody(systemAddress, bodyId);
+      if (sep > 0 && Number.isFinite(systemAddress) && Number.isFinite(bodyId)) store.requestUiAutoSelectBody(systemAddress, bodyId, true);
     },
+    setUiBodyOrder: (keys) => setUiBodyOrder(store, keys),
     setJournalDirectory: ctx.applyNewJournalDirectory,
     setJournalHistoryPreset: async (preset) => {
       if (store.journalHistoryPreset === preset) {
@@ -279,7 +282,7 @@ function appActionOptions(ctx: BootContext) {
       pushFlush();
     },
     searchEdsmSystems: (query) => searchEdsmSystemsByName(query),
-    getStatisticsScan: ctx.getStatisticsScan,
+    getStatistics: ctx.getStatistics,
     searchSpanshSystems: (query) => searchSpanshSystemsByName(query),
   } satisfies Partial<HttpServerOptions>;
 }
@@ -304,7 +307,7 @@ export function startHttpServer(ctx: BootContext): void {
     ...eddnPredictionOptions(ctx),
     ...prefsOptions({ store, persistUserPreferences, push, onStarPredictions: () => ctx.procgenChecks.kick() }),
     ...appActionOptions(ctx),
-    ...uploadSettingsOptions({ store, persistUserPreferences, uploads: ctx.uploads, hydrateGate: ctx.hydrateGate }),
+    ...uploadSettingsOptions({ store, persistUserPreferences, uploads: ctx.uploads }),
     scheduleBroadcast: push,
     ...speciesInfoOptions({ store, projectRoot }),
     ...updateDiagnosticsOptions({
@@ -319,6 +322,7 @@ export function startHttpServer(ctx: BootContext): void {
     }),
     startImportDump: ctx.importDump.start,
     getImportDumpStatus: ctx.importDump.statusFor,
+    hudDllAuto: (folder) => ctx.hudDllAuto.of(folder),
   });
   ctx.server = server;
   ctx.broadcastExoLive = broadcastExoLive;

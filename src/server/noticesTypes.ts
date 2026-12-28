@@ -6,9 +6,13 @@ import type { ColourRarity } from "../shared/rareColour.js";
 import type { ExplorationScanRecord } from "../shared/types.js";
 import type { EddnFind } from "../shared/eddnWatchRules.js";
 import type { GreenGiantVerdict } from "../shared/greenGasGiant.js";
+import type { GreenPicture } from "./giantScans.js";
 import type { NoticeDTO, NoticesSnapshotDTO, RecordRowDTO, NotifyPrefsDTO } from "../shared/notices.js";
 
 export type Line = Record<string, unknown>;
+
+/** The owner's extra module's notice; `id` starts with "ggg-" (it rings with the green gas giants, shared/noticeSounds.ts). */
+export type OwnerExtraNotice = Pick<NoticeDTO, "id" | "system" | "systemAddress" | "body" | "bodyKey" | "title" | "text">;
 
 /** What the service needs to know about the store, at the moment a line arrives (before it is applied). */
 export interface NoticesContext {
@@ -29,6 +33,10 @@ export interface NoticesContext {
   galacticRecord?(key: string): { largest: { radius: number; body: string }; smallest: { radius: number; body: string } } | null;
   /** Notable stellar phenomena (EDAstro's codex file) within the radius, by system, nearest first. */
   nearbyNsps?(origin: Vec3, radiusLy: number): NearbyNsp[];
+  /** The galaxy region at a point (shared/regionMap.ts), null without the map. */
+  regionAt?(origin: Vec3): string | null;
+  /** Whether the phenomenon signalled in a system is in his Codex, in words (server/nspOutlook.ts); null when unknown. */
+  nspCodexNote?(systemAddress: number, region: string): string | null;
   /** The green gas giant verdict for a body being scanned (server/greenGiants.ts). */
   greenGiant?(
     rec: Pick<
@@ -36,13 +44,6 @@ export interface NoticesContext {
       "systemAddress" | "bodyId" | "bodyName" | "planetClass" | "surfaceTemperature" | "massEM" | "radius"
     >,
   ): GreenGiantVerdict | null;
-  /**
-   * The owner's photo list (his exe only, server/ownerTools.ts; shared/ownerPhotoTargets.ts): a gas giant just scanned
-   * that is worth a System map photo, or null. Absent in every other build.
-   */
-  photoTarget?(scan: { planetClass?: string | null; surfaceTemperature?: number | null; heliumPct?: number | null; ringed?: boolean; systemAddress?: number }): { title: string; why: string } | null;
-  /** The owner's repeat shots waiting in a system he just arrived in (his exe only; shared/ownerPhotoTargets.ts). */
-  photoRepeats?(system: string): { body: string; why: string }[];
   /** A body the store already has, by `system:body` key — a moon's parent, for the ring features. */
   scanOf?(bodyKey: string): ExplorationScanRecord | null;
   /** Raw materials aboard (shared/jumponium.ts), null until a login line gave them. */
@@ -125,10 +126,12 @@ export interface NoticesService {
    * step, ever. True when it was added.
    */
   announceAchievement(a: { id: string; step: number; title: string; text: string }, at: string): boolean;
-  /** A gas giant to photograph for the nudge research (server/gggResearch.ts; the developer's PC only). */
-  announceGggResearch(n: { bodyKey: string; system: string; systemAddress: number; body: string; title: string; text: string }, at: string): boolean;
+  /** A gas giant the game drew green (server/giantScans.ts): once per body, or per picture no scan fits, ever. */
+  announceGreenPicture(g: GreenPicture): boolean;
+  /** A notice of the owner's extra module (server/ownerExtra.ts; his exe only): once per id, ever. True when it was added. */
+  announceOwnerExtra(n: OwnerExtraNotice, at: string): boolean;
   /**
-   * Another commander's find, heard over EDDN, that one of his watch rules wants (docs/plan-01122026-eddn-watch.md):
+   * Another commander's find, heard over EDDN, that one of his watch rules wants (plan-01122026-eddn-watch):
    * once per rule and thing found, ever. True when it was added.
    */
   announceEddn(f: EddnFind): boolean;

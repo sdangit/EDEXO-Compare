@@ -10,6 +10,8 @@
   and otherwise from the server's mirror of the launcher's (`hudPrefs` in each snapshot) — the phone, and the
   Electron overlays, which have a session of their own so the launcher's zoom stays off them:
     edexoHudTheme      {"preset":"orange"} or {"preset":"custom","accent":"#rrggbb","text":"#rrggbb"}
+    edexoHudOpacity    0 to 1 (0.45)  — the background of the Original and Title Background styles
+    edexoHudShadow     0 to 1 (0)     — the dark shadow behind the Elite Style
     edexoHudCandOrder  "likelihood" (default) | "value"
     edexoHudRegion     "1" (default) | "0"  — show the current region line in the candidates card
     edexoHudRadarAlways "0" (default) | "1" — the radar stays open flying near a planet, not only on it
@@ -23,13 +25,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { Settings } from "lucide-react";
 import { HUD, api, setPort } from "./core";
 import { audioOn, cueFromOverlay } from "./audio";
-import { PHONE, PRESETS, applyTheme, onThemeApplied, pref, readOpacity, readScale, currentScreenPlace } from "./theme";
+import { COCKPIT, PHONE, applyTheme, onThemeApplied, pref, readOpacity, readScale, currentScreenPlace } from "./theme";
 import { hudStore } from "./store";
+import { fitRows } from "./fitRows";
 import { Panel, RELEVANT_HOLD_MS, relevantOn, sectionTicks } from "./Panel";
 import type { HudSection } from "./parts";
 import type { HudExoLive, HudSnapshot } from "./types";
 import { HUD_SECTION_KEYS } from "@shared/hudSections";
 import { achievement } from "./sections/achievement";
+import { bodies } from "./sections/bodies";
 import { candidates } from "./sections/candidates";
 import { datavalue } from "./sections/datavalue";
 import { distance } from "./sections/distance";
@@ -45,6 +49,7 @@ import { sharedTiltDepthPx } from "./tilt";
 export const SECTIONS: Record<string, HudSection> = {
   jump,
   fss,
+  bodies,
   candidates,
   distance,
   datavalue,
@@ -101,8 +106,6 @@ function trackTiltDepth(shell: HTMLElement | null): () => void {
 }
 
 /* ============================================================== HUD object ================== */
-HUD.SECTIONS = ORDER.slice();
-HUD.PRESETS = PRESETS;
 HUD.applyTheme = applyTheme;
 // The Elite Style's slant needs room in proportion to the window's width (theme.ts), which changes with the scale.
 window.addEventListener("resize", () => applyTheme({ quiet: true }));
@@ -427,6 +430,15 @@ HUD.mount = function (names: string[] | null | undefined, opts?: { noTimers?: bo
   };
   const drawChips = PHONE ? mountPhoneBar(showList) : () => {};
   drawChips(list);
+  // The cockpit HUD (edexo_hud.dll): html.cockpit for what only that copy draws differently.
+  if (COCKPIT) {
+    document.documentElement.classList.add("cockpit");
+    // Its own Look, handed in by electron/hudCockpit.cjs (executeJavaScript) whenever it changes.
+    (window as unknown as { __edexoCockpitLook?: (o: unknown) => void }).__edexoCockpitLook = (o) => {
+      HUD.cockpitLook = o && typeof o === "object" ? (o as Record<string, unknown>) : null;
+      flushSync(() => applyTheme());
+    };
+  }
   applyTheme();
   try {
     window.addEventListener("storage", (ev) => {
@@ -510,7 +522,26 @@ HUD.mount = function (names: string[] | null | undefined, opts?: { noTimers?: bo
       requestAnimationFrame(reportHeight);
     }
   };
-  const onRendered = () => requestAnimationFrame(reportHeight);
+  // The cockpit copy no taller than its place on the screen: lists give way (fitRows.ts). Before the frame is painted.
+  let fitting = false;
+  const fitToPlace = () => {
+    if (!COCKPIT || fitting) return;
+    fitting = true;
+    try {
+      const max = Number(HUD.cockpitLook?.maxHeight);
+      fitRows(
+        { height: () => shell.getBoundingClientRect().height, draw: () => flushSync(() => hudStore.bumpPrefs()) },
+        max > 0 ? max : null,
+      );
+    } finally {
+      fitting = false;
+    }
+  };
+  const settle = () => {
+    fitToPlace();
+    reportHeight();
+  };
+  const onRendered = () => requestAnimationFrame(settle);
 
   reactRoot?.unmount();
   reactRoot = createRoot(root);
@@ -537,7 +568,6 @@ HUD.mount = function (names: string[] | null | undefined, opts?: { noTimers?: bo
       d.exoMinimap = lastLive.exoMinimap;
     }
     HUD.lastSnapshot = d;
-    shell.classList.remove("shell--off");
     // The launcher's settings, mirrored: re-theme when they change (the phone's only source).
     const pj = d && d.hudPrefs ? JSON.stringify(d.hudPrefs) : "";
     const prefsChanged = pj !== lastPrefsJson;
@@ -581,9 +611,9 @@ HUD.mount = function (names: string[] | null | undefined, opts?: { noTimers?: bo
       in every overlay for as long as it was open. A scale change redraws the theme, which reports too. The slow poll
       stays as a fallback for a change neither sees.
     */
-    if (typeof ResizeObserver === "function") new ResizeObserver(() => requestAnimationFrame(reportHeight)).observe(shell);
+    if (typeof ResizeObserver === "function") new ResizeObserver(() => requestAnimationFrame(settle)).observe(shell);
     onThemeApplied(() => requestAnimationFrame(reportHeight));
-    setInterval(reportHeight, typeof ResizeObserver === "function" ? 5000 : 250);
+    setInterval(settle, typeof ResizeObserver === "function" ? 5000 : 250);
     /*
       Once a second, one clock for the page (HUD review 2026-12-10): the Elite Style's angle, then a redraw only when a
       section counts something (the run clock, notices leaving, a carrier's countdown) or the "only when relevant"
@@ -625,7 +655,7 @@ HUD.mount = function (names: string[] | null | undefined, opts?: { noTimers?: bo
         render(d);
       })
       .catch(() => {
-        shell.classList.remove("shell--off");
+        /* the next tick asks again */
       });
   };
   if (!o.noTimers) {

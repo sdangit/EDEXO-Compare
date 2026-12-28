@@ -199,7 +199,7 @@ export function registerNeutronRoutes(
         // How the range grows as the tank empties: this ship's, also for a range typed in (it scales it).
         rangeByFuel: s?.rangeByFuel ?? null,
         halfTank: body.halfTank === true,
-        // The reserve, in per cent of the tank (plan 1.3.4 S-7): 0-50 (neutronRoute.ts MAX_RESERVE).
+        // The reserve, in per cent of the tank (plan 1.3.4 S-7): 0-50 (neutronRouteModel.ts MAX_RESERVE).
         reserve: Math.min(50, Math.max(0, finite(body.reservePct) ?? 0)) / 100,
         jumpsPerTank,
         jumpsNow: Math.min(jumpsPerTank, Math.max(0, jumpsNow ?? jumpsPerTank)),
@@ -216,16 +216,17 @@ export function registerNeutronRoutes(
       const use = body.useJumponium === true;
       // Only what the materials held make (null before a Materials line: every hop, as before).
       const stock = jp?.raw ?? null;
-      const applied = use ? applyJumponium(route, rangeLy, boost, (t) => recipeFor(jp, t), stock) : null;
+      const would = applyJumponium(route, rangeLy, boost, (t) => recipeFor(jp, t), stock);
+      const applied = use ? would : null;
       const view = jp?.raw ? jumponiumView(jp) : null;
       res.json({
         ...(applied ? applied.route : route),
         jumponium: {
           on: use,
           // Off: how many jumps it would take off, for the toggle's label.
-          possible: use ? applied!.plan.saved : applyJumponium(route, rangeLy, boost, (t) => recipeFor(jp, t), stock).plan.saved,
+          possible: would.plan.saved,
           // Hops an injection would help with more materials.
-          short: (applied ?? applyJumponium(route, rangeLy, boost, (t) => recipeFor(jp, t), stock)).plan.short,
+          short: would.plan.short,
           plan: applied?.plan ?? null,
           held: view ? Object.fromEntries(view.stock.map((e) => [e.key, e.count])) : null,
           makes: view ? view.tiers.map((t) => ({ tier: t.tier, name: t.name, count: t.count })) : null,

@@ -1,5 +1,5 @@
 /**
- * Planet odds by a system's dice (owner 2026-12-01: "build the odds hints"; docs/plan-01122026-procgen-checks.md §4):
+ * Planet odds by a system's dice (owner 2026-12-01: "build the odds hints"; plan-01122026-procgen-checks §4):
  * the age path and richness read the way the measurement did (the Python helper docs/perf/ggg-study-23112026/
  * forge_contents.py), the table cell they pick against the mass code's average, the words, and the Boxels column.
  */
@@ -63,6 +63,7 @@ describe("the odds", () => {
 describe("the Boxels table's Bodies column", () => {
   const col = boxelColumns({
     byId: new Map(),
+   orders: new Map(),
     order: new Map(),
     knownMax: new Map(),
     openRow: () => undefined,

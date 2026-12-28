@@ -18,13 +18,16 @@ import {
 import { ownFootEntriesWithBackups } from "./footScannedCatalog.js";
 import { listJournalFilesChronological, type JournalListFilterOpts } from "./journalWatcher.js";
 import { scanJournalsForStatistics } from "./statisticsScan.js";
+import { speciesNamesOf, statisticsOf } from "./statistics.js";
 import { createBackupService } from "./backupService.js";
 import { APP_USER_AGENT, APP_VERSION } from "./appVersion.js";
-import { buildEncyclopediaPayload, getCachedSpeciesDatabase, getCachedPrices } from "./snapshot.js";
+import { buildEncyclopediaPayload, getCachedSpeciesDatabase, getCachedPrices } from "./speciesDb.js";
 import { createGamePresence } from "./gamePresence.js";
+import { createHudDllAutoUpdate } from "./hudDllAutoUpdate.js";
 import { buildFieldGuide } from "./fieldGuide.js";
-import { getProjectRoot } from "./paths.js";
+import { getProjectRoot, resolveUserSettingsJsonPath } from "./paths.js";
 import { persistJournalDirPreference } from "./journalDirPreference.js";
+import { startAgainForFolder } from "./commanderMigration.js";
 import { buildExoMinimapDto, buildExoOrganicOverlayDto } from "./exoOrganicTracker.js";
 import { portMovedNote } from "./listenPort.js";
 import { communityGoalNoticeText, startCommunityGoalPoller } from "./communityGoals.js";
@@ -36,6 +39,8 @@ import { createJournalPipeline } from "./journalPipeline.js";
 import { createSpeciesDataWatcher } from "./speciesDataWatcher.js";
 import { createLiveJournalLine } from "./liveJournalLine.js";
 import type { BootContext } from "./edexoBootContext.js";
+import { startOwnerExtra } from "./ownerExtra.js";
+import { greenGiantForRecord } from "./greenGiants.js";
 
 export function createJournalServices(ctx: BootContext): void {
   const { store, projectRoot, notices, push, pushFlush } = ctx;
@@ -58,6 +63,8 @@ export function createJournalServices(ctx: BootContext): void {
   // `Status.json`: the game's writes, with an interval as the backstop (statusPoller.ts).
   const statusPoller = createStatusPoller({ store, getJournalDir: () => ctx.journalDir });
   ctx.statusPoller = statusPoller;
+  ctx.guiFocusListeners = new Set();
+  ctx.rhinoListeners = new Set();
 
   /**
    * Both live-file poll rates, applied to the running timers at once.
@@ -91,6 +98,11 @@ export function createJournalServices(ctx: BootContext): void {
     push: () => push(),
     getJournalDir: () => ctx.journalDir,
     getJournalPath: () => journal.path(),
+    giants: {
+      scans: ctx.giantScans,
+      scanOf: ctx.scanOf,
+      verdictOf: (rec) => greenGiantForRecord(rec, ctx.greenSources()),
+    },
   });
   ctx.uploads = uploads;
   const { canonnUploader, eddnUploader, maybeAutoFetchOnArrival, primeEddnFromNewestJournal } = uploads;
@@ -114,6 +126,15 @@ export function createJournalServices(ctx: BootContext): void {
     },
   });
 
+  // The owner's extra module, his exe only (ownerExtra.ts): nothing anywhere else.
+  ctx.stopOwnerExtra = startOwnerExtra({
+    projectRoot,
+    settingsDir: path.dirname(resolveUserSettingsJsonPath()),
+    notices,
+    giantScans: ctx.giantScans,
+    push,
+  });
+
   // Carriers & Stations refresh themselves once fetched (dataAutoRefresh.ts): 12 h / 24 h unless changed.
   ctx.dataAutoRefresh = startDataAutoRefresh(() => push());
 
@@ -124,7 +145,6 @@ export function createJournalServices(ctx: BootContext): void {
       projectRoot,
       notices,
       noticesContext: ctx.noticesContext,
-      gggResearch: ctx.gggResearch,
       achievementWatch: ctx.achievementWatch,
       maybeAutoFetchOnArrival,
       canonnUploader,
@@ -161,6 +181,7 @@ export function createJournalServices(ctx: BootContext): void {
     pushFlush,
     refreshLiveHudFromJournalDir: ctx.refreshLiveHudFromJournalDir,
     primeEddnFromNewestJournal,
+    onHistoryExchanged: () => ctx.achievementWatch.retake(),
   });
   ctx.journal = journal;
 
@@ -176,10 +197,10 @@ export function createJournalServices(ctx: BootContext): void {
     lanKeyRequired: ctx.lanKey != null,
     lanToggle: ctx.cli.lanToggle === true,
     portNote: portMovedNote(ctx.portMovedFrom, ctx.port),
-    lanUrlsWithKey: ctx.lanUrlsWithKey,
+    lanLinks: ctx.lanLinks,
   });
 
-  async function applyNewJournalDirectory(nextRaw: string): Promise<{ ok: boolean; error?: string }> {
+  async function applyNewJournalDirectory(nextRaw: string): Promise<{ ok: boolean; error?: string; commander?: { fid: string; name: string } }> {
     const next = path.normalize(nextRaw.trim());
     if (!next || !existsSync(next)) {
       return { ok: false, error: "Path does not exist." };
@@ -193,6 +214,9 @@ export function createJournalServices(ctx: BootContext): void {
     if (!st.isDirectory()) {
       return { ok: false, error: "Journal path must be a folder." };
     }
+
+    const again = await startAgainForFolder(next);
+    if (again) return again;
 
     ctx.journalDir = next;
     persistJournalDirPreference(next);
@@ -229,7 +253,8 @@ export function createAppServices(ctx: BootContext): void {
 
   const getStatisticsScan = async () =>
     scanJournalsForStatistics(await listJournalFilesChronological(ctx.journalDir, ctx.getJournalListFilterOpts()));
-  ctx.getStatisticsScan = getStatisticsScan;
+  ctx.getStatistics = async () =>
+    statisticsOf(await getStatisticsScan(), speciesNamesOf(projectRoot), store.journalHistoryPreset, Date.now(), (body) => store.firstFootfallBodies.has(body));
 
   /*
     Prepared in the background a while after start (UI review P7, 2026-09-29), so the first open of
@@ -264,6 +289,8 @@ export function createAppServices(ctx: BootContext): void {
   gamePresence.onChange((running) => {
     store.gameRunning = running;
   });
+  // The cockpit HUD's DLL in the game folder, kept up to date while the game is closed (started in edexoBootRun.ts).
+  ctx.hudDllAuto = createHudDllAutoUpdate();
 
   ctx.backupService = createBackupService({
     appDataDir: path.dirname(ctx.userSettingsPath),

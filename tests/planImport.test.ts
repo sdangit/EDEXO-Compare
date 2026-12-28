@@ -66,7 +66,7 @@ describe("plan from EDSY", () => {
     expect(r.error).toBeUndefined();
     expect(r.builds).toHaveLength(1);
     expect(r.builds[0]).toMatchObject({ ship: "explorer_nx", name: "Plan", ident: "PL-01", from: "EDSY" });
-    expect(r.builds[0]!.modules[0]!.engineering).toEqual({ blueprint: "FSD_LongRange", level: 5, quality: 1, effect: "special_fsd_heavy" });
+    expect(r.builds[0]!.modules[0]!.engineering).toEqual({ blueprint: "FSD_LongRange", level: 5, quality: 1, effect: "special_fsd_heavy", modifiers: [] });
     expect(r.builds[0]!.modules[3]!.engineering).toBeNull();
   });
 
@@ -146,6 +146,22 @@ describe("plan from EDSY: half-done grades, blueprint changes, reading again (Fa
       { BlueprintName: "FSD_FastBoot", Level: 5, Quality: 1, ExperimentalEffect: "special_fsd_heavy" },
     );
     expect(steps[0]).toMatchObject({ from: 0, effectToDo: true });
+  });
+
+  it("gives two unnamed builds of one ship type in one paste their own keys, the same on a second read (review R4)", () => {
+    const b = (): PlanBuild => ({ ship: "python", name: "", ident: "", from: "EDSY", modules: [] });
+    const paste = [b(), { ...b(), ship: "anaconda" }, b(), b()];
+    const keys = paste.map((x) => planKey(x, paste));
+    expect(keys).toEqual(["python||", "anaconda||", "python||#2", "python||#3"]);
+    // the first keeps the key a list saved before carries; read again, the same keys come back
+    expect(planKey(paste[0]!)).toBe(keys[0]);
+    const again = [b(), { ...b(), ship: "anaconda" }, b(), b()];
+    expect(again.map((x) => planKey(x, again))).toEqual(keys);
+    // the server keeps 120 characters: a numbered key stays distinct within them
+    const long = [{ ...b(), name: "x".repeat(200) }, { ...b(), name: "x".repeat(200) }];
+    const lk = long.map((x) => planKey(x, long));
+    expect(lk[1]!.length).toBeLessThanOrEqual(120);
+    expect(lk[1]!.slice(0, 120)).not.toBe(lk[0]!.slice(0, 120));
   });
 });
 

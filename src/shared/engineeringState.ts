@@ -51,6 +51,20 @@ export interface EngModule {
   engineering: EngEngineering | null;
 }
 
+/**
+ * A ship's totals as its Loadout gives them (owner 2026-12-18: "Engineering build vs build comparison, same page -
+ * EDSY/SLEF vs current build"): the game's own numbers, and EDSY's SLEF carries the same fields, so the two compare.
+ */
+export interface EngShipStats {
+  /** The game's "max": empty hold, fuel for one jump. */
+  maxJumpLy: number | null;
+  unladenMass: number | null;
+  cargo: number | null;
+  fuelMain: number | null;
+  fuelReserve: number | null;
+  rebuy: number | null;
+}
+
 export interface EngShip {
   id: number;
   type: string;
@@ -67,6 +81,8 @@ export interface EngShip {
   inTransit: boolean;
   hot: boolean;
   value: number | null;
+  /** From its last Loadout; absent in a cache from before (format 53 re-reads the journals). */
+  stats?: EngShipStats | null;
 }
 
 export interface EngStoredModule {
@@ -125,6 +141,8 @@ export interface EngLocker {
   data: Record<string, number>;
 }
 
+export type EngCarrierKind = "fleet" | "squadron";
+
 export interface EngineeringState {
   currentShipId: number | null;
   /** Where the commander is (the ship flown sits here). */
@@ -139,6 +157,8 @@ export interface EngineeringState {
   currentLoadoutId: number | null;
   locker: EngLocker | null;
   lockerAt: string | null;
+  /** MarketID of a carrier the commander has been to or owns -> which kind it is ({@link carrierOf}). */
+  carriers: Record<string, EngCarrierKind>;
   /** MarketID -> "raw" | "manufactured" | "encoded", from the commander's own trades there. */
   traderKinds: Record<string, string>;
   /** MarketID -> "human" | "guardian", from the commander's own unlocks there. */
@@ -150,6 +170,11 @@ export interface EngineeringState {
    * beats the published tables (they disagree for some items; research 2026-12-13).
    */
   brokerPaid: Record<string, EngBrokerPaid>;
+  /**
+   * Merc Coin held (Operations' currency, owner 2026-12-20: engineers charge it per roll on some blueprints), from the
+   * last Statistics event (written at each login: Bank_Account.MercCoins_Current); null before one is read.
+   */
+  mercCoins?: { current: number; at: string } | null;
 }
 
 export interface EngBrokerPaid {
@@ -173,14 +198,17 @@ export function newEngineering(): EngineeringState {
     currentLoadoutId: null,
     locker: null,
     lockerAt: null,
+    carriers: {},
     traderKinds: {},
     brokerKinds: {},
     brokerUnlocked: {},
     brokerPaid: {},
+    mercCoins: null,
   };
 }
 
 export const ENGINEERING_EVENTS: ReadonlySet<string> = new Set([
+  "Statistics",
   "LoadGame",
   "Loadout",
   "SetUserShipName",
@@ -203,6 +231,8 @@ export const ENGINEERING_EVENTS: ReadonlySet<string> = new Set([
   "CarrierJump",
   "Docked",
   "Undocked",
+  "CarrierLocation",
+  "CarrierStats",
   "SuitLoadout",
   "SwitchSuitLoadout",
   "CreateSuitLoadout",
@@ -236,6 +266,34 @@ const loc = (v: unknown): string | null => {
 /** "utilitysuit_class3" -> 3; "wpn_m_assaultrifle_kinetic_fauto" + Class 2 -> 2. */
 const gradeOf = (name: string, cls: unknown): number | null => numOr(cls) ?? numOr(Number(/_class(\d)/i.exec(name)?.[1]));
 
+/** A Loadout's (or SLEF's) totals; null when it names none of them. */
+export function loadoutStats(line: Record<string, unknown>): EngShipStats | null {
+  const fuel = line.FuelCapacity && typeof line.FuelCapacity === "object" ? (line.FuelCapacity as Line) : null;
+  const out: EngShipStats = {
+    maxJumpLy: numOr(line.MaxJumpRange),
+    unladenMass: numOr(line.UnladenMass),
+    cargo: numOr(line.CargoCapacity),
+    fuelMain: numOr(fuel?.Main),
+    fuelReserve: numOr(fuel?.Reserve),
+    rebuy: numOr(line.Rebuy),
+  };
+  return Object.values(out).some((v) => v != null) ? out : null;
+}
+
+/** A module's modifiers as the journal (or SLEF) lists them. EDSY's SLEF has no LessIsGood: false there. */
+export function modifiersOf(v: unknown): EngModifier[] {
+  return arr(v).map((m) => {
+    const out: EngModifier = {
+      label: str(m.Label),
+      value: numOr(m.Value),
+      original: numOr(m.OriginalValue),
+      lessIsGood: m.LessIsGood === 1 || m.LessIsGood === true,
+    };
+    if (typeof m.ValueStr === "string" && m.ValueStr) out.text = m.ValueStr;
+    return out;
+  });
+}
+
 function engineeringOf(v: unknown): EngEngineering | null {
   if (!v || typeof v !== "object") return null;
   const e = v as Line;
@@ -250,16 +308,7 @@ function engineeringOf(v: unknown): EngEngineering | null {
     quality: numOr(e.Quality) ?? 0,
     effect: str(e.ExperimentalEffect) || null,
     effectName: loc(e.ExperimentalEffect_Localised),
-    modifiers: arr(e.Modifiers).map((m) => {
-      const out: EngModifier = {
-        label: str(m.Label),
-        value: numOr(m.Value),
-        original: numOr(m.OriginalValue),
-        lessIsGood: m.LessIsGood === 1 || m.LessIsGood === true,
-      };
-      if (typeof m.ValueStr === "string" && m.ValueStr) out.text = m.ValueStr;
-      return out;
-    }),
+    modifiers: modifiersOf(e.Modifiers),
   };
 }
 
@@ -269,7 +318,8 @@ function engineeringOf(v: unknown): EngEngineering | null {
  * phantom ship and the SRV's name replaced the ship's type (and so its modules, as "another ship").
  */
 const ON_FOOT = /suit_class\d|^flightsuit$/i;
-const VEHICLE = /^testbuggy$|^combat_multicrew_srv|_fighter$|^gdn_hybrid_fighter/i;
+// Apex taxis ("adder_taxi") too: no ship of the commander's (Fable review 2026-12-15, by the reader).
+const VEHICLE = /^testbuggy$|^combat_multicrew_srv|^mev_|^lander\d|_fighter$|^gdn_hybrid_fighter|_taxi$/i;
 export const isSuitOrVehicle = (type: unknown): boolean => typeof type === "string" && (ON_FOOT.test(type) || VEHICLE.test(type));
 
 function ship(st: EngineeringState, shipId: number, type?: string): EngShip {
@@ -290,6 +340,7 @@ function ship(st: EngineeringState, shipId: number, type?: string): EngShip {
       inTransit: false,
       hot: false,
       value: null,
+      stats: null,
     };
     st.ships[k] = s;
   } else if (type && lc(type) !== s.type) {
@@ -302,11 +353,35 @@ function ship(st: EngineeringState, shipId: number, type?: string): EngShip {
       s.ident = "";
       s.typeName = null;
       s.value = null;
+      s.stats = null;
     }
     s.type = lc(type);
   }
   return s;
 }
+
+/** The game's numbers for carriers of both kinds, mixed; the stations built by commanders come after them. */
+const isCarrierNumber = (market: number): boolean => market >= 3_700_000_000 && market < 3_750_000_000;
+
+/**
+ * Which kind of carrier `market` is. Docked at one of a squadron, the game says "FleetCarrier" too, and `StoredShips`
+ * gives a ship elsewhere the bare number: what tells them apart is the name, "ABC-12D" for a fleet carrier and the
+ * squadron's four characters for the other. The commander's own say it themselves (`CarrierType`). A ship is stored only
+ * where one has docked, so the name was there before the ship. True when it is news.
+ */
+function noteCarrier(st: EngineeringState, market: number | null, name: unknown, type?: unknown): boolean {
+  if (market == null || !isCarrierNumber(market)) return false;
+  const n = str(name).trim();
+  const kind: EngCarrierKind | null =
+    type === "SquadronCarrier" || (!type && /^[A-Z0-9]{4}$/.test(n)) ? "squadron" : type === "FleetCarrier" || /^[A-Z0-9]{3}-[A-Z0-9]{3}$/.test(n) ? "fleet" : null;
+  if (!kind || st.carriers[String(market)] === kind) return false;
+  st.carriers[String(market)] = kind;
+  return true;
+}
+
+/** The kind of carrier a ship is stored on; null when it is on none, on its way, or on one the journals do not name. */
+export const carrierOf = (st: Pick<EngineeringState, "carriers">, s: Pick<EngShip, "marketId" | "inTransit">): EngCarrierKind | null =>
+  s.inTransit || s.marketId == null ? null : (st.carriers[String(s.marketId)] ?? null);
 
 /** The ship flown sits where the commander is. */
 function placeCurrent(st: EngineeringState): void {
@@ -409,6 +484,7 @@ export function engineeringLine(st: EngineeringState, line: Line): boolean {
       if (typeof line.ShipName === "string") s.name = line.ShipName.trim();
       if (typeof line.ShipIdent === "string") s.ident = line.ShipIdent.trim();
       s.value = numOr(line.HullValue) != null ? (numOr(line.HullValue) ?? 0) + (numOr(line.ModulesValue) ?? 0) : s.value;
+      s.stats = loadoutStats(line);
       s.loadoutAt = at;
       s.modules = arr(line.Modules).map((m) => ({
         slot: str(m.Slot),
@@ -435,6 +511,18 @@ export function engineeringLine(st: EngineeringState, line: Line): boolean {
       const m = s?.modules?.find((x) => x.slot === slot && (!item || x.item === item));
       const e = engineeringOf(line);
       if (!m || !e) return false;
+      // One roll line in seven of his carries no experimental effect though the module has one (Fable review R5): the
+      // effect named as applied, else the module's own while the blueprint stays (a new blueprint clears it in the game).
+      if (!e.effect) {
+        const applied = str(line.ApplyExperimentalEffect);
+        if (applied) {
+          e.effect = applied;
+          e.effectName = loc(line.ApplyExperimentalEffect_Localised);
+        } else if (m.engineering?.effect && m.engineering.blueprint === e.blueprint) {
+          e.effect = m.engineering.effect;
+          e.effectName = m.engineering.effectName;
+        }
+      }
       m.engineering = e;
       break;
     }
@@ -447,6 +535,7 @@ export function engineeringLine(st: EngineeringState, line: Line): boolean {
       break;
     }
     case "StoredShips": {
+      noteCarrier(st, id(line.MarketID), line.StationName);
       const owned = new Set<string>();
       if (st.currentShipId != null) owned.add(String(st.currentShipId));
       for (const x of arr(line.ShipsHere)) {
@@ -532,12 +621,17 @@ export function engineeringLine(st: EngineeringState, line: Line): boolean {
         station: line.Docked === true ? str(line.StationName) || null : null,
         marketId: line.Docked === true ? id(line.MarketID) : null,
       };
+      noteCarrier(st, st.here.marketId, st.here.station);
       placeCurrent(st);
       break;
     case "Docked":
       st.here = { system: str(line.StarSystem) || st.here.system, station: str(line.StationName) || null, marketId: id(line.MarketID) };
+      noteCarrier(st, st.here.marketId, st.here.station);
       placeCurrent(st);
       break;
+    case "CarrierLocation":
+    case "CarrierStats":
+      return noteCarrier(st, id(line.CarrierID), line.Callsign, line.CarrierType);
     case "Undocked":
       st.here = { ...st.here, station: null, marketId: null };
       placeCurrent(st);
@@ -561,9 +655,15 @@ export function engineeringLine(st: EngineeringState, line: Line): boolean {
     case "MassModuleStore": {
       if (!st.stored) return false; // nothing known to add to until the first StoredModules
       const items = ev === "ModuleStore" ? [line] : arr(line.Items);
+      // A line read twice stores nothing new, but two identical modules in one line are two (review 2026-12-13
+      // 3.5): the n-th copy of an item in this line is new while fewer than n of it carry this line's time.
+      const nth = new Map<string, number>();
       for (const x of items) {
         const item = lc(ev === "ModuleStore" ? x.StoredItem : x.Name);
-        if (!item || st.stored.some((m) => m.at === at && m.item === item)) continue;
+        if (!item) continue;
+        const n = (nth.get(item) ?? 0) + 1;
+        nth.set(item, n);
+        if (st.stored.filter((m) => m.at === at && m.item === item).length >= n) continue;
         st.stored.push({
           item,
           itemName: loc(ev === "ModuleStore" ? x.StoredItem_Localised : x.Name_Localised),
@@ -592,19 +692,31 @@ export function engineeringLine(st: EngineeringState, line: Line): boolean {
       if (!st.stored) return false;
       const slot = id(line.StorageSlot);
       const item = lc(line.SellItem);
-      const i = st.stored.findIndex((x) => (slot != null && x.storageSlot === slot) || (slot == null && x.item === item));
+      // A module stored since the last StoredModules has no slot yet: matched by its item then.
+      let i = slot == null ? -1 : st.stored.findIndex((x) => x.storageSlot === slot);
+      if (i < 0) i = st.stored.findIndex((x) => x.item === item && (slot == null || x.storageSlot == null));
       if (i >= 0) st.stored.splice(i, 1);
       break;
     }
     case "FetchRemoteModule": {
       if (!st.stored) return false;
       const slot = id(line.StorageSlot);
-      const x = st.stored.find((m) => slot != null && m.storageSlot === slot);
+      const item = lc(line.StoredItem);
+      // As for a sale: a module stored since the last StoredModules has no slot yet, so it is found by its item.
+      const x =
+        (slot != null ? st.stored.find((m) => m.storageSlot === slot) : undefined) ??
+        (item ? st.stored.find((m) => m.storageSlot == null && m.item === item && !m.inTransit) : undefined);
       if (x) {
         x.inTransit = true;
         x.system = st.here.system;
         x.marketId = st.here.marketId;
       }
+      break;
+    }
+    case "Statistics": {
+      const bank = line.Bank_Account as Record<string, unknown> | undefined;
+      const n = bank && typeof bank.MercCoins_Current === "number" ? bank.MercCoins_Current : null;
+      if (n != null) st.mercCoins = { current: n, at: str(line.timestamp) };
       break;
     }
     case "EngineerProgress": {
@@ -732,9 +844,11 @@ export function hydrateEngineering(v: unknown): EngineeringState {
     weapons: o.weapons && typeof o.weapons === "object" ? o.weapons : {},
     loadouts: o.loadouts && typeof o.loadouts === "object" ? o.loadouts : {},
     stored: Array.isArray(o.stored) ? o.stored : null,
+    carriers: o.carriers && typeof o.carriers === "object" ? o.carriers : {},
     traderKinds: o.traderKinds && typeof o.traderKinds === "object" ? o.traderKinds : {},
     brokerKinds: o.brokerKinds && typeof o.brokerKinds === "object" ? o.brokerKinds : {},
     brokerUnlocked: o.brokerUnlocked && typeof o.brokerUnlocked === "object" ? o.brokerUnlocked : {},
     brokerPaid: o.brokerPaid && typeof o.brokerPaid === "object" ? o.brokerPaid : {},
+    mercCoins: o.mercCoins && typeof o.mercCoins.current === "number" ? o.mercCoins : null,
   };
 }

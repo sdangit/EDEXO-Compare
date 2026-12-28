@@ -1,6 +1,7 @@
 /**
- * The system map's exobiology: which bodies carry exo markers, one memoised matcher run per bio body, and the value tier and payout range read from it. Split out of systemMap.ts (code review D, 2026-09-27).
+ * The system map's exobiology: which bodies have life by the scans, one memoised matcher run per bio body, and the value tier and payout range read from it. Split out of systemMap.ts (code review D, 2026-09-27).
  */
+import { exoFilterRules, exoFilterView } from "../shared/exoFilter.js";
 import type { SpatialCatalogue } from "../shared/spatialGates.js";
 import type {
   BodyExoState,
@@ -10,7 +11,8 @@ import type {
   SpeciesDatabase,
   SpeciesMatch,
 } from "../shared/types.js";
-import { computeExoPayoutRangeFromMatches, resolveOrganicSlotCount } from "./exoPayoutRange.js";
+import { UNOBSERVED } from "../shared/observedFlag.js";
+import { computeExoPayoutRangeFromMatches, payoutCandidates, resolveOrganicSlotCount } from "./exoPayoutRange.js";
 import type { GameStateStore } from "./gameState.js";
 import { matchCacheEpoch } from "./matchCacheEpoch.js";
 import { shownSpeciesMatches } from "./matchSpecies.js";
@@ -19,20 +21,6 @@ import { getProjectRoot } from "./paths.js";
 import { PriceIndex, lookupPriceStrict } from "./priceList.js";
 import { bodyKey } from "../shared/bodyKey.js";
 
-/**
- * Is there anything to say about biology on this body?
- *
- * Four of these are evidence that life *is* there. The fifth is different and was missing: a
- * landable body whose conditions are known at all. Flying to a body writes a complete `AutoScan`
- * and no signal count — the count only arrives from an FSS or a DSS — so a commander who flew out
- * saw nothing at all, reported on Blu Thua VH-G b38-1 1 where the journal has no `FSSBodySignals`
- * anywhere and the first count came at DSS two minutes later.
- *
- * Predicting from conditions alone is a weaker claim than a signal count and must be shown as one:
- * "these species could live here", not "these species are here". But it is the claim the app exists
- * to make, and withholding it until the commander has already probed the body answers the question
- * after it stopped mattering.
- */
 /**
  * *Why* this body is showing candidates — which is not the same as whether it should.
  *
@@ -55,28 +43,12 @@ export function exoMarkerBasis(b: BodyExoState): ExoMarkerBasis {
 }
 
 /**
- * Does the **journal** say there is life here — as opposed to "could there be".
- *
- * The map's bio filter, its bio-body count and the glow on a node all answer the first question, and
- * they went wrong the moment {@link bodyHasExoMarkers} learned to include auto-scanned bodies: on
- * Blu Thua ML-P b47-2 every landable rock in the system came back `hasExobiology`, so the mark that
- * used to pick out the nine bodies carrying signals picked out nineteen and meant nothing. Candidate
- * lists still want the wide test — saying what the conditions suit is the whole point of it — but a
- * map legend that reads "biological signals" must only ever mark bodies that have them.
+ * Has a scan found life here: a signal count, a genus or something sampled? The body tabs' rule (journalBioBodies), and
+ * the map's: its bio mark, value tier and species list (owner, 2026-12-23). What a body's conditions alone would suit is
+ * on neither: the map once listed it, also on worlds the FSS had read without finding life.
  */
 export function bodyHasJournalExoEvidence(b: BodyExoState): boolean {
   return exoMarkerBasis(b) !== "conditions" && exoMarkerBasis(b) !== "none";
-}
-
-export function bodyHasExoMarkers(b: BodyExoState): boolean {
-  const hasBioCount = b.biologicalSignals !== null && b.biologicalSignals > 0;
-  const hasHints = !!(b.genusHints && b.genusHints.length);
-  const confirmed = b.confirmedVariants.length > 0;
-  const organicLocks = b.organicGenusLocks.length > 0;
-  // Landable and described: enough to say what could grow, never enough to say what does.
-  const predictable =
-    b.scan?.Landable === true && typeof b.scan.PlanetClass === "string" && b.scan.PlanetClass.trim() !== "";
-  return hasBioCount || hasHints || confirmed || organicLocks || predictable;
 }
 
 /**
@@ -87,8 +59,8 @@ export function bodyHasExoMarkers(b: BodyExoState): boolean {
  * each rebuilding the same match context and walking the same 108 species. On a 27-body system that
  * is 81 runs of the matcher to produce 27 results.
  *
- * Computed in the caller's loop and handed down. Null means the body has nothing to say — no exo
- * markers, or no scan that names a planet class — which all three consumers used to decide for
+ * Computed in the caller's loop and handed down. Null means the body has nothing to say — no life
+ * found, or no scan that names a planet class — which all three consumers used to decide for
  * themselves, in the same words.
  */
 export interface ExoMatchRun {
@@ -102,8 +74,10 @@ export interface ExoMatchRun {
    * decorate 108 rows per body for three fields nobody here reads.
    */
   matches: MatcherRow[];
-  /** `shownSpeciesMatches(matches)`, since all three consumers want the shown tier and not the rest. */
+  /** `shownSpeciesMatches(matches)`: the shown tier and not the rest. */
   shown: MatcherRow[];
+  /** {@link shown} through the commander's filter, for the value tier and the species list (never the sell range). */
+  listed?: MatcherRow[];
   approximateMatchingUsed: boolean;
 }
 
@@ -139,7 +113,6 @@ function exoMatchSignature(
     spatialCatalogue ? 1 : 0,
     store.explorationScansRevision,
     store.remoteSystems.get(addr)?.fetchedAt ?? "",
-    store.includeBacteriumInSearch ? 1 : 0,
     JSON.stringify(store.systemPositions.get(addr) ?? null),
     current,
     store.fssAllBodiesCompleteSystems.has(addr) ? 1 : 0,
@@ -152,15 +125,15 @@ export function exoMatchRun(
   db: SpeciesDatabase,
   r: ExplorationScanRecord,
   spatialCatalogue: SpatialCatalogue | null,
+  exo: BodyExoState | undefined,
 ): ExoMatchRun | null {
   const key = bodyKey(r.systemAddress, r.bodyId);
-  const exo = store.bioBodyState(key);
   const sig = exoMatchSignature(store, db, r, exo, spatialCatalogue);
   let memo = exoMatchMemos.get(store);
   if (!memo) exoMatchMemos.set(store, (memo = new Map()));
   const hit = memo.get(key);
   if (hit && hit.sig === sig) return hit.run;
-  const run = exoMatchRunUncached(store, db, r, exo, spatialCatalogue);
+  const run = exoMatchRunUncached(store, db, exo, spatialCatalogue);
   if (memo.size > 2_000) memo.clear();
   memo.set(key, { sig, run });
   return run;
@@ -169,18 +142,16 @@ export function exoMatchRun(
 function exoMatchRunUncached(
   store: GameStateStore,
   db: SpeciesDatabase,
-  r: ExplorationScanRecord,
   exo: BodyExoState | undefined,
   spatialCatalogue: SpatialCatalogue | null,
 ): ExoMatchRun | null {
-  if (!exo || !bodyHasExoMarkers(exo)) return null;
+  if (!exo || !bodyHasJournalExoEvidence(exo)) return null;
   /*
     The body tab's chain (code review 2026-10-10, B18; owner, 2026-10-07: "same step everywhere"): the
     map ran the matcher and the genus veto only, with no ranking and no 1 % floors, so it listed rows
     the tab hid and coloured bodies by candidates the tab did not offer.
   */
   const pipe = runCandidatePipeline(exo, store, db, getProjectRoot(), {
-    includeBacterium: store.includeBacteriumInSearch,
     spatialCatalogue,
   });
   if (!pipe) return null;
@@ -191,6 +162,29 @@ function exoMatchRunUncached(
     shown: shownSpeciesMatches(pipe.matches),
     approximateMatchingUsed: pipe.run.approximateMatchingUsed,
   };
+}
+
+/** The rows the map names and colours by: the body tab's own where it has them, else this run through the filter. */
+function listedRows(store: GameStateStore, prices: PriceIndex, run: ExoMatchRun): MatcherRow[] {
+  if (run.listed) return run.listed;
+  if (exoFilterRules(store.exoFilter) === 0) return run.shown;
+  const wf = store.bodyDetailedFootfallState.get(run.exo.key);
+  const matches = run.shown.map((m) => ({
+    ...m,
+    priceCredits: lookupPriceStrict(prices, m.entry.displayName, m.entry.id),
+  })) as SpeciesMatch[];
+  return exoFilterView(
+    {
+      state: run.exo,
+      mergedScan: run.scan,
+      matches,
+      exoPayoutRange: {
+        journalWasFootfalled: wf === undefined ? null : wf === true,
+        commanderFirstFootfall: store.firstFootfallBodies.has(run.exo.key),
+      } as ExoPayoutRangeDTO,
+    },
+    store.exoFilter,
+  ).shown;
 }
 
 /**
@@ -209,7 +203,7 @@ export function maxExoHeuristicPair(
   const mult: 1 | 5 = store.firstFootfallBodies.has(bk) ? 5 : 1;
   const vals: number[] = [];
   // Value tiers colour the map. A demoted candidate must not make a body look rich.
-  for (const m of run.shown) {
+  for (const m of listedRows(store, prices, run)) {
     const p = lookupPriceStrict(prices, m.entry.displayName, m.entry.id);
     if (p != null) vals.push(p * mult);
   }
@@ -221,6 +215,7 @@ export function maxExoHeuristicPair(
 
 export function buildExoPayoutRangeForRecord(
   store: GameStateStore,
+  db: SpeciesDatabase,
   prices: PriceIndex,
   r: ExplorationScanRecord,
   run: ExoMatchRun | null,
@@ -232,14 +227,18 @@ export function buildExoPayoutRangeForRecord(
   const mult: 1 | 5 = store.firstFootfallBodies.has(bk) ? 5 : 1;
   const wf = store.bodyDetailedFootfallState.get(bk);
   const journalWasFootfalled = wf === undefined ? null : wf === true;
+  const payout = payoutCandidates(run.matches, run.exo, db);
   const range = computeExoPayoutRangeFromMatches(
-    run.shown,
+    payout.rows,
     prices,
     slots,
     slotSource,
     mult,
     journalWasFootfalled,
     mult === 5,
+    UNOBSERVED,
+    UNOBSERVED,
+    payout.found,
   );
   const kind = store.noFirstFootfallInSystem(r.systemAddress) ? store.systemKind(r.systemAddress) : null;
   if (range && kind && kind !== "empty") range.noFootfallSystemKind = kind;
@@ -247,7 +246,6 @@ export function buildExoPayoutRangeForRecord(
 }
 
 export function scanForMatch(
-  store: GameStateStore,
   r: ExplorationScanRecord,
   exo: BodyExoState | undefined,
 ): PlanetScan | null {
@@ -272,7 +270,11 @@ export function scanForMatch(
   };
 }
 
-export function exoMatchSummaries(run: ExoMatchRun | null): { displayName: string; id: string }[] {
+export function exoMatchSummaries(
+  store: GameStateStore,
+  prices: PriceIndex,
+  run: ExoMatchRun | null,
+): { displayName: string; id: string }[] {
   if (!run) return [];
-  return run.shown.slice(0, 48).map((m) => ({ displayName: m.entry.displayName, id: m.entry.id }));
+  return listedRows(store, prices, run).slice(0, 48).map((m) => ({ displayName: m.entry.displayName, id: m.entry.id }));
 }

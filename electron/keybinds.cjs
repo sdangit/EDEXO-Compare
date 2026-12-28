@@ -7,7 +7,7 @@
   "Idea behind it, the user won't have to alt tab to the browser window in order to switch bodies, or
   if they have a single key stroke they want to bind the HUD to, they can."
 
-  Eleven actions: show / hide the HUDs (it was Ctrl+Alt+H, fixed), previous and next body tab (F1 and F2
+  The actions (ACTIONS below; the main ones): show / hide the HUDs (it was Ctrl+Alt+H, fixed), previous and next body tab (F1 and F2
   by default), clear the notices on the bell (F5; owner, 2026-10-05), and boxel scanning (owner,
   2026-10-06; server/boxelRun.ts): copy the next system to fly (F6), start / finish a boxel run (F7),
   and step to the previous / next system still to fly (F8 / F9); previous / next screen tab (Shift+F1 /
@@ -30,14 +30,14 @@ const { writeFileAtomic } = require("./atomicWrite.cjs");
   `group` is the launcher's folding section (owner, 2026-10-06: "key-binds in launcher under collapsible
   categories"), in the order of GROUPS.
 */
-const GROUPS = ["HUD", "Body tabs", "Screen tabs", "Notices", "Radar", "Boxels", "In the EDEXO window"];
+const GROUPS = ["HUD", "Body tabs", "Screen tabs", "Notices", "Radar", "Boxels", "Screenshots", "In the EDEXO window"];
 /*
   `windowOnly` (plan-1.4.6 §92, owner 2026-12-10: "/ is fine as default ... add to keybinds in EDEXO launcher for users
   to customize"): never registered with Windows, which would take "/" from Discord, browsers and the game's chat. The
   EDEXO page reads the bind (getKeybinds) and acts on it itself, only while it has the focus and no field is typed in
   (src/client/windowKeys.ts). Still checked for a duplicate of a global bind, which would never reach the page.
 */
-/** @type {Record<string, { default: string, label: string, gameOnly?: boolean, windowOnly?: boolean, group: string }>} */
+/** @type {Record<string, { default: string, label: string, gameOnly?: boolean, windowOnly?: boolean, reserved?: string[], group: string }>} */
 const ACTIONS = {
   hudToggle: { default: "Control+Alt+H", label: "Show / hide the HUDs", group: "HUD" },
   bodyPrev: { default: "F1", label: "Previous body tab", gameOnly: true, group: "Body tabs" },
@@ -53,7 +53,19 @@ const ACTIONS = {
   boxelRun: { default: "F7", label: "Start / finish a boxel run", gameOnly: true, group: "Boxels" },
   boxelPrev: { default: "F8", label: "Copy the previous boxel system", gameOnly: true, group: "Boxels" },
   boxelNext: { default: "F9", label: "Copy the next boxel system after that", gameOnly: true, group: "Boxels" },
+  // Screenshots (plan-1.4.8 item 14): presses the game's own F10 for him, then the launcher converts the shot.
+  // Never F10 / Alt+F10 (review 2026-12-18): the bind presses them, so it would swallow the game's own key and start
+  // itself again on its own press.
+  screenshot: {
+    default: "",
+    label: "Take a screenshot (the game's F10, saved in your format)",
+    gameOnly: true,
+    reserved: ["F10", "Alt+F10"],
+    group: "Screenshots",
+  },
   searchOpen: { default: "/", label: "Open the system search", windowOnly: true, group: "In the EDEXO window" },
+  // Compare's Simple / Advanced look (plan-1.4.8 item 18; src/client/SimpleLook.tsx).
+  compareLook: { default: "Shift+L", label: "Switch Compare's Simple / Advanced look", windowOnly: true, group: "In the EDEXO window" },
 };
 
 const MODIFIERS = new Set(["Control", "Ctrl", "CommandOrControl", "CmdOrCtrl", "Alt", "Shift", "Super", "Meta"]);
@@ -141,6 +153,10 @@ function createKeybinds(deps) {
         status[k] = "invalid";
         continue;
       }
+      if (ACTIONS[k].reserved?.some((r) => r.toLowerCase() === acc.toLowerCase())) {
+        status[k] = "reserved";
+        continue;
+      }
       if (seen.has(acc.toLowerCase())) {
         status[k] = "duplicate";
         continue;
@@ -207,10 +223,6 @@ function createKeybinds(deps) {
     };
   }
 
-  /*
-    While the launcher records a new bind, the current ones step aside: a registered global key never
-    reaches any window, so pressing F1 to keep F1 would otherwise record nothing.
-  */
   /** The game came to the front (true) or something else did: game-only binds follow it. */
   /** @param {boolean} on */
   function setGameFocused(on) {
@@ -220,6 +232,10 @@ function createKeybinds(deps) {
     if (!paused) apply();
   }
 
+  /*
+    While the launcher records a new bind, the current ones step aside: a registered global key never
+    reaches any window, so pressing F1 to keep F1 would otherwise record nothing.
+  */
   /** @param {unknown} on */
   function pause(on) {
     paused = !!on;

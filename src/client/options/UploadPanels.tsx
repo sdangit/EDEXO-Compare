@@ -1,258 +1,164 @@
 /**
- * Options: sending to Canonn, to EDDN and to EDEXO-API (moved out of OptionsPanels.tsx, audit 2026-10-22; EDEXO-API
- * owner 2026-12-06).
+ * What each online service is, what goes to it and under whose name, in the words of Options › Online data, and the
+ * line on what this session sent.
  */
-import { FoldPanel } from "../ui/Fold";
-import type { AppSnapshot } from "@shared/types";
-import { useState } from "react";
-import { postSetting } from "./postSetting";
+import type { ReactNode } from "react";
 
+const n = (v: number) => v.toLocaleString("en-US");
 
-/**
- * Contributing discoveries back to Canonn Research.
- *
- * The privacy line is the point of this panel, not a footnote on it. Canonn's endpoint takes the
- * journal line verbatim with the commander's name attached — there is no anonymous form and no key
- * to scope it down — so the switch itself is the whole consent and it has to say so **before** it is
- * flipped, not behind the `?`. That is the one difference from the two EDSM boxes: everything else
- * folds away, and "your CMDR name is shared" does not.
- */
-export function CanonnUploadPanel({ state }: { state: AppSnapshot["canonnUpload"] }) {
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-
-  return (
-    <FoldPanel
-      foldKey="options-canonn"
-      defaultOpen={false}
-      className="options-meta-block"
-      title="Send to Canonn"
-      summary={state.enabled ? "on" : "off"}
-      help={
-        <>
-          <p>
-            Canonn Research is a community science archive of exobiology and other discoveries. Sending yours
-            adds them to its research; nothing in this app depends on it.
-          </p>
-          <p>
-            <strong>What is sent</strong> — organic scans, the sales that date them, codex entries, and
-            whatever else Canonn is currently asking for, as the game wrote them.
-          </p>
-          <p>
-            <strong>Only live events.</strong> Turning this on never uploads your existing journals; it starts
-            from the next thing you scan.
-          </p>
-          <p>
-            <a href="https://canonn.science/" target="_blank" rel="noreferrer noopener">
-              canonn.science
-            </a>
-          </p>
-        </>
-      }
-    >
-      <p className="dim options-canonn-privacy">
-        <strong>Your CMDR name is shared.</strong> Canonn's archive is keyed on it and there is no anonymous
-        form.
-      </p>
-
-      <label className="options-toggle">
-        <input
-          type="checkbox"
-          checked={state.enabled}
-          disabled={busy}
-          onChange={(ev) => {
-            const enabled = ev.target.checked;
-            setBusy(true);
-            setMsg(null);
-            void postSetting("/api/settings/canonn-upload", { enabled })
-              .then((r) => {
-                if (!r.ok) setMsg(r.error ?? "Could not change the setting.");
-              })
-              .finally(() => setBusy(false));
-          }}
-        />
-        <span>Send my discoveries to Canonn</span>
-      </label>
-
-      {state.enabled && state.sent + state.failed > 0 ? (
-        <p className="dim options-canonn-tally">
-          This session: {state.sent.toLocaleString("en-US")} sent
-          {state.failed > 0 ? `, ${state.failed.toLocaleString("en-US")} not accepted` : ""}.
-        </p>
-      ) : null}
-
-      {msg ? <p className="warn tiny">{msg}</p> : null}
-    </FoldPanel>
-  );
+export interface SendTally {
+  sent: number;
+  failed: number;
+  pending?: number;
 }
 
-/**
- * Sending live events to EDDN, the relay every other community tool listens to (owner, 2026-09-24).
- *
- * Off by default, and like Canonn the switch is the whole consent — so what leaves the machine is
- * said in the panel, not only behind the `?`. Unlike Canonn, EDDN scrambles the name before anyone
- * downstream sees it, and the panel says that too.
- */
-export function EddnUploadPanel({ state }: { state: AppSnapshot["eddnUpload"] }) {
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-
-  return (
-    <FoldPanel
-      foldKey="options-eddn"
-      defaultOpen={false}
-      className="options-meta-block"
-      title="Send to EDDN"
-      summary={state.enabled ? "on" : "off"}
-      help={
-        <>
-          <p>
-            EDDN is the Elite Dangerous Data Network: EDSM, Spansh, Inara and the other community tools build
-            their galaxy maps from what players' apps send there. This app reports as
-            &ldquo;EDEXO-Compare&rdquo;.
-          </p>
-          <p>
-            <strong>What is sent</strong> — jumps, body scans, surface and FSS signals, organic scans (log and
-            sample), codex entries, your plotted route, the stations you dock at, and the market of a station when you open
-            it (prices, stock, demand). Fuel, fines, reputation
-            and anything else about you are removed first, as EDDN requires.
-          </p>
-          <p>
-            <strong>Only live events.</strong> Turning this on never uploads your existing journals; it starts
-            from the next thing you do in game.
-          </p>
-          <p>
-            <a href="https://github.com/EDCD/EDDN" target="_blank" rel="noreferrer noopener">
-              github.com/EDCD/EDDN
-            </a>
-          </p>
-        </>
-      }
-    >
-      <p className="dim options-canonn-privacy">
-        <strong>Your CMDR name is sent to EDDN</strong>, which scrambles it before passing the data on — the
-        tools that receive it never see it.
-      </p>
-
-      <label className="options-toggle">
-        <input
-          type="checkbox"
-          checked={state.enabled}
-          disabled={busy}
-          onChange={(ev) => {
-            const enabled = ev.target.checked;
-            setBusy(true);
-            setMsg(null);
-            void postSetting("/api/settings/eddn-upload", { enabled })
-              .then((r) => {
-                if (!r.ok) setMsg(r.error ?? "Could not change the setting.");
-              })
-              .finally(() => setBusy(false));
-          }}
-        />
-        <span>Send my live events to EDDN</span>
-      </label>
-
-      {state.enabled && state.sent + state.failed > 0 ? (
-        <p className="dim options-canonn-tally">
-          This session: {state.sent.toLocaleString("en-US")} sent
-          {state.failed > 0 ? `, ${state.failed.toLocaleString("en-US")} not accepted` : ""}.
-        </p>
-      ) : null}
-
-      {msg ? <p className="warn tiny">{msg}</p> : null}
-    </FoldPanel>
-  );
+/** "This session: 12 sent, 1 not accepted, 3 waiting to be sent."; null before anything went. */
+export function sendTally(s: SendTally): string | null {
+  const pending = s.pending ?? 0;
+  if (s.sent + s.failed + pending === 0) return null;
+  return `This session: ${n(s.sent)} sent${s.failed > 0 ? `, ${n(s.failed)} not accepted` : ""}${pending > 0 ? `, ${n(pending)} waiting to be sent` : ""}.`;
 }
 
-/**
- * Sending the same live events to EDEXO-API, EDEXO's own galaxy service (owner 2026-12-06). Unlike EDDN, no
- * commander name goes with them: the service only learns about the galaxy.
- */
-export function EdexoApiUploadPanel({ state }: { state: AppSnapshot["edexoApiUpload"] }) {
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  // Owner 2026-12-10: shown as "coming soon", greyed out, until the service is online. Once live (2026-12-12), the
-  // same grey state means it is not answering right now.
-  const soon = state.comingSoon;
-  const down = soon && !!state.live;
+export type OnlineServiceId = "edexo-api" | "spansh" | "edsm" | "eddn" | "canonn";
 
-  return (
-    <FoldPanel
-      foldKey="options-edexo-api"
-      defaultOpen={false}
-      className="options-meta-block"
-      title="Send to EDEXO-API"
-      summary={down ? "not answering" : soon ? "coming soon" : state.enabled ? "on" : "off"}
-      help={
-        <>
-          {down ? (
-            <p>
-              <strong>Not answering right now.</strong> EDEXO asks EDEXO-API again every 2 minutes until it is back.
-              With the switch on, what you would send waits and goes when it answers again; EDDN, EDSM and the others
-              get theirs as usual.
-            </p>
-          ) : soon ? (
-            <p>
-              <strong>Coming soon.</strong> EDEXO-API is not online yet; a later EDEXO update opens this switch.
-              Until then EDEXO looks systems up on Spansh and EDSM, as before.
-            </p>
-          ) : null}
-          <p>
-            EDEXO-API is EDEXO&rsquo;s own galaxy service: {soon ? "once it is online, " : ""}the systems and bodies
-            EDEXO looks up {soon ? "will come" : "come"} from it, and what players send keeps it current, so every
-            commander&rsquo;s predictions get better.
-          </p>
-          <p>
-            <strong>What is sent</strong> — jumps, body scans, surface and FSS signals, discovery scans, organic scans and
-            codex entries, your plotted route, and the market of a station when you open it: the same messages EDDN
-            gets, without the ones EDEXO-API does not use.
-          </p>
-          <p>
-            <strong>Only live events.</strong> Turning this on never uploads your existing journals; it starts from the
-            next thing you do in game.
-          </p>
-        </>
-      }
-    >
-      <p className="dim options-canonn-privacy">
-        <strong>Your CMDR name is not sent.</strong> Only what the game says about the galaxy, under a random install
-        code.
-      </p>
-
-      <label
-        className={`options-toggle${soon ? " options-toggle--soon" : ""}`}
-        title={down ? "EDEXO-API is not answering right now" : soon ? "Coming soon: EDEXO-API is not online yet" : undefined}
-        data-testid="edexo-api-toggle"
-      >
-        <input
-          type="checkbox"
-          checked={state.enabled}
-          disabled={busy || soon}
-          onChange={(ev) => {
-            const enabled = ev.target.checked;
-            setBusy(true);
-            setMsg(null);
-            void postSetting("/api/settings/edexo-api-upload", { enabled })
-              .then((r) => {
-                if (!r.ok) setMsg(r.error ?? "Could not change the setting.");
-              })
-              .finally(() => setBusy(false));
-          }}
-        />
-        <span>Send my live events to EDEXO-API</span>
-        {soon ? <span className="options-soon-tag">{down ? "Not answering" : "Coming soon"}</span> : null}
-      </label>
-
-      {state.enabled && state.sent + state.failed + state.pending > 0 ? (
-        <p className="dim options-canonn-tally">
-          This session: {state.sent.toLocaleString("en-US")} sent
-          {state.failed > 0 ? `, ${state.failed.toLocaleString("en-US")} not accepted` : ""}
-          {state.pending > 0 ? `, ${state.pending.toLocaleString("en-US")} waiting to be sent` : ""}.
-        </p>
-      ) : null}
-
-      {msg ? <p className="warn tiny">{msg}</p> : null}
-    </FoldPanel>
-  );
+export interface OnlineServiceText {
+  id: OnlineServiceId;
+  name: string;
+  /** Always in view: what it is, and what becomes of the commander's name, so it is known before Send is ticked. */
+  line: ReactNode;
+  /** Behind the row's arrow. */
+  more: ReactNode;
 }
+
+const ONLY_LIVE = (
+  <p>
+    <strong>Only live events.</strong> Ticking Send never uploads your existing journals; it starts from the next thing
+    you do in game.
+  </p>
+);
+
+export const ONLINE_SERVICES: readonly OnlineServiceText[] = [
+  {
+    id: "edexo-api",
+    name: "EDEXO-API",
+    line: (
+      <>
+        EDEXO&rsquo;s own galaxy service. <strong>Your CMDR name is not sent.</strong>
+      </>
+    ),
+    more: (
+      <>
+        <p>
+          <strong>Receive</strong> — asked first for systems, bodies, names, boxels and your route; what players send
+          keeps it current, so every commander&rsquo;s predictions get better.
+        </p>
+        <p>
+          <strong>Send</strong> — jumps, body scans, surface and FSS signals, discovery scans, organic scans and codex
+          entries, your plotted route, and the market of a station when you open it: the messages EDDN gets, without the
+          ones EDEXO-API does not use, under a random install code. With the gas giant scanner on (launcher, Overlay → In
+          the cockpit → Extras) also each gas giant it has read, once: its scan, the seven colours the game paints it in,
+          and whether it is green, those read before included. EDDN does not get these.
+        </p>
+        {ONLY_LIVE}
+      </>
+    ),
+  },
+  {
+    id: "spansh",
+    name: "Spansh",
+    line: "A copy of the galaxy built from EDDN. Asked for what EDEXO-API can't answer.",
+    more: (
+      <p>
+        <strong>Receive</strong> — look-ups when EDEXO-API can&rsquo;t be reached, beside it where its data is still
+        thin, and for the body details it does not keep yet (orbits, star subclass, materials). What only Spansh can do (route
+        links, who sells a ship or a module, Colonize searches, carriers by callsign) works either way.
+      </p>
+    ),
+  },
+  {
+    id: "edsm",
+    name: "EDSM",
+    line: (
+      <>
+        Star maps and commander profiles. Sending puts your journal — jumps, scans, times — on{" "}
+        <strong>your EDSM profile</strong>.
+      </>
+    ),
+    more: (
+      <>
+        <p>
+          <strong>Receive</strong> — asked beside Spansh, without your name. Off, EDEXO asks EDSM nothing but the cargo of
+          your wing, when you ask for that in Colonize. <strong>Look systems up as I jump</strong> asks EDEXO-API by the
+          system&apos;s number; EDSM gets its name, with your commander name and key, only when EDEXO-API cannot be asked.
+        </p>
+        <p>
+          <strong>Send</strong> — the game&apos;s own journal lines, as EDMarketConnector and EDDiscovery do; the event
+          types EDSM does not want are skipped. If EDMarketConnector runs too you both upload: EDSM ignores what it has.
+        </p>
+        <p>
+          <strong>Catch up</strong> reads your journals oldest first and sends what EDSM has not been given, as far back
+          as you choose. It remembers how far it got, so stopping is safe. While you play, the last week is gone over
+          every few minutes, so a few days with the app closed heal themselves.
+        </p>
+        <p>
+          <strong>The key</strong> lives on this PC in its own file beside your settings; the app shows only its last four
+          characters. Forget key deletes it and switches off what needs it. Get one from{" "}
+          <a href="https://www.edsm.net/en/settings/api" target="_blank" rel="noreferrer noopener">
+            edsm.net/en/settings/api
+          </a>
+          .
+        </p>
+      </>
+    ),
+  },
+  {
+    id: "eddn",
+    name: "EDDN",
+    line: (
+      <>
+        The network EDSM, Spansh and Inara are built from. <strong>Your CMDR name is sent and scrambled there</strong>:
+        the tools that receive it never see it.
+      </>
+    ),
+    more: (
+      <>
+        <p>
+          <strong>Receive</strong> — the EDDN watch: EDEXO reads what other commanders&apos; tools upload and tells you of
+          the finds your rules want (Notices → EDDN watch). It only reads; the relay sees the connection, as any website
+          would.
+        </p>
+        <p>
+          <strong>Send</strong> — jumps, body scans, surface and FSS signals, organic scans (log and sample), codex
+          entries, your plotted route, the stations you dock at, and the market of a station when you open it (prices,
+          stock, demand). Fuel, fines, reputation and anything else about you are removed first. This app reports as
+          &ldquo;EDEXO-Compare&rdquo;.{" "}
+          <a href="https://github.com/EDCD/EDDN" target="_blank" rel="noreferrer noopener">
+            github.com/EDCD/EDDN
+          </a>
+        </p>
+        {ONLY_LIVE}
+      </>
+    ),
+  },
+  {
+    id: "canonn",
+    name: "Canonn",
+    line: (
+      <>
+        A community science archive of discoveries. <strong>Your CMDR name is shared</strong>: there is no anonymous form.
+      </>
+    ),
+    more: (
+      <>
+        <p>
+          <strong>Send</strong> — organic scans, the sales that date them, codex entries, and whatever else Canonn is
+          asking for, as the game wrote them. Nothing in this app depends on it.{" "}
+          <a href="https://canonn.science/" target="_blank" rel="noreferrer noopener">
+            canonn.science
+          </a>
+        </p>
+        {ONLY_LIVE}
+      </>
+    ),
+  },
+];

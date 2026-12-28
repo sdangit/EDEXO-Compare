@@ -6,67 +6,64 @@
  * against what is held, the engineer to fly to, and the experimental effects one line each. Two more views: every
  * module type's blueprints (not only the fitted ones) and the technology broker modules.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { EngModule, EngShip } from "@shared/engineeringState";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { carrierOf, type EngCarrierKind, type EngModule, type EngShip } from "@shared/engineeringState";
 import { partOf } from "@shared/shipDamage";
 import { shipTypeName } from "@shared/shipNames";
 import { CopySystemButton } from "../CopySystemButton";
 import {
+  MODULE_GROUPS,
   blueprintRolls,
   coverage,
   fmtLy,
+  fmtModValue as fmtNum,
   isPreEngineered,
+  MERC_WIP,
   itemName,
-  moduleState,
+  modifierWords as words,
+  moduleGroup,
   nameOf,
   offersFor,
-  pickEngineer,
+  shipStates,
   stateText,
   typeOfItem,
   type EngData,
   type EngReply,
   type ModState,
+  type ModuleGroup,
 } from "./engData";
-import { Expander, GradePips, Ingredients, ListToggle, UnlockBadge } from "./EngParts";
+import { CarrierBadge, Expander, GradePips, Ingredients, ListToggle, UnlockBadge } from "./EngParts";
 import { EngShipOutline } from "./EngShipOutline";
-import { ShipExport } from "./ShipExport";
+import { useConfirm } from "../ui/feedback";
+import { BuildExport, ShipExport } from "./ShipExport";
 import { PlanFromEdsy } from "./PlanFromEdsy";
 import { BrokerList } from "./BrokerList";
-import type { ListItem } from "./useEngineering";
+import { useListApi, type ListItem } from "./useEngineering";
+import { blueprintLabel, shipOption, shipWords, tiedTo } from "./listLines";
+import { buildLabel, deleteBuild, removeShipBuild, setTarget, targetShips, useSavedBuilds, useShipBuild, type SavedBuild } from "./shipBuilds";
+import { CompareShips } from "./CompareShips";
+import { BuildEditor } from "./BuildEditor";
+import { mercUnpriced, moduleTypeMatches } from "./engSearch";
+import { isFlagged, isLeft, templateCounts, templateStates } from "./buildTemplate";
+import { planFits, planListItems, planSteps, type PlanStep } from "./planImport";
 
-export { isPreEngineered };
+export type ModulesMode = "ship" | "types" | "broker" | "plan" | "compare" | "edit";
+/** The modes that sit under "This ship" (the ship line on top stays). */
+const SHIP_MODES: readonly ModulesMode[] = ["ship", "plan", "compare", "edit"];
 
-export type ModulesMode = "ship" | "types" | "broker" | "plan";
+/** The list's groups, in the order "ready now" counts them (engData MODULE_GROUPS). */
+const GROUP_TITLE: Record<ModuleGroup, string> = { core: "Core", hardpoint: "Hardpoints", utility: "Utility mounts", optional: "Optional internals" };
 
-const GROUPS = [
-  ["core", "Core"],
-  ["hardpoint", "Hardpoints"],
-  ["utility", "Utility mounts"],
-  ["optional", "Optional internals"],
-] as const;
+/** "Ready now" in words, for the line on top and the filter (one rule: engData shipStates). */
+const READY_TITLE =
+  "Ready now: you hold everything its next step takes and an engineer you unlocked rolls it. Counted top to bottom: materials two modules share go to the one higher in the list, so the number is what you can roll together.";
 
-/** "FSDOptimalMass" -> "FSD optimal mass". */
-function words(label: string): string {
-  return label
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-    .replace(/^./, (c) => c.toUpperCase())
-    .replace(/ ([A-Z])([a-z])/g, (_m, a: string, b: string) => ` ${a.toLowerCase()}${b}`);
-}
-
-function fmtNum(v: number | null): string {
-  if (v == null) return "—";
-  const a = Math.abs(v);
-  return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2);
-}
 
 const labelOf = (data: EngData, m: EngModule): string => (m.slot === "Armour" ? itemName(data, m.item) : (partOf(m.slot, m.item)?.label ?? itemName(data, m.item)));
 
 /** The list item that takes a module from where it is to its blueprint's top grade (the rest of a half-done grade first). */
-export function leftItem(data: EngData, m: EngModule, st: ModState): ListItem | null {
+export function leftItem(data: EngData, st: ModState): ListItem | null {
   if (st.kind !== "ready" && st.kind !== "locked" && st.kind !== "short") return null;
-  const name = data.blueprints[st.blueprint]?.name ?? st.blueprint;
-  const typeName = data.moduleTypes[st.mtype]?.name ?? st.mtype;
   const from = st.level;
   const to = st.max;
   return {
@@ -77,7 +74,7 @@ export function leftItem(data: EngData, m: EngModule, st: ModState): ListItem | 
     to,
     ...(st.rest ? { quality: st.quality } : {}),
     qty: 1,
-    label: `${name} ${to > from ? `G${from + 1}–${to}` : `G${to} (the rest)`} (${typeName})`,
+    label: blueprintLabel(data, st.blueprint, st.mtype, from, to),
   };
 }
 
@@ -96,11 +93,16 @@ export function ModulesView({
   onAddMany,
   onShowList,
   onMaterial,
+  picked = null,
+  onPicked,
+  savedPick = null,
+  onPickBuild = () => {},
 }: {
   data: EngData;
   reply: EngReply;
   ships: EngShip[];
   currentId: number | null;
+  /** The owned ship picked, or the saved build picked shown as a ship (shipBuilds buildAsShip). */
   ship: EngShip | null;
   onShip: (id: number) => void;
   mode: ModulesMode;
@@ -111,12 +113,39 @@ export function ModulesView({
   onAddMany: (its: ListItem[], plan?: string) => void;
   onShowList: () => void;
   onMaterial: (sym: string) => void;
+  /**
+   * The picked module's slot, kept by the screen: a material opens Inventory and the way back finds the module still
+   * open (Fable review 2026-12-15, by the reader: it was forgotten).
+   */
+  picked?: string | null;
+  onPicked: (slot: string | null) => void;
+  /** The saved build picked in the drop-down (owner 2026-12-20), shown as `ship`. */
+  savedPick?: SavedBuild | null;
+  onPickBuild?: (id: string) => void;
 }) {
-  const [picked, setPicked] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
+  // Counts the picks: picking the same module again after scrolling away brings its panel back too (Fable review R4).
+  const [picks, setPicks] = useState(0);
+  const setPicked = (slot: string) => {
+    onPicked(slot);
+    setPicks((n) => n + 1);
+  };
+  const stored = useCallback((s: EngShip) => (s.id === currentId ? null : carrierOf(reply.state, s)), [reply, currentId]);
   const modules = ship?.modules ?? null;
   const pickedModule = modules?.find((m) => m.slot === picked) ?? null;
-  const states = useMemo(() => new Map((modules ?? []).map((m) => [m.slot, moduleState(data, reply, m)])), [data, reply, modules]);
+  // The EDSY build kept for this ship (shipBuilds.ts): with one, the page counts what is left for it (buildTemplate.ts,
+  // Nimblor 2026-12-19); kept only for its own ship type, checked again here.
+  const saved = useShipBuild(ship?.id ?? null);
+  const template = saved && ship && modules && saved.build.ship === ship.type.toLowerCase() ? saved : null;
+  // The build's steps against the ship, worked out once: the states, the ship line's list lines and the module panel read them.
+  const steps = useMemo(() => (template && ship ? planSteps(data, template.build, ship) : null), [data, template, ship]);
+  // Materials two modules share are counted once, top to bottom (engData shipStates): the line on top, the filter and
+  // every row read the same states.
+  const states = useMemo(
+    () =>
+      template && ship && steps ? templateStates(data, reply, modules ?? [], template.build, ship, steps) : shipStates(data, reply, modules ?? []),
+    [data, reply, modules, template, ship, steps],
+  );
   // The module's panel sits beside the list on a wide window; under it on a narrower one, where a pick brings it into
   // view (Fable review E1: it opened below the window's edge and the screen looked as if nothing happened).
   const detailRef = useRef<HTMLDivElement>(null);
@@ -125,7 +154,8 @@ export function ModulesView({
     if (!picked || !el) return;
     const r = el.getBoundingClientRect();
     if (r.top > window.innerHeight - 120 || r.bottom < 0) el.scrollIntoView({ block: "start", behavior: "smooth" });
-  }, [picked]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on each pick (and on the way back from Inventory), not on a new reply
+  }, [picks]);
 
   return (
     <div className="eng-modules">
@@ -137,7 +167,7 @@ export function ModulesView({
             ["broker", "Technology broker modules"],
           ] as const
         ).map(([k, label]) => {
-          const on = mode === k || (k === "ship" && mode === "plan");
+          const on = mode === k || (k === "ship" && SHIP_MODES.includes(mode));
           return (
             <button key={k} type="button" role="radio" aria-checked={on} className={`fdb-chip${on ? " fdb-chip--on" : ""}`} onClick={() => onMode(k)}>
               {label}
@@ -145,25 +175,56 @@ export function ModulesView({
           );
         })}
       </div>
-      {mode === "ship" || mode === "plan" ? (
+      {SHIP_MODES.includes(mode) ? (
         <ShipHead
           data={data}
           ships={ships}
           currentId={currentId}
+          stored={stored}
           ship={ship}
           onShip={onShip}
+          savedPick={savedPick}
+          onPickBuild={onPickBuild}
           mode={mode}
           onMode={onMode}
           picture={picture}
           onPicture={onPicture}
           states={states}
+          template={template}
+          steps={steps}
           canSave={canSave}
           onAddMany={onAddMany}
           onShowList={onShowList}
         />
       ) : null}
       {mode === "plan" ? (
-        <PlanFromEdsy data={data} ship={ship} canSave={canSave} onAddMany={onAddMany} onShowList={onShowList} />
+        // Keyed by the ship: another ship picked opens with its target build (shipBuilds.ts).
+        <PlanFromEdsy
+          key={ship?.id ?? "none"}
+          data={data}
+          ship={savedPick ? null : ship}
+          canSave={canSave}
+          onAddMany={onAddMany}
+          onShowList={onShowList}
+          onPickBuild={onPickBuild}
+        />
+      ) : (mode === "compare" || mode === "edit") && ship && !modules ? (
+        <p className="dim">{shipWords(ship)} has not been flown since your journals begin, so its modules are not known: board it once.</p>
+      ) : mode === "compare" && ship ? (
+        <CompareShips data={data} ships={ships} stored={stored} left={ship} leftSaved={savedPick} />
+      ) : mode === "edit" && ship ? (
+        <BuildEditor
+          key={savedPick?.id ?? ship.id}
+          data={data}
+          ships={ships}
+          ship={ship}
+          saved={savedPick}
+          onSaved={(id) => {
+            // Saved: the build's own page (its line says which ship it is the target of).
+            onPickBuild(id);
+            onMode("ship");
+          }}
+        />
       ) : mode === "broker" ? (
         <BrokerList data={data} reply={reply} onMaterial={onMaterial} />
       ) : mode === "types" ? (
@@ -172,7 +233,7 @@ export function ModulesView({
         <p className="dim">No ship yet: the journals name one at the next login.</p>
       ) : !modules ? (
         <p className="dim">
-          {ship.name || shipTypeName(ship.type)} has not been flown since your journals begin, so its modules are not known: board it once.
+          {shipWords(ship)} has not been flown since your journals begin, so its modules are not known: board it once.
         </p>
       ) : (
         <div className={`eng-ship${picture ? "" : " eng-ship--nopic"}`}>
@@ -194,16 +255,40 @@ export function ModulesView({
               </p>
             </div>
           ) : null}
-          {/* The list, and the module's panel beside it (wide) or under it; the ship stays in view (sticky) without covering them. */}
+          {/*
+            The list, and the module's panel beside it when this column has room for both, else under it (a container
+            query on the column, not the window: Fable review G7); the ship stays in view (sticky) without covering them.
+          */}
           <div className="eng-ship__right">
-            <ModuleList data={data} modules={modules} states={states} picked={picked} hovered={hovered} onPick={setPicked} onHover={setHovered} />
-            <div className="eng-ship__detail" ref={detailRef}>
-              {pickedModule ? (
-                // Keyed (Fable review K3): another module, or the same slot on another ship, starts with its own blueprint.
-                <ModuleDetail key={`${ship.id}:${pickedModule.slot}:${pickedModule.item}`} data={data} reply={reply} module={pickedModule} onMaterial={onMaterial} />
-              ) : (
-                <p className="dim eng-hint">Pick a module in the list{picture ? " or on the ship" : ""} for its engineering: the grade to take it to, what that takes, and where to go.</p>
-              )}
+            <div className="eng-ship__cols">
+              <ModuleList
+                data={data}
+                modules={modules}
+                states={states}
+                template={template}
+                ship={ship}
+                picked={picked}
+                hovered={hovered}
+                onPick={setPicked}
+                onHover={setHovered}
+              />
+              <div className="eng-ship__detail" ref={detailRef}>
+                {pickedModule ? (
+                  // Keyed (Fable review K3): another module, or the same slot on another ship, starts with its own blueprint.
+                  <ModuleDetail
+                    key={`${ship.id}:${pickedModule.slot}:${pickedModule.item}`}
+                    data={data}
+                    reply={reply}
+                    ship={savedPick ? null : ship}
+                    module={pickedModule}
+                    onMaterial={onMaterial}
+                    target={steps ? (steps.find((s) => s.slot === pickedModule.slot) ?? null) : undefined}
+                    onClose={() => onPicked(null)}
+                  />
+                ) : (
+                  <p className="dim eng-hint">Pick a module in the list{picture ? " or on the ship" : ""} for its engineering: the grade to take it to, what that takes, and where to go.</p>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -217,13 +302,18 @@ function ShipHead({
   data,
   ships,
   currentId,
+  stored,
   ship,
   onShip,
+  savedPick,
+  onPickBuild,
   mode,
   onMode,
   picture,
   onPicture,
   states,
+  template,
+  steps,
   canSave,
   onAddMany,
   onShowList,
@@ -231,46 +321,96 @@ function ShipHead({
   data: EngData;
   ships: EngShip[];
   currentId: number | null;
+  /** The carrier a ship is stored on; null for the one flown and any elsewhere. */
+  stored: (s: EngShip) => EngCarrierKind | null;
   ship: EngShip | null;
   onShip: (id: number) => void;
+  savedPick: SavedBuild | null;
+  onPickBuild: (id: string) => void;
   mode: ModulesMode;
   onMode: (m: ModulesMode) => void;
   picture: boolean;
   onPicture: (v: boolean) => void;
   states: Map<string, ModState>;
+  /** The EDSY build kept for this ship, when the page counts against it. */
+  template: SavedBuild | null;
+  /** Its steps against the ship (planSteps), with `template`. */
+  steps: readonly PlanStep[] | null;
   canSave: boolean;
   onAddMany: (its: ListItem[], plan?: string) => void;
   onShowList: () => void;
 }) {
   const [added, setAdded] = useState<number | null>(null);
   useEffect(() => setAdded(null), [ship?.id]);
+  const builds = useSavedBuilds();
+  const carrier = ship && !savedPick ? stored(ship) : null;
   const modules = ship?.modules ?? null;
   const all = [...states.values()];
   const engineerable = all.filter((s) => s.kind !== "never").length;
   const engineered = all.filter((s) => s.kind !== "never" && s.kind !== "none").length;
   const below = all.filter((s) => s.kind === "ready" || s.kind === "locked" || s.kind === "short").length;
   const ready = all.filter((s) => s.kind === "ready").length;
-  const left = (modules ?? []).map((m) => leftItem(data, m, states.get(m.slot) ?? { kind: "never" })).filter((x): x is ListItem => !!x);
+  // Each module's own line (owner 2026-12-15): pressed again, or beside an EDSY build of this ship, a module is one line.
+  // Against a kept build: the build's open steps, the same lines "Paste an EDSY build" adds (its plan key).
+  const left = ship && !savedPick
+    ? template
+      ? planListItems(data, steps ?? [], template.planKey, ship)
+      : (modules ?? []).flatMap((m) => {
+          const it = leftItem(data, states.get(m.slot) ?? { kind: "never" });
+          return it ? [tiedTo(it, ship, m)] : [];
+        })
+    : [];
+  const tc = template ? templateCounts(states, template.build) : null;
   return (
     <div className="eng-shiphead">
-      {ships.length ? (
+      {ships.length || builds.length ? (
+        // Your ships, then the saved builds (owner 2026-12-20: "choose it from the drop down saved as shipType (Ship Name) - EDSY").
         <label className="eng-shippick">
           <span className="dim tiny">Ship</span>
-          <select value={ship?.id ?? ""} onChange={(e) => onShip(Number(e.target.value))}>
-            {ships.map((s) => (
-              <option key={s.id} value={s.id}>
-                {`${s.name || shipTypeName(s.type)}${s.name ? ` · ${s.typeName ?? shipTypeName(s.type)}` : ""}${s.id === currentId ? " (flying)" : s.inTransit ? " (in transit)" : s.system ? ` · ${s.system}` : ""}${s.modules ? "" : " — not boarded yet"}`}
-              </option>
-            ))}
+          <select
+            value={savedPick ? `build:${savedPick.id}` : ship ? `ship:${ship.id}` : ""}
+            onChange={(e) => {
+              const [kind, id] = [e.target.value.slice(0, e.target.value.indexOf(":")), e.target.value.slice(e.target.value.indexOf(":") + 1)];
+              if (kind === "build") onPickBuild(id);
+              else onShip(Number(id));
+            }}
+          >
+            <optgroup label="Your ships">
+              {ships.map((s) => (
+                <option key={s.id} value={`ship:${s.id}`}>
+                  {`${shipOption(s, stored(s))}${s.id === currentId ? " (flying)" : s.inTransit ? " (in transit)" : s.system ? ` · ${s.system}` : ""}${s.modules ? "" : " — not boarded yet"}`}
+                </option>
+              ))}
+            </optgroup>
+            {builds.length ? (
+              <optgroup label="Saved builds">
+                {builds.map((b) => (
+                  <option key={b.id} value={`build:${b.id}`}>
+                    {buildLabel(b)}
+                  </option>
+                ))}
+              </optgroup>
+            ) : null}
           </select>
+          {carrier ? <CarrierBadge kind={carrier} /> : null}
         </label>
       ) : null}
       {modules && mode === "ship" ? (
-        <span className="eng-shiphead__sum" title="Below top grade: an engineered module whose blueprint goes higher, or whose grade is not done. Ready now: you hold everything its next step takes and an engineer you unlocked rolls it.">
-          {engineered} of {engineerable} engineered · {below} below top grade · <strong>{ready} ready now</strong>
-        </span>
+        tc && template ? (
+          <span
+            className="eng-shiphead__sum"
+            title={`Counted against the EDSY build kept for this ship: left = below the build's grade, another module to fit, or its experimental effect. ${READY_TITLE}`}
+          >
+            {tc.asBuild} of {tc.engineered} as the build · {tc.left} left{tc.differ ? <span className="eng-shiphead__flag"> · ⚠ {tc.differ} engineered otherwise</span> : null} ·{" "}
+            <strong>{tc.ready} ready now</strong>
+          </span>
+        ) : (
+          <span className="eng-shiphead__sum" title={`Below top grade: an engineered module whose blueprint goes higher, or whose grade is not done. ${READY_TITLE}`}>
+            {engineered} of {engineerable} engineered · {below} below top grade · <strong>{ready} ready now</strong>
+          </span>
+        )
       ) : null}
-      {modules && mode === "ship" && left.length ? (
+      {modules && mode === "ship" && !savedPick && left.length ? (
         added != null ? (
           <span className="dim tiny" role="status">
             Added {added}.{" "}
@@ -283,9 +423,13 @@ function ShipHead({
             type="button"
             className="ui-btn ui-btn--secondary ui-btn--sm"
             disabled={!canSave}
-            title="Every engineered module below its top grade, to the top of its blueprint. Pressed again later, it replaces these items with what is left then."
+            title={
+              template
+                ? "What the build still takes, one line a module: its grades and experimental effects. Pressed again later, it replaces these lines with what is left then; a line also follows the module's rolls by itself and goes when it is done."
+                : "Every engineered module below its top grade, to the top of its blueprint, one line a module. Pressed again later, it replaces these lines with what is left then; a line also follows the module's rolls by itself and goes when it is done."
+            }
             onClick={() => {
-              onAddMany(left, `ship:${ship!.id}`);
+              onAddMany(left, template ? template.planKey : `ship:${ship!.id}`);
               setAdded(left.length);
             }}
           >
@@ -294,17 +438,113 @@ function ShipHead({
         )
       ) : null}
       <span className="eng-shiphead__btns">
-        <button type="button" className={`ui-btn ui-btn--sm ${mode === "plan" ? "ui-btn--primary" : "ui-btn--secondary"}`} onClick={() => onMode(mode === "plan" ? "ship" : "plan")}>
-          {mode === "plan" ? "Back to the ship" : "Compare with an EDSY build"}
-        </button>
+        {mode !== "ship" ? (
+          <button type="button" className="ui-btn ui-btn--primary ui-btn--sm" onClick={() => onMode("ship")}>
+            {savedPick ? "Back to the build" : "Back to the ship"}
+          </button>
+        ) : null}
+        {mode !== "compare" && modules ? (
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" title="Beside another ship or saved build of the same type" onClick={() => onMode("compare")}>
+            Compare
+          </button>
+        ) : null}
+        {mode !== "edit" && modules ? (
+          <button
+            type="button"
+            className="ui-btn ui-btn--secondary ui-btn--sm"
+            title="Change blueprints, grades, experimentals and modules and see the numbers change; save it as a build or a ship's target"
+            onClick={() => onMode("edit")}
+          >
+            Edit
+          </button>
+        ) : null}
+        {mode !== "plan" ? (
+          <button type="button" className="ui-btn ui-btn--secondary ui-btn--sm" onClick={() => onMode("plan")}>
+            Paste an EDSY build
+          </button>
+        ) : null}
         {mode === "ship" && modules ? (
           <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" aria-pressed={picture} onClick={() => onPicture(!picture)}>
             {picture ? "Hide picture" : "Show picture"}
           </button>
         ) : null}
-        {ship && modules ? <ShipExport shipId={ship.id} /> : null}
+        {savedPick ? <BuildExport key={savedPick.id} data={data} saved={savedPick} /> : ship && modules ? <ShipExport shipId={ship.id} /> : null}
       </span>
+      {savedPick && mode === "ship" ? <SavedLine saved={savedPick} ships={ships} /> : null}
+      {template && ship && mode === "ship" ? (
+        <span className="eng-shiphead__build dim tiny">
+          Against its target build “{template.build.name || shipTypeName(template.build.ship)}” ({template.source}), on this device ·{" "}
+          <button type="button" className="eng-link" title="Open the target build in the drop-down" onClick={() => onPickBuild(template.id)}>
+            show it
+          </button>{" "}
+          ·{" "}
+          <button type="button" className="eng-link" onClick={() => onMode("plan")}>
+            paste another
+          </button>{" "}
+          ·{" "}
+          <button
+            type="button"
+            className="eng-link"
+            title="No target for this ship: the page counts to each blueprint's top grade again (the build stays saved)"
+            onClick={() => removeShipBuild(ship.id)}
+          >
+            no target
+          </button>
+        </span>
+      ) : null}
     </div>
+  );
+}
+
+/** A saved build's line under the ship line: where it came from, which ship it is the target of, delete. */
+function SavedLine({ saved, ships }: { saved: SavedBuild; ships: EngShip[] }) {
+  const confirm = useConfirm();
+  const same = ships.filter((s) => s.modules && s.type.toLowerCase() === saved.build.ship);
+  const targets = targetShips(saved.id);
+  const tgt = same.find((s) => targets.includes(s.id)) ?? null;
+  return (
+    <span className="eng-shiphead__build dim tiny">
+      Saved build, from {saved.source}, {new Date(saved.savedAt).toLocaleString(undefined)} ·{" "}
+      {same.length ? (
+        <label>
+          target for{" "}
+          <select
+            value={tgt?.id ?? ""}
+            onChange={(e) => {
+              for (const s of targets) setTarget(s, null);
+              if (e.target.value !== "") setTarget(Number(e.target.value), saved.id);
+            }}
+            aria-label="Target for which ship"
+          >
+            <option value="">no ship</option>
+            {same.map((s) => (
+              <option key={s.id} value={s.id}>
+                {shipWords(s)}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        `you own no ${shipTypeName(saved.build.ship)}`
+      )}{" "}
+      ·{" "}
+      <button
+        type="button"
+        className="eng-link"
+        onClick={() => {
+          void confirm({
+            title: "Delete this saved build?",
+            message: `“${buildLabel(saved)}”, from this device.`,
+            confirmLabel: "Delete",
+            tone: "danger",
+          }).then((yes) => {
+            if (yes) deleteBuild(saved.id);
+          });
+        }}
+      >
+        delete
+      </button>
+    </span>
   );
 }
 
@@ -314,6 +554,8 @@ function ModuleList({
   data,
   modules,
   states,
+  template,
+  ship,
   picked,
   hovered,
   onPick,
@@ -322,6 +564,8 @@ function ModuleList({
   data: EngData;
   modules: EngModule[];
   states: Map<string, ModState>;
+  template: SavedBuild | null;
+  ship: EngShip;
   picked: string | null;
   hovered: string | null;
   onPick: (s: string) => void;
@@ -329,10 +573,10 @@ function ModuleList({
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const kindOf = (m: EngModule) => states.get(m.slot)?.kind ?? "never";
-  const below = (m: EngModule) => kindOf(m) === "ready" || kindOf(m) === "locked" || kindOf(m) === "short";
+  const below = (m: EngModule) => (template ? isLeft(states.get(m.slot) ?? { kind: "never" }) : kindOf(m) === "ready" || kindOf(m) === "locked" || kindOf(m) === "short");
   const keep = (m: EngModule) => filter === "all" || (filter === "ready" ? kindOf(m) === "ready" : below(m));
   const count = (f: Filter) => modules.filter((m) => f === "all" || (f === "ready" ? kindOf(m) === "ready" : below(m))).length;
-  const rows = modules.filter(keep).map((m) => ({ m, p: partOf(m.slot, m.item) }));
+  const rows = modules.filter(keep).map((m) => ({ m }));
   return (
     <div className="eng-modlist" onMouseLeave={() => onHover(null)}>
       <div className="eng-subbar eng-subbar--tight" role="radiogroup" aria-label="Show">
@@ -340,7 +584,7 @@ function ModuleList({
           [
             ["all", "All"],
             ["ready", "Ready now"],
-            ["below", "Below top grade"],
+            ["below", template ? "Left for the build" : "Below top grade"],
           ] as const
         ).map(([k, label]) => (
           <button
@@ -350,19 +594,27 @@ function ModuleList({
             aria-checked={filter === k}
             className={`fdb-chip${filter === k ? " fdb-chip--on" : ""}`}
             onClick={() => setFilter(k)}
-            title={k === "ready" ? "What you can roll now: the materials are held and an engineer you unlocked rolls the next step" : undefined}
+            title={k === "ready" ? READY_TITLE : undefined}
           >
             {label} ({count(k)})
           </button>
         ))}
       </div>
-      {!rows.length ? <p className="dim tiny">{filter === "ready" ? "Nothing to roll now: every next step is short of a material or waits on an engineer." : "Every engineered module is at its top grade."}</p> : null}
-      {GROUPS.map(([g, title]) => {
-        const list = rows.filter((r) => (r.p?.group ?? (r.m.slot === "Armour" ? "core" : null)) === g);
+      {!rows.length ? (
+        <p className="dim tiny">
+          {filter === "ready"
+            ? "Nothing to roll now: every next step is short of a material or waits on an engineer."
+            : template
+              ? "Every module is as the build."
+              : "Every engineered module is at its top grade."}
+        </p>
+      ) : null}
+      {MODULE_GROUPS.map((g) => {
+        const list = rows.filter((r) => moduleGroup(r.m) === g);
         if (!list.length) return null;
         return (
           <section key={g}>
-            <h4 className="eng-h4">{title}</h4>
+            <h4 className="eng-h4">{GROUP_TITLE[g]}</h4>
             <ul>
               {list.map(({ m }) => {
                 const e = m.engineering;
@@ -372,6 +624,7 @@ function ModuleList({
                     <button
                       type="button"
                       className={`eng-modrow eng-modrow--ship${picked === m.slot ? " is-picked" : ""}${hovered === m.slot ? " is-hover" : ""}${e ? " is-eng" : ""}`}
+                      aria-pressed={picked === m.slot}
                       onClick={() => onPick(m.slot)}
                       onMouseEnter={() => onHover(m.slot)}
                       onFocus={() => onHover(m.slot)}
@@ -386,7 +639,18 @@ function ModuleList({
                           </>
                         ) : null}
                       </span>
-                      <span className={`eng-modrow__state is-${st.kind}`}>{stateText(st)}</span>
+                      <span
+                        className={`eng-modrow__state is-${st.kind}${isFlagged(st) ? " is-flag" : ""}`}
+                        title={
+                          isFlagged(st)
+                            ? "Engineered otherwise than the build: another blueprint or another experimental is on it now, and comes off for the build's."
+                            : st.kind === "short" && st.shared
+                              ? "Held for this one alone, but the ready modules above it use some of the same materials first: “Ready now” counts only what you can roll together."
+                              : undefined
+                        }
+                      >
+                        {stateText(st)}
+                      </span>
                     </button>
                   </li>
                 );
@@ -395,11 +659,40 @@ function ModuleList({
           </section>
         );
       })}
+      {template ? <BuildOnlyFits data={data} template={template} ship={ship} modules={modules} /> : null}
     </div>
   );
 }
 
-export function ModuleDetail({ data, reply, module: m, onMaterial }: { data: EngData; reply: EngReply; module: EngModule; onMaterial: (sym: string) => void }) {
+/** The build's modules for slots that are empty on this ship: no row in the list stands for them. */
+function BuildOnlyFits({ data, template, ship, modules }: { data: EngData; template: SavedBuild; ship: EngShip; modules: EngModule[] }) {
+  const fitted = new Set(modules.map((m) => m.slot));
+  const empty = planFits(data, template.build, ship).filter((f) => !fitted.has(f.slot));
+  if (!empty.length) return null;
+  return <p className="dim tiny">The build also fits, in slots empty here: {empty.map((f) => f.name).join(", ")}.</p>;
+}
+
+export function ModuleDetail({
+  data,
+  reply,
+  ship = null,
+  module: m,
+  onMaterial,
+  target,
+  onClose,
+}: {
+  data: EngData;
+  reply: EngReply;
+  /** The ship the module is fitted to: its list items are that module's lines (owner 2026-12-15). */
+  ship?: EngShip | null;
+  module: EngModule;
+  onMaterial: (sym: string) => void;
+  /** The kept build's step for this slot (buildTemplate.ts): null where the build leaves it plain; undefined: no build. */
+  target?: PlanStep | null;
+  /** Closes the panel (Nimblor 2026-12-19: "an option to close the Detail window"). */
+  onClose?: () => void;
+}) {
+  const at = ship ? { ship, module: m } : null;
   const mtype = typeOfItem(data, m.item);
   const t = mtype ? data.moduleTypes[mtype] : undefined;
   const e = m.engineering;
@@ -411,14 +704,26 @@ export function ModuleDetail({ data, reply, module: m, onMaterial }: { data: Eng
       <header className="eng-detail__head">
         <h3>{label}</h3>
         <span className="dim">{itemName(data, m.item)}</span>
+        {onClose ? (
+          <button type="button" className="eng-detail__close" aria-label="Close the module's panel" title="Close" onClick={onClose}>
+            ×
+          </button>
+        ) : null}
       </header>
+      {target !== undefined ? (
+        <p className="eng-detail__build tiny">
+          {target
+            ? `The build: ${target.blueprintName} G${target.to}${target.effectName ? ` + ${target.effectName}` : ""}${target.fitFirst ? ` on ${target.name} (fit it first)` : ""}.`
+            : "The build leaves this module plain."}
+        </p>
+      ) : null}
       {e ? (
         <div className="eng-now">
           <p>
             <strong>{data.blueprints[e.blueprint]?.name ?? e.blueprint}</strong> <GradePips grade={e.level} /> grade {e.level}
             {e.quality < 1 ? `, ${Math.round(e.quality * 100)} % done` : ", done"}
             {e.engineer ? ` · by ${e.engineer}` : ""}
-            {isPreEngineered(e) ? (
+            {isPreEngineered(data, m) ? (
               <span className="eng-badge is-mid" title="Bought engineered (technology broker, Powerplay or a reward): no engineer rolled it">
                 pre-engineered
               </span>
@@ -486,18 +791,36 @@ export function ModuleDetail({ data, reply, module: m, onMaterial }: { data: Eng
               blueprint={bp}
               fromGrade={e?.blueprint === bp ? e.level : 0}
               quality={e?.blueprint === bp ? e.quality : 1}
+              at={at}
               onMaterial={onMaterial}
             />
           ) : null}
-          <Effects data={data} reply={reply} mtype={mtype!} fitted={e?.effect ?? null} onMaterial={onMaterial} />
+          <Effects data={data} reply={reply} mtype={mtype!} fitted={e?.effect ?? null} at={at} onMaterial={onMaterial} />
         </>
       )}
     </section>
   );
 }
 
+/** The fitted module a panel is for: its list items are that module's lines (listLines.ts tiedTo). */
+type ModuleAt = { ship: EngShip; module: EngModule } | null;
+
 /** Experimental effects one line each, the fitted one first and marked; materials when a line is opened (Fable review E8). */
-function Effects({ data, reply, mtype, fitted, onMaterial }: { data: EngData; reply: EngReply; mtype: string; fitted: string | null; onMaterial: (sym: string) => void }) {
+function Effects({
+  data,
+  reply,
+  mtype,
+  fitted,
+  at = null,
+  onMaterial,
+}: {
+  data: EngData;
+  reply: EngReply;
+  mtype: string;
+  fitted: string | null;
+  at?: ModuleAt;
+  onMaterial: (sym: string) => void;
+}) {
   const t = data.moduleTypes[mtype];
   if (!t?.effects.length) return null;
   const list = [...t.effects].sort((a, b) => Number(b === fitted) - Number(a === fitted));
@@ -509,6 +832,7 @@ function Effects({ data, reply, mtype, fitted, onMaterial }: { data: EngData; re
           const fx = data.effects[f]!;
           const cov = coverage(reply, fx.mats);
           const shortN = Object.keys(cov.short).length;
+          const fxItem: ListItem = { kind: "effect", ref: f, mtype, qty: 1, label: `${fx.name} (${t.name})` };
           return (
             <li key={f} className={f === fitted ? "is-fitted" : ""}>
               <Expander
@@ -519,7 +843,7 @@ function Effects({ data, reply, mtype, fitted, onMaterial }: { data: EngData; re
                     <span className="eng-fx__can" title={cov.times ? `What you hold covers ${cov.times} applications` : "Materials short for one application"}>
                       {cov.times ? `you can apply it ${cov.times}×` : `short ${shortN} material${shortN === 1 ? "" : "s"}`}
                     </span>
-                    <ListToggle item={{ kind: "effect", ref: f, mtype, qty: 1, label: `${fx.name} (${t.name})` }} />
+                    <ListToggle item={at ? tiedTo(fxItem, at.ship, at.module) : fxItem} />
                   </>
                 }
               >
@@ -541,6 +865,7 @@ export function BlueprintPanel({
   blueprint,
   fromGrade,
   quality = 1,
+  at = null,
   onMaterial,
 }: {
   data: EngData;
@@ -550,27 +875,38 @@ export function BlueprintPanel({
   fromGrade: number;
   /** How far the fitted grade is done (0–1): the rest of it is counted first. */
   quality?: number;
+  /** The fitted module the panel is for, if any: "Add to shopping list" makes that module's line. */
+  at?: ModuleAt;
   onMaterial: (sym: string) => void;
 }) {
   const b = data.blueprints[blueprint];
   const max = b?.grades.length ?? 0;
-  const [to, setTo] = useState(Math.min(max, Math.max(fromGrade + 1, 1)));
+  const list = useListApi();
+  // A module whose line is on the list for this blueprint opens at that line's grade, so the panel says "On the list ✓"
+  // for what the list holds (owner 2026-12-15).
+  const [to, setTo] = useState(() => {
+    const line = at ? list?.items.find((x) => x.kind === "blueprint" && x.ship === at.ship.id && x.slot === at.module.slot && x.ref === blueprint) : undefined;
+    return Math.min(max, Math.max(line?.to ?? fromGrade + 1, 1));
+  });
   const offers = useMemo(() => offersFor(data, reply, mtype, blueprint), [data, reply, mtype, blueprint]);
   if (!b) return null;
-  const target = Math.min(to, max);
   // A fitted grade not yet done (G5 at 40 %) still takes rolls: it can be picked to finish it (Fable review K5).
   const rest = fromGrade > 0 && quality < 1;
+  // Never a grade already done: after a roll lands the panel moves on with it (it stayed on a disabled "G4 (done)";
+  // Fable review 2026-12-15, by the reader).
+  const target = Math.min(max, Math.max(to, rest ? fromGrade : fromGrade + 1));
   const open = target > fromGrade || (rest && target === fromGrade);
   const plan = blueprintRolls(data, reply, mtype, blueprint, fromGrade, target, quality);
   const note = data.moduleTypes[mtype]?.notes?.[blueprint];
-  const go = pickEngineer(offers, target);
+  // The ★ is the engineer the rolls above are counted at (Fable review G2).
+  const go = plan.engineer;
   if (note?.kind === "pre")
     return (
       <div className="eng-bp">
         <p className="eng-bpnote">{note.note}</p>
       </div>
     );
-  const item: ListItem = {
+  const base: ListItem = {
     kind: "blueprint",
     ref: blueprint,
     mtype,
@@ -578,8 +914,9 @@ export function BlueprintPanel({
     to: target,
     ...(rest ? { quality } : {}),
     qty: 1,
-    label: `${b.name} ${target > fromGrade ? `G${fromGrade + 1}–${target}` : `G${target} (the rest)`} (${data.moduleTypes[mtype]?.name ?? mtype})`,
+    label: blueprintLabel(data, blueprint, mtype, fromGrade, target),
   };
+  const item = at ? tiedTo(base, at.ship, at.module) : base;
   const unknown = plan.rolls.filter((r) => !r.known).map((r) => `G${r.grade}`);
   return (
     <div className="eng-bp">
@@ -587,6 +924,7 @@ export function BlueprintPanel({
         <p className={`eng-bpnote is-${note.kind}`}>
           {note.note}
           {note.inferred ? " Engineers inferred from the module type's usual ones." : ""}
+          {mercUnpriced(data, mtype, blueprint) ? ` ${MERC_WIP}: how many coins this one takes is not published yet. They are not counted below; the engineer's screen shows them.` : ""}
         </p>
       ) : null}
       {/* One sentence (Fable review E6): the grade picked is what the list gets. */}
@@ -632,7 +970,8 @@ export function BlueprintPanel({
               ? `★ The one to fly to for G${target}: ${go.name}, the nearest you unlocked who rolls it.`
               : `None you unlocked rolls G${target} at your rank with them yet: a rank rises by rolling lower grades there; what unlocks the others is under their names.`}
           </p>
-          <table className="eng-engs">
+          {/* eng-engs--offers: each engineer on two lines on a phone (Fable review G6; engineering.css). */}
+          <table className="eng-engs eng-engs--offers">
             <tbody>
               {offers.map((o) => (
                 <tr key={o.name} className={`${o.maxGrade < target ? "is-dim" : ""}${go?.name === o.name ? " is-pick" : ""}`}>
@@ -692,11 +1031,19 @@ function TypeBrowser({ data, reply, onMaterial }: { data: EngData; reply: EngRep
   const t = data.moduleTypes[mt];
   const pick = bp && t?.blueprints.includes(bp) ? bp : (t?.blueprints[0] ?? null);
   const needle = q.trim().toLowerCase();
-  const shown = types.filter(([, x]) => !needle || x.name.toLowerCase().includes(needle));
+  // Name, short names (fsd, afmu…) and blueprint names (engSearch): the placeholder's "fsd" matched nothing by name.
+  const shown = types.filter(([k]) => moduleTypeMatches(data, k, needle));
   return (
     <div className="eng-types">
       <div className="eng-types__list">
-        <input type="search" className="eng-types__filter" placeholder="Filter: fsd, shield, laser…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter module types" />
+        <input
+          type="search"
+          className="eng-types__filter"
+          placeholder="Filter: fsd, shield, overcharged…"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          aria-label="Filter module types by name or blueprint"
+        />
         {TYPE_GROUPS.map(([g, title]) => {
           const list = shown.filter(([k]) => k[0] === g);
           if (!list.length) return null;

@@ -1,3 +1,4 @@
+import { SEVERAL_KINDS } from "@shared/severalKinds";
 import type { CSSProperties } from "react";
 import type {
   BodyComputed,
@@ -124,18 +125,48 @@ export function speciesCaptionParts(
 }
 
 /**
- * Candidates grouped by genus.
- *
- * `genusOrder` is the server's likelihood ranking — `genusDataDir` keys, most likely first. Genera it
- * does not name keep the alphabetical order they have always had, after the ranked ones, so a body
- * with no signal count or no co-occurrence table looks exactly as it did before.
+ * One genus's species by what tells them apart, for a line that names them side by side: "Aurasus" of "Bacterium
+ * Aurasus", "Roseum" of "Brain Tree Roseum", "Roseum" and "Roseum Bioluminescent" of the two Anemones of that colour.
+ * The words all names end in go, else the words all of them begin with.
  */
+export function shortKindNames(names: readonly string[]): (full: string) => string {
+  const words = names.map((n) => n.trim().split(/\s+/));
+  const most = Math.min(...words.map((w) => w.length)) - 1;
+  const shared = (at: (w: string[], i: number) => string | undefined) => {
+    let n = 0;
+    while (n < most && words.every((w) => at(w, n) === at(words[0]!, n))) n++;
+    return n;
+  };
+  if (names.length < 2) return (full) => full;
+  const tail = shared((w, i) => w[w.length - 1 - i]);
+  const head = tail ? 0 : shared((w, i) => w[i]);
+  return (full) => {
+    const w = full.trim().split(/\s+/);
+    return w.slice(head, w.length - tail).join(" ") || full;
+  };
+}
+
+export const SEVERAL_KINDS_LINE = "More than one kind can grow here, each is sampled on its own.";
+
+/** Whether a genus's rows get {@link SEVERAL_KINDS_LINE}: two or more of them shown, and not all sampled yet. */
+export function severalKindsCanGrow(items: BodyComputed["matches"]): boolean {
+  const shown = items.filter((m) => !m.unlikely && SEVERAL_KINDS.has(m.entry.genusDataDir));
+  return shown.length > 1 && shown.some((m) => m.organicAnalysisComplete !== true);
+}
+
 /** Presence probability, or -1 when the ranking model had no opinion about this row. */
 function presenceOf(m: BodyComputed["matches"][number]): number {
   const p = m.presenceProbabilityPercent;
   return typeof p === "number" && Number.isFinite(p) ? p : -1;
 }
 
+/**
+ * Candidates grouped by genus.
+ *
+ * `genusOrder` is the server's likelihood ranking — `genusDataDir` keys, most likely first. Genera it
+ * does not name keep the alphabetical order they have always had, after the ranked ones, so a body
+ * with no signal count or no co-occurrence table looks exactly as it did before.
+ */
 export function groupedSortedMatches(matches: BodyComputed["matches"], genusOrder?: string[] | null) {
   const map = new Map<string, { title: string; items: BodyComputed["matches"] }>();
   for (const m of matches) {
@@ -353,7 +384,7 @@ export function footCatalogBadgeText(confirmations: FootCatalogConfirmation[] | 
 }
 
 export const EXO_PRESENCE_HELP =
-  "Chance here %: the probability this species is one of the ones actually on this body. Bayes over the feeder profiles — how often the species has been seen at this gravity, temperature, pressure, planet class, atmosphere and host star, weighted by how common it is — normalised across the candidates and multiplied by the biological signal count. It is the one number on this row that has been calibrated: on bodies where every genus was sampled, rows it calls 90-100% turn up 97.8% of the time and rows it calls 0-10% turn up 8.9% of the time. Blank when the species has no profile or fewer than 20 observed bodies: unmeasured, not unlikely.";
+  "Chance here %: how likely it is that this species is one of those on this body. It comes from how often the species has been seen at this gravity, temperature, pressure, planet class, atmosphere and star, and, before a DSS, from the genera found on 2.8 million mapped bodies. The chances of a body then add up to its biological signals. Checked on bodies where every species is known, before a DSS: rows it calls 90-100 % turn up 99.9 % of the time, rows under 10 % turn up 1.7 % of the time. Blank when the species has been seen on fewer than 20 bodies: not measured, not unlikely.";
 
 export const EXO_CODEX_VS_EXO_PROFILE_HELP =
   "This species is listed because the body meets its codex conditions. Habitat fit and deck match also need observed bodies for it, and stay blank until enough have been recorded.";

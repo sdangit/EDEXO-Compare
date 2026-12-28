@@ -2,10 +2,8 @@
  * Access key for LAN-bound instances.
  *
  * The default bind is `0.0.0.0`, so every device on the network could reach the mutating endpoints
- * — `POST /api/exobiology/reset`, `/api/settings/*`, `/api/ui/view-system`, `/api/exomastery/reload`,
- * `/api/hud/*`
- * — with no credential at all. On a home LAN that is mostly a nuisance rather than a breach, but
- * "mostly" is not a security model, and the reset endpoint destroys journal-derived state.
+ * — `/api/settings/*`, `/api/ui/view-system`, `/api/exomastery/reload`, `/api/hud/*` — with no credential at all.
+ * On a home LAN that is mostly a nuisance rather than a breach, but "mostly" is not a security model.
  *
  * The rule here is deliberately narrow:
  *
@@ -189,13 +187,9 @@ main{max-width:30rem;padding:1.5rem;border:1px solid rgba(255,106,26,.35);border
 h1{margin:0 0 .6rem;font-size:1.1rem;color:#ff6a1a}p{margin:.6rem 0}code{color:#ffb27a}</style>
 <main><h1>Access key required</h1>
 <p>This EDEXO is running on a local network. Devices other than the host PC need the
-access key that the launcher shows under <strong>Network settings &rarr; LAN</strong>.</p>
+access key that the launcher shows under <strong>Settings &rarr; Network settings &rarr; LAN</strong>.</p>
 <p>Open the full link from there — it ends in <code>?k=…</code> — and this device stays paired.</p></main>`;
 
-/**
- * Express guard. Pass `null` to disable it entirely (loopback-only binds, where there is nothing
- * to protect against that a local process could not already do).
- */
 /** A host name (no port) that means this PC. */
 export function isLoopbackHostName(host: string): boolean {
   const h = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
@@ -301,6 +295,10 @@ export const localOnly: RequestHandler = (req, res, next) => {
   res.status(403).json({ ok: false, error: "This can only be changed on the PC running the app." });
 };
 
+/**
+ * Express guard. Pass `null` to disable it entirely (loopback-only binds, where there is nothing
+ * to protect against that a local process could not already do).
+ */
 export function createLanAuthGuard(lanKey: string | null): RequestHandler {
   return (req, res, next) => {
     if (!lanKey) {

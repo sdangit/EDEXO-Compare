@@ -6,12 +6,13 @@
  * game's own dice give it (shared/stellarPlacement.ts; owner, 2026-11-24). A galaxy-map target gives none: FSDTarget and Status.json carry a name and an address only (owner's
  * test, 2026-11-04), and the address places a g system no closer than its 640 ly cube.
  *
- * The third source is a prediction and is told apart ({@link BoxelPositionSet.predicted}). A boxel is of one of two
+ * The last source is a prediction and is told apart ({@link BoxelPositionSet.predicted}). A boxel is of one of two
  * kinds, and the prediction is exact once the kind is right: the seen positions say which it is, where he is
  * included; with none seen, where the boxel is in the galaxy says it (far from the centre, as around Sol, every
  * boxel is of the normal kind); in the zone between it is taken from the boxels of its sector he has flown or plotted
- * (the kind is shared round a boxel: owner 2026-11-28, docs/boxel-star-placement-23112026.md §3m), else guessed from
- * how crowded the boxel is, and nothing is predicted when that guess is close to a coin toss. Not made for mass code h.
+ * (the kind is shared round a boxel: owner 2026-11-28, boxel-star-placement-23112026 §3m), else guessed from
+ * how crowded the boxel is, and nothing is predicted when that guess is close to a coin toss. A mass code h boxel's kind
+ * is its age (living or dead): from a seen position, else the shipped list of h boxels (server/hBoxels.ts), else its height.
  */
 import { boxelIndexOf, parseBoxel } from "../shared/boxel.js";
 import { boxelPositionOf, MASS_CODE_LETTERS, type MassCode } from "../shared/boxelAdvice.js";
@@ -79,9 +80,20 @@ export function setBoxelSeenEverywhereSource(
 }
 
 /**
+ * The kind of a mass code h boxel (`base`: its system 0's address) in the shipped list (server/hBoxels.ts), read there
+ * from the systems Spansh knows; null where it does not know it, or until set up.
+ */
+let hKindOf: ((base: bigint) => BoxelKind | null) | null = null;
+
+export function setHBoxelKindSource(get: ((base: bigint) => BoxelKind | null) | null): void {
+  hKindOf = get;
+  memo.clear();
+}
+
+/**
  * How often "the majority of the other boxels of its sector whose kind is known" names a boxel's kind, per mass code:
  * one sector in 40 of Spansh's positions, boxels 4,000 to 22,000 ly from the galaxy's centre, where the crowding
- * guess is weakest (docs/boxel-star-placement-23112026.md §3m: crowding a 82.7, b 90.0, c 85.2, d 95.5, e 75.4,
+ * guess is weakest (boxel-star-placement-23112026 §3m: crowding a 82.7, b 90.0, c 85.2, d 95.5, e 75.4,
  * f 70.0 %). By how many boxels vote, the lowest share measured in that range (random voters of the sector, ties
  * left out: 1, 2, 3, 5 and all): one alone is right less often (b 82.7 %, below the crowding guess), and the vote is
  * taken only where it beats the crowding guess for that boxel. f: measured with all voters only (38 boxels).
@@ -110,7 +122,8 @@ function seenBySector(): NonNullable<typeof seenSectors> {
   const sectors: NonNullable<typeof seenSectors>["sectors"] = new Map();
   const add = (address: number, n: number, pos: Vec3) => {
     const frame = Number.isSafeInteger(address) ? boxelFrame(address) : null;
-    if (!frame || !placementKnown(frame.code)) return;
+    // An h boxel is a whole sector: its kind (its age) says nothing of the smaller boxels'.
+    if (!frame || frame.code === "h" || !placementKnown(frame.code)) return;
     const key = sectorKeyOf(frame.origin);
     let boxels = sectors.get(key);
     if (!boxels) sectors.set(key, (boxels = new Map()));
@@ -185,6 +198,8 @@ export interface BoxelPositionSet {
   checked: number;
   /** How many other boxels of its sector the kind was taken from (0: not taken that way). */
   neighbours: number;
+  /** The boxel's kind, once it is sure (with {@link after}); in mass code h: living ("normal") or dead ("scatter"). */
+  kind: BoxelKind | null;
   /** The boxel as the placement sees it; null when it could not be worked out or nothing is predicted. */
   frame: BoxelFrame | null;
   /**
@@ -199,34 +214,15 @@ export interface BoxelPositionSet {
  * A boxel listed past this number gets no predictions. The crowding guess of a boxel's kind is measured up to number
  * 1,000 only, so past it a boxel is placed (and its stars predicted) only when its kind is sure: read from seen
  * positions, settled by its zone, or mass code g's single kind (stellarPlacement.ts `likelyBoxelKind` has no row past
- * 1,000). Raised from 1,000 to 5,000 on 2026-12-01 (procgen checks, docs/plan-01122026-procgen-checks.md §4): his
+ * 1,000). Raised from 1,000 to 5,000 on 2026-12-01 (procgen checks, plan-01122026-procgen-checks §4): his
  * journals had 288 visited systems past number 1,000 (median 3,046) with no prediction at all; on Spansh's
  * well-explored boxels the app's own check got mass code d 288 of 293 right past 1,000 (98.3 %) and e 288 of 306
  * (94.1 %), and with only three systems of a boxel known d 15 of 15 and e 23 of 23, nothing changing below 1,000.
  * The shortest order grows about with the number placed: 79 ms for 2,758, 145 ms for 5,000 (shared/boxelOrder.ts).
  */
 export const PREDICT_MAX_NUMBER = 5000;
-/**
- * Mass code g has one kind (it places every system anywhere), so it was the first predicted past 1,000 (owner
- * 2026-11-30, his Eembaids EG-Y g listed to 2,608: all 58 of its systems on Spansh, numbers up to 2,757, placed
- * exactly). Now the same reach as every mass code.
- */
-export const PREDICT_MAX_NUMBER_G = PREDICT_MAX_NUMBER;
-
-/** Research scripts only (docs/perf, the procgen checks' reach test): another reach for every mass code; null: the measured ones. */
-let reachForResearch: number | null = null;
-export function setPredictReachForResearch(n: number | null): void {
-  reachForResearch = n;
-}
-
-/** The highest listed number a boxel of this mass code is predicted up to. */
-export function predictMaxNumber(code: string | null | undefined): number {
-  if (reachForResearch != null) return reachForResearch;
-  return code === "g" ? PREDICT_MAX_NUMBER_G : PREDICT_MAX_NUMBER;
-}
-
 /** The last few predictions: the Boxels screen and the run ask again after every refresh. */
-type Made = { guess: Map<number, Vec3>; after: Map<number, number>; exact: number; checked: number; neighbours: number };
+type Made = { guess: Map<number, Vec3>; after: Map<number, number>; kind: BoxelKind; exact: number; checked: number; neighbours: number };
 const memo = new Map<string, Made | null>();
 
 /**
@@ -296,6 +292,7 @@ function predictionsOf(
   notRolled: ReadonlySet<number>,
 ): Made | null {
   const read = boxelKindFrom(frame, seen, notRolled);
+  const listed = !read && frame.code === "h" ? hKindOf?.(frame.base) : null;
   let kind: BoxelKind;
   let exact: number;
   let neighbours = 0;
@@ -303,6 +300,9 @@ function predictionsOf(
     // Seen positions that mostly disagree with both kinds: a boxel the rules do not cover.
     if (read.hits < PLACEMENT_MIN_EXACT * read.checked) return null;
     kind = read.kind;
+    exact = PLACEMENT_EXACT_KNOWN_KIND;
+  } else if (listed) {
+    kind = listed;
     exact = PLACEMENT_EXACT_KNOWN_KIND;
   } else {
     const middle = frame.cubeLy / 2;
@@ -331,13 +331,13 @@ function predictionsOf(
   }
   const placed = predictBoxelPlacement(frame, highest, seen, kind, notRolled);
   return placed
-    ? { guess: placed.positions, after: placed.after, exact, checked: read?.checked ?? 0, neighbours }
+    ? { guess: placed.positions, after: placed.after, kind, exact, checked: read?.checked ?? 0, neighbours }
     : null;
 }
 
 /**
  * System number → position for the boxel `prefix` ("Eembaids EG-Y g"). The plotted routes win over Spansh, and both
- * over a prediction. `upTo`: the boxel's highest listed number; without it, or past {@link predictMaxNumber},
+ * over a prediction. `upTo`: the boxel's highest listed number; without it, or past {@link PREDICT_MAX_NUMBER},
  * nothing is predicted. `here`: where he is, a seen position when it is one of the boxel's systems.
  */
 export function boxelPositionSet(
@@ -376,8 +376,8 @@ export function boxelPositionSet(
     }
   }
   const predicted = new Set<number>();
-  const none = { positions, predicted, exact: null, checked: 0, neighbours: 0, frame: null, after: null };
-  if (!frame || upTo == null || !(upTo >= 0) || upTo > predictMaxNumber(frame.code) || frameInBubble(frame)) return none;
+  const none = { positions, predicted, exact: null, checked: 0, neighbours: 0, kind: null, frame: null, after: null };
+  if (!frame || upTo == null || !(upTo >= 0) || upTo > PREDICT_MAX_NUMBER || frameInBubble(frame)) return none;
   // The seen positions say the kind and steer the chain, so they are part of what a prediction stands on; so are the
   // boxels of the sector he has flown or plotted (they can give the kind).
   let seen = 0;
@@ -395,15 +395,32 @@ export function boxelPositionSet(
     positions.set(n, p);
     predicted.add(n);
   }
+  const sure = made.exact >= PLACEMENT_EXACT_KNOWN_KIND;
   return {
     positions,
     predicted,
     exact: made.exact,
     checked: made.checked,
     neighbours: made.neighbours,
+    kind: sure ? made.kind : null,
     frame,
-    after: made.exact >= PLACEMENT_EXACT_KNOWN_KIND ? made.after : null,
+    after: sure ? made.after : null,
   };
+}
+
+/** How many of each boxel's systems (by its prefix) have a position from a plotted route. */
+export function plottedPerBoxel(): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const s of plottedSystems()) {
+    const prefix = s.pos ? parseBoxel(s.name)?.prefix : null;
+    if (prefix) out.set(prefix, (out.get(prefix) ?? 0) + 1);
+  }
+  return out;
+}
+
+/** How many of a boxel's systems its look-up brought a position for. */
+export function lookedUpIn(prefix: string): number {
+  return Object.values(lookupOf?.(prefix)?.systems ?? {}).filter((f) => f.pos).length;
 }
 
 export function boxelPositions(

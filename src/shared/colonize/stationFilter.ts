@@ -91,13 +91,8 @@ export function collectConstructionSystems(depots: DepotSnapshot[]): string[] {
 export type StationKindFilter = "any" | "space" | "ground";
 export type MinLandingPad = "any" | "M" | "L";
 
-export function parseMinLandingPad(v: unknown, largePadOnlyFallback?: boolean): MinLandingPad {
+export function parseMinLandingPad(v: unknown): MinLandingPad {
   if (v === "any" || v === "M" || v === "L") return v;
-  return largePadOnlyFallback ? "L" : "any";
-}
-
-export function parseStationKindFilter(v: unknown): StationKindFilter {
-  if (v === "any" || v === "space" || v === "ground") return v;
   return "any";
 }
 
@@ -108,8 +103,7 @@ function isUnknownStationType(stationType: string | null | undefined): boolean {
 }
 
 /**
- * Coriolis / Ocellus / Orbis / Starport — excludes outposts, settlements, fleet carriers,
- * small/medium pads.
+ * Coriolis / Ocellus / Orbis / Starport and carriers — excludes outposts, settlements, small/medium pads.
  *
  * An unknown type is optimistic (treated as large) so a station is not hidden purely
  * because the source omitted the field; `stationMeetsMinPad` is where a hard pad
@@ -118,7 +112,7 @@ function isUnknownStationType(stationType: string | null | undefined): boolean {
 export function isLargePadStationType(stationType: string | null | undefined): boolean {
   if (isUnknownStationType(stationType)) return true;
   const t = (stationType ?? "").trim().toLowerCase();
-  if (/fleet\s*carrier|^carrier$|outpost|settlement|surface station|small|medium/i.test(t)) return false;
+  if (/outpost|settlement|surface station|small|medium/i.test(t)) return false;
   return true;
 }
 
@@ -139,7 +133,7 @@ export function stationMeetsMinPad(
   if (isUnknownStationType(stationType)) return false;
   const large = isLargePadStationType(stationType);
   if (need === "L") return large;
-  return large || /outpost|carrier/i.test(stationType ?? "");
+  return large || /outpost/i.test(stationType ?? "");
 }
 
 export function stationMeetsKindFilter(
@@ -151,8 +145,9 @@ export function stationMeetsKindFilter(
   return isPlanetaryOrGround;
 }
 
+/** The journal says "FleetCarrier", Inara "Fleet Carrier", Spansh "Drake-Class Carrier". */
 export function isFleetCarrierStationType(stationType: string | null | undefined): boolean {
-  return /fleet\s*carrier|^carrier$/i.test((stationType ?? "").trim());
+  return /carrier/i.test(stationType ?? "");
 }
 
 export function allowSurfaceStation(args: {

@@ -198,8 +198,8 @@ Windows; everything the app saves lives in `%LOCALAPPDATA%\ED Exo Compare\`.
 
 |                                                                                                                |                                                                       |
 | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| **[Portable — one file](https://github.com/bahuckel/EDEXO/releases/download/v1.4.7/EDExoCompare.exe)** | Download and run. Unpacks itself somewhere temporary each time.       |
-| **[Program folder — .zip](https://github.com/bahuckel/EDEXO/releases/tag/v1.4.7-zip)**                 | Extract and keep. Starts faster, and includes the two console builds. |
+| **[Portable — one file](https://github.com/bahuckel/EDEXO/releases/download/v1.4.11/EDExoCompare.exe)** | Download and run. Unpacks itself somewhere temporary each time.       |
+| **[Program folder — .zip](https://github.com/bahuckel/EDEXO/releases/tag/v1.4.11-zip)**                 | Extract and keep. Starts faster, and includes the two console builds. |
 
 Both are the same version and the same code — [all releases](https://github.com/bahuckel/EDEXO/releases).
 
@@ -222,31 +222,31 @@ saying what worked and what did not — distro, desktop, X11 or Wayland — is t
 
 |                                                                                                                                         |                                                                                          |
 | --------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| **[AppImage — launcher + HUD](https://github.com/bahuckel/EDEXO/releases/download/v1.4.7-zip/EDExoCompare-1.4.7-x86_64.AppImage)** | The same app as on Windows: launcher window, tray, HUD overlays. One file, x86_64.       |
-| **[Browser build — .tar.gz](https://github.com/bahuckel/EDEXO/releases/download/v1.4.7-zip/EDExoCompare-1.4.7-linux-x64.tar.gz)** | No Electron. The app and the HUD pages open in your browser. For anything the AppImage cannot run on. |
+| **[AppImage — launcher + HUD](https://github.com/bahuckel/EDEXO/releases/download/v1.4.11-zip/EDExoCompare-1.4.11-x86_64.AppImage)** | The same app as on Windows: launcher window, tray, HUD overlays. One file, x86_64.       |
+| **[Browser build — .tar.gz](https://github.com/bahuckel/EDEXO/releases/download/v1.4.11-zip/EDExoCompare-1.4.11-linux-x64.tar.gz)** | No Electron. The app and the HUD pages open in your browser. For anything the AppImage cannot run on. |
 
-**AppImage:** `chmod +x EDExoCompare-1.4.7-x86_64.AppImage`, then run it. From 1.4.7 it carries its own FUSE
+**AppImage:** `chmod +x EDExoCompare-1.4.11-x86_64.AppImage`, then run it. From 1.4.7 it carries its own FUSE
 library, so the old libfuse2 package is no longer needed; it uses the FUSE mount tool most desktops already have
 (package `fuse3`). If it says FUSE is missing, install `fuse3` with your distro's package manager, or run
-`./EDExoCompare-1.4.7-x86_64.AppImage --appimage-extract-and-run`.
+`./EDExoCompare-1.4.11-x86_64.AppImage --appimage-extract-and-run`.
 
 On start the launcher checks your desktop and lists anything the HUD needs that is missing, with the
 install command for your distro: XWayland on a Wayland session, a compositor on a bare window
 manager (the HUD is see-through only with one), the AppIndicator extension for the tray on GNOME.
 
 **If the AppImage closes at start** (seen on Wayland with a hybrid NVIDIA laptop: the graphics process
-crashes, exit code 139): from 1.3.0 the app notices, turns **Hardware acceleration** off in the launcher
+crashes, exit code 139): from 1.3.0 the app notices, turns **Hardware acceleration** off in the launcher's Settings
 and starts again by itself; tick it to try the graphics card again later. If it still closes, start it
 once with the graphics card off:
 
 ```bash
-./EDExoCompare-1.4.7-x86_64.AppImage --disable-gpu --disable-gpu-sandbox
+./EDExoCompare-1.4.11-x86_64.AppImage --disable-gpu --disable-gpu-sandbox
 ```
 
 or set `EDEXO_SAFE_GRAPHICS=1` to keep it off. Without the graphics card the 3D galaxy map draws in
 software (slower); the Classic map is unaffected.
 
-**Browser build:** `tar xzf EDExoCompare-1.4.7-linux-x64.tar.gz`, then `./edexo-client.sh` in the
+**Browser build:** `tar xzf EDExoCompare-1.4.11-linux-x64.tar.gz`, then `./edexo-client.sh` in the
 folder it makes. Its `README.txt` has the rest.
 
 **Both:** the journals are found inside the game's Proton or Wine prefix — every Steam library
@@ -256,7 +256,7 @@ in **Borderless**: nothing can draw over an exclusive fullscreen game.
 **Steam Deck:** in Gaming Mode the Deck's compositor (gamescope) shows one window, the game, so the
 HUD windows cannot appear over it. Open the HUD in a browser on a phone or a second screen instead:
 start the app in server mode (`./edexo-server.sh` in the browser build) and open
-`/hud-overlay.html` at the address the launcher lists under **Network settings → LAN**. In Desktop
+`/hud-overlay.html` at the address the launcher lists under **Settings → Network settings → LAN**. In Desktop
 Mode it behaves like any Linux desktop.
 
 ## What it tells you
@@ -268,10 +268,11 @@ sampling run per genus.
 
 **How likely each species is.** _Chance here_ is a calibrated probability, not a resemblance score.
 It is built from how often a species has actually been recorded at this gravity, temperature,
-pressure, planet class, atmosphere and host star, weighted by how common it is, and normalised
-across the body's candidates, then weighed against how often each genus turns up on bodies like this
-one. Checked on 372,812 bodies other commanders logged on EDDN, where every species on the body is known
-(1.4.0, before a DSS): rows it calls 90–100 % turn up 99.1 % of the time, rows under 10 % 3.5 %.
+pressure, planet class, atmosphere and host star, weighted by how common it is. Which genera are there
+comes from the DSS lists of 2.8 million mapped bodies, read with everything the scans say: the star's age,
+how far a moon is from its planet, the gases, the crust and the place in the galaxy. The chances of a body
+add up to its signals. Checked on 372,812 bodies other commanders logged on EDDN, where every species on the
+body is known (before a DSS): rows it calls 90–100 % turn up 99.9 % of the time, rows under 10 % 1.7 %.
 
 **Which species, once you have mapped it.** After a DSS names the genus, the same posterior
 renormalises inside that genus to say which of its species you are looking at, weighed per genus so it
@@ -279,9 +280,10 @@ is no surer than the data (1.4.1: rows called 65–80 % after a DSS turn up 73 %
 
 **What you have not logged before.** A badge marks species new to your codex.
 
-**What is left to find.** Achievements count every colour variant you have sampled, galaxy-wide and
-region by region, with Bronze, Silver and Gold steps — plus stars, worlds and points of interest to
-visit in each region. Track one and its plants are marked in the app and in the HUD.
+**What is left to find.** Achievements count every colour variant in your codex (a comp scan or a
+first sample is enough), galaxy-wide and region by region, with Bronze, Silver and Gold steps — plus
+stars, worlds and points of interest to visit in each region. Track one and its plants are marked in the
+app and in the HUD.
 
 **Where to go next.** The galaxy map (the galaxy icon in the top bar) draws all 5.4 million systems
 with recorded biology in 3D, grouped by region, sector and neighbourhood, with your own systems on
@@ -295,7 +297,7 @@ systems come from other commanders' records, so first footfall is most likely go
 2D Classic map opens instead.
 
 **What a system nobody has flown holds.** The **Boxels** screen predicts every unflown system of a boxel
-from its address: its position (exact for 99.5–100 % once the boxel's kind is known, mass codes a to g), its
+from its address: its position (exact for 99.5–100 % once the boxel's kind is known, mass codes a to h), its
 arrival star (the class, right for 94–99.6 % of main-sequence stars, or what the star has become by the system's
 age; in f to h the odds of Wolf-Rayet, Herbig, black hole and the rest), a scoop dot (stars it marks scoopable
 were scoopable 99 % of the time on other commanders' scans), what systems like it hold (planets in about two of
@@ -312,7 +314,7 @@ own 764 confirmed finds the panel now lists every one before a DSS.
 **On a second screen.** Open `?screen=triage` on a phone or tablet for a read-only triage view that
 updates as you jump. In the desktop app, turn on **LAN access** in Network settings first.
 
-**Backups.** The launcher's Backups tile zips your journals, the app's own data (settings, on-foot
+**Backups.** **Settings → Backups** in the launcher zips your journals, the app's own data (settings, on-foot
 scans, surface marks, the miss log) and your exomastery and codex downloads — when you leave the game,
 on a timer, or when you ask. Every backup is complete; unchanged files are copied from the one before,
 so it stays quick. Saved browser passwords stay out (they can be read on this PC only). Choose a folder on another drive, a USB drive or a synced folder: the launcher warns
@@ -331,7 +333,8 @@ off until you turn it on.
   to visit, its star types, what your unsold exploration and exobiology data is worth (as Universal
   Cartographics pays it: the honk, +30 % for mapped bodies, the gas giant classes, an optional fleet
   carrier sale at -25 % or -15 % on your own, and the Pranav Antal bonus; a system the game left out of a sale
-  can be marked sold), and whether every body is FSS'd.
+  can be marked sold), and whether every body is FSS'd. Behind it is a 3D landscape of the place you are at, in the
+  real colours of its star, air and ground, with the plants that grow there; right-click it to copy or save it.
 - **Route line**: jumps before you must refuel and the light years left on the plot, with fuel
   costed by your drive's own law (learned from your jumps) and a bar for how long the tank lasts.
   The route strip shows one refuel pump: yellow on the last system the tank reaches when it is
@@ -347,7 +350,8 @@ off until you turn it on.
   volcanism and its geological signal count, and the jumponium and AFM refill materials in its crust.
 - **Payout**: the least and most the body should pay, the x5 first-footfall bonus, and what you have
   already confirmed on foot or by composition scan. Beside it, the body's **expected value** (each listed
-  species' chance x its price, one species per genus), with a _DSS first_ tag when most of it rests on one
+  species' chance x its price, one species per genus; what a further kind of Anemone or Brain Tree would add stands below
+  it, not counted in), with a _DSS first_ tag when most of it rests on one
   unlikely species a DSS would settle; the body tabs can be ordered by it.
 - **Candidates**: each species with its chance, payout, rarity and codex marks; _Why this chance_
   says what the percentage is made of and how often rows at that chance came true on a year of EDDN
@@ -355,38 +359,48 @@ off until you turn it on.
   `[CODEX FIRST]` for a colour nobody has logged in the region; `[RARE]` (and a notice) for a colour
   logged in 10 systems or fewer galaxy-wide (EDAstro's codex); a _worth sampling_ marker where the data
   needs more finds.
+- **Simple look** (the switch above the bodies, or Shift+L): only the system's bodies with biology, a card each with
+  its facts and, by genus, the likeliest species with their chance and value; a body's name opens it in the full
+  screen (**Advanced look**, the default).
 
 ### Screens
 
 They open as tabs (Ctrl+Tab, Ctrl+W, drag a tab out into its own window, Shift+F1 / Shift+F2 from the
-game) or as pop-ups if Tab view is off.
+game) or as pop-ups if Tab view is off. The lists measure from where you are now, so their distances move with
+every jump, and the map pin beside a system's name shows it on the galaxy map.
 
-- **My discoveries**: every species, body, system and star in your journals, sortable and filterable
+- **My discoveries**: every species (on foot or by composition scan), body, system and star in your journals, sortable and filterable
   (body features such as small bodies, fast orbits, shepherd moons; stars that almost touch, systems that share one
-  position), as a list or cards, with CSV
-  export.
-- **Unfinished business**: the biology you left behind and what it was worth.
+  position; each system's metallicity and helium, its own or its boxel's), as a list or cards, with CSV export.
+- **Unfinished business**: the biology you left behind and what it was worth; your last list is there at once while
+  a newer one is made.
 - **System map**: every body by class with orbits, rings and moons (a scanned planet's rings at their real spacing,
-  coloured by class), terraformables, the biology worth chasing, and a _GGG ladder_ drawer for where a gas giant
-  stands on the cloud ladder.
+  coloured by class), stars with their spots, coronas and jets, a giant the larger the larger it really is, asteroid
+  belts where they lie between the planets, terraformables, the biology worth chasing, and a _GGG ladder_ drawer for where a gas giant
+  stands on the cloud ladder. Gas giants wear their real cloud colours once the scanner (below) has read them, their
+  predicted ones until then; every other planet type has a slowly turning look of its own (rocky, icy, metal-rich,
+  water world, Earth-like and so on), varied body by body.
 - **Encyclopedia**: every species' conditions checked against the body you are at, each card coloured
   by the same check the body tab runs; gravity, temperature and pressure bands per atmosphere, measured
-  on a year of finds. Also online as the
+  on a year of finds; how often each colour of a species is found (systems, share of its finds, and its rarity on
+  the species' scale), with **Colour** and **Rarity** filters. Also online as the
   [species guide](https://bahuckel.com/projects/edexo-compare/species).
 - **Boxels**: every system in your saved boxels, flown or not, with stars, notable bodies and biology;
   one field to add a boxel from any of its systems, each boxel's actions behind ⋯ (Fetch from Spansh, run,
   check the end); flown **by number or in the shortest order** from where you are (positions from your
   plotted routes, Spansh and the systems you flew; for a system nobody has flown, the place its address
-  predicts, marked ≈); the star an unrecorded system's address predicts (≈ F, or what it has become by the
-  system's age: ≈ white dwarf, ≈ small star; mass code a: ≈ not scoopable, where the address rules out an M
+  predicts, marked ≈); the star an unrecorded system's address predicts (≈ F3, its digit told where it is sure and a
+  "?" only where the star sits near the next class, read with the boxel's metallicity and the ages and types of its
+  known stars; or what it has become by the system's age: ≈ white dwarf, ≈ small star; mass code a: ≈ not scoopable, where the address rules out an M
   dwarf; mass codes f to h: the odds of each type, Wolf-Rayet with its subtype, Herbig Ae/Be, black hole, O and B,
   carbon giants), with a **scoop dot** after it (green scoopable, purple not, rings for likely), checked against
   the stars you scanned; for a system nobody has scanned, what systems like it hold (**planets 66 % · ≈ 15**:
   the share with planets and the bodies when there are some, by the main star seen or predicted — a predicted
-  Wolf-Rayet system has planets about one time in ten; a gas giant in 38 %; measured on 7.36 million fully scanned
-  systems of the EDDN year) and its chance of biology, both leaning
-  toward what the boxel's systems you scanned hold and lower for a very young d or e system (under about
-  100 million years by its dice or the boxel's age); **He-rich N %** where the boxel's gas giants read enough helium
+  Wolf-Rayet system has planets about one time in ten; a gas giant in 38 %), its chance of an Earth-like, water or
+  ammonia world, and its chance of biology, with Stratum Tectonicas named where one such system in ten holds it: by
+  the main star, the boxel's metallicity, its dice and the honk's counts, measured on 6.6 million systems scanned
+  whole in the EDDN year, and lower for a very young d or e system (under about 100 million years by its dice or the
+  boxel's age); **He-rich N %** where the boxel's gas giants read enough helium
   (from your scans or EDAstro's 85,000 boxels); a **Star type** filter that finds predicted stars too, and **Nobody
   logged** for first discoveries; a Distance column from where you are; optional
   **Dice columns**: each system's arrival-star birth mass and how its age is made (window, young, old); a Flying strip with the next system, the order and the run, which copies the
@@ -395,31 +409,39 @@ game) or as pop-ups if Tab view is off.
   through.
 - **Scan route**: each system of your route from above at true scale (or Compact), the shortest way over
   the planets worth mapping and the biology worth sampling, the system's values and **CODEX ×N**, bodies
-  others discovered from EDSM and Spansh; names for all bodies, the route's or the next planet's only; your
-  ship at the body you are at, following the next stop as you fly, a dotted line to a target off the route.
+  others discovered from EDSM and Spansh; stars drawn as on the System map (at true scale never smaller than
+  they are), asteroid belts as rings of rocks between their real edges; click a body, in the view or the list,
+  for everything the System map says of it; names for all bodies, the route's or the next planet's only; your ship at the body you are at,
+  following the next stop as you fly, a dotted line to a target off the route; **skip** takes a stop off and plans the
+  way, the minutes and the values again, **put back** returns it.
   Optional live position from the game's network log, and (experimental) the target's distance read off the
   HUD four times a second while the tab shows, so the ship travels to it in supercruise.
-- **Statistics**: how you made your credits, a forecast for your next exobiologist and explorer rank,
-  your records against the galactic ones, your carrier's upkeep, and _How good are my predictions_:
-  every species you confirmed against what the app had listed.
-- **Achievements**: quest-style goals by colour variant, region and rarity, with Bronze, Silver and
-  Gold steps and a notice when you reach one; track one on the HUD.
+- **Statistics**: a month calendar whose days open by the hour, in quarters of an hour, your own dates and a CSV by
+  day; any period as totals or per hour played, with your share of first discoveries, bodies per jump, exobiology per
+  100 jumps and days in a row; what your exobiology is worth, first-footfall bonus included; how you made your
+  credits, a forecast for your next exobiologist and explorer rank, your records against the galactic ones, your
+  carrier's upkeep, and _How good are my predictions_: every species you confirmed against what the app had listed.
+- **Achievements**: quest-style goals by colour variant, region and rarity, by colour (every Indigo, every
+  Teal ...) and by colour rarity, galaxy-wide and per region, with Bronze, Silver and Gold steps and a notice when
+  you reach one; the sets **closest to the next medal** come first; track one on the HUD.
 - **Carriers & Stations** and **Points of interest**: EDAstro's lists, downloaded when you ask, searchable by
   distance and service; carriers can refresh themselves every 12 hours and stations every 24 (or 6, 48, off). The
   **Stations** tab finds the nearest station with the services you pick (refuel, repair, Universal Cartographics,
   Vista Genomics, Interstellar Factors, material traders, technology brokers and more), by pad size and distance
   from arrival — near you, or **along your route** (the one plotted in the game or the neutron route being flown,
   within a corridor of 10 to 500 ly, with each station's distance along the route, off it, and the detour).
-  **Find Tritium** asks Spansh for the nearest rings with Tritium hotspots and the stations and
-  carriers that sold it in the last 30 days.
+  **Looking for** lists the nearest stations that sell a commodity, a ship or a module: pick it, or type "7A power
+  distributor"; with price, stock, pad and how old that news is (commodities from EDEXO-API and Spansh, ships and
+  modules from Spansh). **Find Tritium** asks EDEXO-API and Spansh for the nearest rings with Tritium hotspots and
+  the stations and carriers that sold it in the last 30 days.
 - **Browser** (desktop app only; "+" → Browser): a private browser in a tab. Nothing a site stores
   outlives the app unless you mark the site **Remember**; ads, trackers, cookie notices and YouTube
   ads are blocked (EasyList, EasyPrivacy and uBlock Origin's lists, fetched from their publishers when
   you first open it); every permission but fullscreen is denied. Optional, in its **Privacy & Security** menu, off by default: **Keep
-  page cache** (faster revisits), **Remember passwords** (encrypted by the operating system, filled in on
-  the site it was saved for, with an optional master password asked once per start). A start page with EDSM, EDAstro, Spansh, ED GGG, ED-DSN, Inara and your own links.
+  page cache** (faster revisits), **Remember passwords** (after a login a window beside **Remember** asks
+  whether to save it; encrypted by the operating system, filled in on the site it was saved for, with an optional master password asked once per start). A start page with EDSM, EDAstro, Spansh, ED GGG, ED-DSN, Inara and your own links.
 - **Bookmarks** with tags, notes and distances; **Green gas giants** by CMDR Arcanic's cloud ladder;
-  **Data feeder** for your own Spansh Exomastery dumps (Options → Developer tools, off by default); a **Session log**.
+  **Data feeder** for your own Spansh Exomastery dumps (Options → Developer, off by default); a **Session log**.
 
 ### Engineering
 
@@ -428,9 +450,14 @@ against the game's engineering data:
 
 - **Modules**: pick any ship you own; its outline (the HUD's) shows every module, engineered ones lit with their
   grade (weapons and utilities where they sit, core modules down the centre line, optional internals beside them).
-  **Open in EDSY** opens the ship in EDSY with its engineering; **Copy EDSY link** and **Copy SLEF** (this ship or
-  every ship) are for EDSY's and Inara's import. **Plan from EDSY** reads a build from EDSY (Export → SLEF, pasted
-  in), compares it slot by slot with your ship and puts every open step on the shopping list. A module shows its blueprint, grade, progress, engineer, experimental effect and every modifier
+  A ship stored on a carrier is marked in the list and beside it: **FC** on a fleet carrier, **SC** on a squadron
+  carrier.
+  **Open in EDSY** and **Open in Coriolis** open the ship there with its engineering, a saved build too; **Copy EDSY
+  link** and **Copy SLEF** (this ship or every ship) are for EDSY's, Coriolis's and Inara's import. **Compare with an EDSY build** reads a build (EDSY's Export → SLEF,
+  Coriolis's SLEF, an EDSY link or a journal Loadout, pasted in) and puts it beside your ship on one page: the totals both carry (jump
+  range, mass, cargo, fuel, rebuy, value); shields, resistances, armour, module protection, damage per second, how
+  long the weapons fire, power to spare and speed, worked out the same way for both; every slot side by side with
+  what differs marked; then what the build still takes, which goes on the shopping list in one go. A module shows its blueprint, grade, progress, engineer, experimental effect and every modifier
   against the original; every blueprint its type takes, the materials for every roll from where it is to the grade
   you pick (the rolls a grade takes are fixed by your best unlocked engineer's rank since Update 18.08) against what
   you hold, and the engineers who offer it (top grade, unlocked / invited / known and what unlocks them, your rank,
@@ -438,8 +465,9 @@ against the game's engineering data:
   apply them now. **Every module type** browses all blueprints; **Technology broker modules** lists the Guardian,
   human and rescue megaship items, the ones you unlocked or bought (with what your purchase was charged), and the
   nearest brokers of each kind.
-- **Inventory**: your materials (raw and manufactured) and encoded data by grade against the storage caps; a
-  material shows what uses it, the trader rates and the nearest material traders of its kind.
+- **Inventory**: your materials (raw and manufactured) and encoded data by grade against the storage caps, with a
+  search by name across all of them; a material shows what uses it, the trader rates and the nearest material
+  traders of its kind.
 - **Synthesis**: the **Laboratory** (Jumponium, AFM Refill and Guardian: the materials you hold, how many FSD
   injections, AFM refills or Guardian unlocks they make, and the nearest landable bodies rich in the elements you
   pick or the nearest Guardian sites; a body opens the galaxy map on it), and every synthesis recipe with what it
@@ -465,13 +493,11 @@ there named it (✓).
   marked "≈ from its name") and filters by species, genus, star or planet type;
   layers for points of interest, Notable Stellar Phenomena, carriers, bookmarks, green gas giants, the
   18 helium gas giants on record, 385 **Guardian** and 417 **Thargoid** site systems (what each site gives) and
-  800,709 **stations** (names on hover, pads by type); your own
+  every known **station** (names on hover, pads by type); your own
   carrier and colonies marked, your stations in gold; your codex by region, with the biology others have
   logged in a region that is not in your codex yet, rarest first — a click flies to the nearest system in
   that same region that has it.
 - **Carriers & Stations** drawer: the same three tabs, measured from the system you picked, else from your ship.
-- **Laboratory** button: opens the Engineering tab's Synthesis view (above); a body picked there is shown here
-  with its card.
 - **Colonisation candidate search** tab: the systems within 15 to 150 ly of your colonies, of a system you pick or of every
   colonised system, by what their bodies are — at least so many Earth-like, water or ammonia worlds, gas giants of
   each class, rocky or icy bodies, ringed, landable (with or without atmosphere) or terraformable bodies, bodies with
@@ -507,8 +533,12 @@ there named it (✓).
   and h boxel of the named sectors for a star or body, nearest first, checks the nearest 20 on Spansh (EDSM
   when Spansh is down) and puts the best one on the HUD. A star hunt weighs each boxel's height (from 1,024 ly
   off the plane the heavy stars are dead: mass code d neutron stars 7 % in the disc, 42 % out there). Looking for
-  a Wolf-Rayet lists the nearest sectors with **predicted first-discovery Wolf-Rayets** (30,600 at 50 % and more,
-  about six in ten of them real), with the likeliest names to copy.
+  a Wolf-Rayet lists the nearest **predicted Wolf-Rayets that Spansh does not have** (about 12,300 in the galaxy, nearly
+  all of them real), each with its place and distance. Plot a route to one and EDEXO asks EDSM and Spansh whether
+  someone has logged it already. **High helium** lists the boxels whose gas giants hold the most helium, measured in a
+  gas giant or expected from a main star's temperature, and says which. **Name** narrows any search to a boxel's letters
+  ("GG-G", or "GG-" for any third letter), a sector or both, and **Not fully explored only** leaves finished boxels out;
+  a boxel's card says what is left in the systems it knows ("8 of 12 bodies").
   **Known bodies** (while EDEXO-API offers it) lists the bodies other commanders have scanned that, by the newest
   scan's word, nobody has walked on yet, valued by EDEXO's own predictor at five times for the first footfall and
   ranked per jump; a body no scan said anything about is marked unknown. A genus filter keeps the bodies where it is
@@ -530,6 +560,25 @@ there named it (✓).
   hauls what.
 - A read-only view for your phone, and a streamer view, from the launcher's Colonize menu.
 
+### Trader
+
+Its own window (**Open Trader** in the launcher). The most profitable trade runs for the ship you fly, from the
+markets EDEXO-API heard on EDDN: **round trips** A → B → A (a cargo each way) and **single trips** A → B.
+
+- **Your ship** is read from the journal: its hold, the landing pad it needs and its laden jump range. Plan for
+  another hold size or pad in the bar on top; a ship without cargo racks is asked for one.
+- **Limits**, each yours to set and none by default: distance from the start to A, A to B, a station's distance from
+  its star, how old the prices may be; surface ports and fleet carriers in or out; illegal goods, permit systems,
+  anarchies and unusual prices (over three times the galactic average, or under a third of it) left out or not.
+  Start where you are or at any system you name; without a distance, the 2,000 stations nearest the start are searched.
+- **Each route**: the profit a trip, the goods each way with where to buy and sell them and for how much, both
+  stations (kind, pad, distance from the star, how old their prices are), the light years and jumps between them.
+  Ordered by profit a trip, per hour, a ton, the nearest start or the shortest hop.
+- **Your pace**: once you have flown a round trip (bought at A, sold at B, docked at A again), every route also shows
+  its time and profit per hour at your own speed (seconds a jump, minutes a stop, supercruise by the stations'
+  distance). **Your runs** lists every trade run in your past year of journals with what it made and how long it
+  took.
+
 ### Overlay (HUD)
 
 Click-through panels over the game, each on or off: the exo-distance tracker (a radar with each sample
@@ -537,7 +586,8 @@ ringed at its genus's distance, your ship, your SRV and the plants your composit
 where two scans' heading lines cross, other species' scans in yellow, your samples numbered, the next plant
 to sample, a heading guide, and the payout; optionally on whenever you are near a planet), discovery scan
 count, candidates for the targeted body (scanned ones in order, on top or hidden, how many shown, the one
-you sample on top), unsold data value, the next jumps with their star class and whether EDSM knows them, the Next
+you sample on top), unsold data value, the next jumps with their star class and whether EDSM knows them,
+"Arrived at destination" at the end of a plotted route, the Next
 boxel line (or, on a neutron route, where to scoop and supercharge and the FSD's health), notable
 bodies, notices (F5 clears them), a tracked achievement, **Colonize** (the haul plan's next stop and
 the site you are working on, with bars that fill as you buy and deliver, and this week's credits),
@@ -547,24 +597,66 @@ window) and
 Stacked, merged into
 one panel, or combined into panels of your choosing (two that touch get a Combine button), and placed
 anywhere, one by one, on any screen; in the original look, a title bar or an Elite-style frame angled
-toward the middle of the screen; any colour, 50–200 % scale, 10–100 % background, hidden when the game
+toward the middle of the screen; any colour, 50–200 % scale, 0–100 % background, hidden when the game
 is not in front. Experimental, off by default: a **screen marker** over the game for each scanned plant, with
 an optional reader of the game's own HUD pitch and heading, and a reader of the target's distance for the Scan
 route (on your PC only, nothing kept or sent).
 
+**Inside the cockpit** (Windows; the launcher's Overlay → **In the cockpit**): the same panels drawn by EDEXO's own
+`edexo_hud.dll` in the game, so they sit in the cockpit and move with it like the game's own panels, swung, slanted or
+turned in 3D, closer or further, with a see-through shadow behind each (as the game's own panels have; on by default,
+a slider per panel), over the game's HUD or behind it (a box per panel). Two joysticks side by side place a panel: one
+moves it, one turns it. Their arrows go by 0.01 (an angle by a degree); drag the middle and it moves for as long as
+you hold it, faster the nearer to the edge. The panels fade out while one of the game's own panels, a map, the station
+menu or a scanner is open, and back in when you look ahead again (a box, on by default); a long list stops above the
+edge of the screen and says how many rows are left. In a Rhino, whose cockpit shows them smaller, the panels are drawn a
+third larger by themselves. At the end of both tabs, **Save or load these settings** keeps the
+settings of the HUD windows and the cockpit HUD in one file. The tab finds the game folders and installs the DLL with
+a backup first: beside EDHM (one block in its `d3dx.ini`), behind ED-UP, the ED Unofficial Patch (as
+`d3d11_edexo.dll`, named in its settings), or, without either, as the game's `d3d11.dll`; it never replaces another
+mod's DLL, and **Uninstall** puts back what was there. Once it is in, an EDEXO update brings its
+newer DLL along by itself: while the game is closed, or as soon as you close it. Folders it may not write get the
+steps to do it by hand. The same DLL carries a **System map fix** (on by default, under **Extras**) for the faint
+streaks beside the bodies on the system map since the game's 4.5 update, and EDEXO's own **Antialiasing** (off by
+default, there too): it puts several frames together before the game draws its HUD, so thin lines stop breaking up and
+crawling while the HUD stays sharp, in three strengths. It stays off beside ED-UP or EDAA, which have their own, and is not made for VR.
+
+And a **gas giant scanner** (off by default, under **Extras** too, works with the cockpit HUD off): as the game draws
+a gas giant, in the FSS, on the system map or in flight, the DLL copies the colours it is painted with. EDEXO finds
+the exact body among all you scanned, by the number the game itself draws it with, and a green one is confirmed at once,
+named **(d3d11)** wherever a codex find says (codex), with a notice. One that is not green ends the guess. Click a gas
+giant on the System map or the scan route and its **cloud colours** are there: the seven the game paints it in, lowest
+layer to highest, numbered as in the GGG ladder below them; both draw it in them too. A giant you scanned before the
+scanner was on has none until the game draws it again: open that system's map in the game, from anywhere, and all its
+giants are read. Class I giants from 140 K up are all painted with one and the same picture; those have no colours of
+their own, and there the guess stays. Nothing in the game is changed.
+
 ### Launcher and options
 
+- The main screen has what you start (Compare, Colonize, Trader, the Overlay); everything set once is behind
+  **Settings**: journal folder, key binds, screenshots, backups, network, exomastery, the tray.
+- **Options** in the app has a page for each subject: **Look** (colours, and the header's picture of the ground you are on), **Notices**, **Exobiology**, **Online data** (one table of
+  the services with a Receive and a Send box each), **Phone and screens** (a QR code that opens EDEXO on your phone),
+  **Journals and install** and **Developer**.
 - **Open Compare** and **Open Colonize**, each in the app window or your browser, with a view for a phone or
-  tablet and a **Streamer view** for OBS.
+  tablet and a **Streamer view** for OBS; **Open Trader** opens the Trader window.
+- **Screenshots**: a key of your own takes the game's screenshot (EDEXO presses the game's F10, or Alt+F10 for high
+  resolution, so it is the game's own picture) and saves it as JPG, PNG, WebP (lossless or at a quality you set) or
+  BMP, named by system, body, date and time; **Convert** does the same for shots you already have, one or a whole
+  folder, with a before / after preview. The original BMP is kept or goes to the Recycle Bin, as you choose.
+- **Download / update data**: every downloadable file (galaxy index, stations, neutron stars, jumponium, the
+  Finder index, boxel facts and metallicity, species tables, EDAstro's fleet carriers, points of interest, stellar
+  phenomena and galactic records) with its date here and at the source and an Update button; checked once at every start, nothing downloaded until you press it. The
+  data icon beside the service pills opens it and counts what is due.
 - **Network settings**: this PC, your LAN (with an access key in the link) and your public address,
   each one can be hidden or turned off.
 - **Backups** of your journals and the app's data, with warnings when the folder shares a drive with
   them.
-- **Notify me**: your own body rules (a name and up to six conditions on a scan: class, atmosphere, gravity,
+- **Notices** (the bell, chosen in Options → Notices): your own body rules (a name and up to six conditions on a scan: class, atmosphere, gravity,
   temperature, distance, ...), notices for notable bodies, Notable Stellar Phenomena, nearby carriers with the
   services you pick, achievements, a scanned body rich in a Laboratory material you are short of, and a new
   Community Goal (where to sign up, the objective, when it ends and the rewards), with or without sound.
-- **EDDN watch** (in Notify me, off by default): EDEXO listens to the EDDN relay, where other commanders' tools
+- **EDDN watch** (in Options → Notices, off by default): EDEXO listens to the EDDN relay, where other commanders' tools
   upload what they scan, and tells you of finds that meet your rules — a green gas giant, a Helium gas giant, a
   Wolf-Rayet star, a codex entry you name, your own body rules, a boxel whose gas giants read 31 % helium or more — anywhere or within a distance of you, at most so
   many an hour per rule. Its own tab keeps only what your rules ask for — exobiology above an amount (confirmed
@@ -613,6 +705,10 @@ same way: rules say where a species can grow, and records of where it has grown 
 - **How often each genus is on a body like this one** — by planet type, signal count, atmosphere,
   temperature, pressure, gravity, star and volcanism — comes from the 2.8 million bodies with a DSS genus
   list in Spansh's galaxy dump.
+- **When more genera could grow than there are signals**, they compete for them: how often each one wins on a body of
+  that kind is measured on the same DSS lists, and the chances add up to the signal count. On a high metal content
+  world with thin carbon dioxide at 200-300 K and one signal, Bacterium gets it about five times in six, Stratum once.
+  A species your filter leaves out still counts as a rival, so the filter never changes a chance.
 - **The same year of finds** sets the measured limits — the temperatures a species really reaches,
   the colour stars it never grows under, the places it is never found — and a hold-out set of bodies no
   part of the model is built from judges every change: no change ships if it hides a species those finds
@@ -625,13 +721,19 @@ No number reaches the screen as a percentage unless it has been checked against 
 
 Every candidate carries a **Chance here** figure — how often a species with this profile turns out to
 actually be on a body like this one. It is the one percentage in the app that has been calibrated
-against real outcomes: on 372,812 EDDN bodies where every species is known (1.4.0), the 90-100 % band
-comes in at 99.1 % and the 0-10 % band at 3.5 % before a DSS.
+against real outcomes: on 372,812 EDDN bodies where every species is known, the 90-100 % band
+comes in at 99.9 % and the 0-10 % band at 1.7 % before a DSS.
+Where more genera could grow than there are signals, the genus chances are checked on DSS lists of systems the fit never
+saw: what the app says is on average about one percentage point from what is there.
 
 Candidates below **1 %** are moved behind _show unlikely_ rather than listed. The rule is no misses
 first: a list of three where one is right beats a list of one that is wrong. The floor was 5 % until
 1.2.11; measured over 2,960 bodies of every genus, 5 % hid the right species on 25 of them, 1 % on 4,
 for one wrong row more on 2.5 % of the bodies.
+
+Before a DSS a whole genus goes there too when the genus lists of mapped bodies give it less than **0.2 %** against
+the other candidates. On 46,730 mapped bodies the fit never saw, that takes 15 % of the wrong genera out of the list
+and 5 of 120,177 real ones with them. There are never fewer genera listed than signals.
 
 The floor never empties a panel — if nothing clears it, the single best candidate stays — never
 touches a row the model has no opinion about, and never argues with a species you have scanned on
@@ -647,20 +749,23 @@ rebuild.
 Since 1.4.6, most of what EDEXO looks up goes first to **EDEXO-API** (`api.bahuckel.com`), the project's own galaxy
 service: a copy of the galaxy the developer runs on a small always-on home server. It listens to the
 [EDDN](https://github.com/EDCD/EDDN) relay around the clock, reads Spansh's weekly dump of the systems that changed,
-and fills the minutes it missed from the EDDN archive (EDGalaxyData, by CMDR Bravada Cadelanne). EDEXO asks it for
-systems and their bodies, system names, boxels, the values along a route, Tritium hotspots and markets, and the
-**Known bodies** search; the values along a route come back in one answer instead of one per system. The service's code is not public;
+and fills the minutes it missed from the EDDN archive (EDGalaxyData, by CMDR Bravada Cadelanne). In December 2026 its
+copy was rebuilt from Spansh's full dump and every year of the EDDN archive: every system Spansh knows with every body
+field, plus what only EDDN carries (FSS signals, codex entries, barycentres, settlements, politics). EDEXO asks it for
+systems and their bodies, system names, boxels, the values along a route, Tritium hotspots and markets, the
+**Known bodies** search and the **Trader**'s trade routes (the start's position, your hold and pad, and your limits); the values along a route come back in one answer instead of one per system. The service's code is not public;
 how it works and why it is built that way is on [its own page](https://bahuckel.com/projects/edexo-compare/api).
 
-- **Where it looks.** *Options → Online data → Look-ups*: **EDEXO-API, then Spansh / EDSM** (the default), **EDEXO-API
-  only**, or **Spansh and EDSM only**. In the default, Spansh and EDSM are asked only when EDEXO-API can't be reached,
-  beside it where it says its data is still thin (ring hotspots, markets), and for the body details it does not keep
-  yet. When EDEXO-API has no record of a system, that is the answer: Spansh and EDSM are not asked in its place.
+- **Where it looks.** *Options → Online data*, the **Receive** column: a box each for EDEXO-API, Spansh and EDSM, all
+  on by default (one of the first two stays on). Spansh and EDSM are asked only when EDEXO-API can't be reached, and
+  Spansh beside it for any kind of data its health check calls incomplete (since December 2026 only station markets).
+  When EDEXO-API has no record of a system, that is the answer: Spansh and EDSM are not asked in its place.
 - **Newer wins.** A scan replaces what the service holds only when it is at least as new; an older one only fills
   empty fields. A system known only from somebody's plotted route is not counted as visited.
-- **Sending is yours to choose.** **Send my live events to EDEXO-API** is off by default. Turned on, it sends the live
+- **Sending is yours to choose.** The **Send** box beside EDEXO-API is empty by default. Ticked, it sends the live
   events EDEXO would send to EDDN that the service keeps, with a random install token tied to no name, and **never
-  your commander name**.
+  your commander name**. With the gas giant scanner on, each gas giant it has read goes there too, once: its scan, its
+  seven colours, and whether it is green and what says so.
 - **Nothing about you is kept.** No accounts; no request is logged and no request body stored; addresses are hashed
   in memory for the rate limits only; uploader and software names are dropped from every message. The public
   [health check](https://api.bahuckel.com/v1/health) shows whether it is up, its version and which data is complete.
@@ -671,7 +776,7 @@ The app can look a system up on [EDSM](https://www.edsm.net/) so a system alread
 database can be triaged before you arrive.
 
 This is **off by default**, and it stays off until you enter your own EDSM API key from
-[edsm.net/en/settings/api](https://www.edsm.net/en/settings/api) in **Options**. Turning it on sends
+[edsm.net/en/settings/api](https://www.edsm.net/en/settings/api) in **Options → Online data**, under the arrow beside EDSM. Turning it on sends
 the name of each system you jump to to EDSM, at most once per system — asked the moment the FSD
 starts its countdown, so the answer is waiting when you drop out of witchspace rather than arriving
 after you have already read an empty panel. The key is stored on your
@@ -699,11 +804,14 @@ carries anything about you:
 - EDEXO-API's service check, at start and every 30 minutes (nothing sent), and its answer to which systems on your
   plotted route are already known (the system names only; EDSM when EDEXO-API can't be reached);
 - what others have scanned in the system on screen, when your own scans don't cover its bodies (its number only;
-  EDEXO-API first, Spansh for the details EDEXO-API does not keep yet);
+  EDEXO-API first, Spansh only when EDEXO-API can't be reached or calls its bodies incomplete);
 - whether a newer galaxy index, station list or neutron list is out — the sizes and versions of the
   files on this project's `galaxy-index` release, when the galaxy map asks;
+- the data check, once each time the app starts and when you open Download / update data: the same release's file
+  sizes and dates, and whether EDAstro's carrier list and codex file changed (their dates only); nothing is
+  downloaded until you press Update;
 - Frontier's public list of Community Goals, once an hour, for the notice when a new one starts
-  (switch it off in **Notify me → Community goals**).
+  (switch it off in **Options → Notices → Community goals**).
 
 The **EDDN watch**, once you switch it on, keeps one connection open to the EDDN relay (eddn.edcd.io) and only
 reads other commanders' public uploads: it sends nothing about you, and the relay sees your IP address, like any
@@ -725,7 +833,7 @@ npm run electron:dev   # build, bundle and launch the Electron launcher
 npm run dist:win       # portable .exe + CLI build into dist/
 ```
 
-Point it at your journal folder from the launcher (**Journal folder**) if it is not in the default
+Point it at your journal folder from the launcher (**Settings → Journal folder**) if it is not in the default
 `Saved Games\Frontier Developments\Elite Dangerous`.
 
 ### Ports and network modes
@@ -746,7 +854,7 @@ the LAN, so every non-loopback client must present an **access key**:
 
 - the key is minted on first server-mode launch and stored beside your user settings
   (`%LOCALAPPDATA%\ED Exo Compare\edexo-compare-lan-key.txt`);
-- the launcher's **Network settings → LAN** links already carry it as `?k=…`; open one on a device
+- the launcher's **Settings → Network settings → LAN** links already carry it as `?k=…`; open one on a device
   and it stays paired for a year via a cookie;
 - requests from this PC never need it, so nothing about the local experience changes;
 - delete the key file to un-pair every device.
@@ -762,10 +870,9 @@ with `--port` is never moved from, and 7111 held by another copy of the app is r
 ```
 npm test               # vitest over the pure logic (matching, payouts, layout, cache encoding)
 npm run lint
-npm run typecheck      # client + shared
+npm run typecheck      # everything: server, client, tests, electron, launcher
 npm run typecheck:server
 npm run typecheck:tests
-npm run format
 ```
 
 ### Measuring it
@@ -787,7 +894,8 @@ itself reports signals. It needs no ground truth to prove, and it should stay at
 
 The feeder builds species profiles from a local corpus of Spansh exports hydrated against EDSM (the
 profiles before 1.4.0; still the tool for your own dumps). That corpus is a build input and is not in this
-repository.
+repository. The shipped model data rests on far more bodies, so the commands leave it alone when the local corpus is
+smaller, and say so; `--allow-downgrade` replaces it.
 
 ```
 npm run feeder -- status              # what the corpus holds vs what the app ships
@@ -846,7 +954,8 @@ Built on these communities' work, none of them affiliated with this project:
   Bioforge figures and codex reference were used later to check one rule (Bacterium tela) and the colour
   variants' names; the project did not start from Canonn, and its rules do not come from there.
 - **Engineering data**: **[EDSY](https://github.com/taleden/EDSY)** by taleden (blueprints, their materials and
-  modifiers per grade, experimental effects, modules), **[coriolis-data](https://github.com/EDCD/coriolis-data)**
+  modifiers per grade, experimental effects, modules, and the ships' and modules' base values the build comparison
+  works from), **[coriolis-data](https://github.com/EDCD/coriolis-data)**
   (which engineers offer what), **[EDDI](https://github.com/EDCD/EDDI)** (the engineers' bases),
   **[FDevIDs](https://github.com/EDCD/FDevIDs)** (material grades and names) and
   **[EDEngineer](https://github.com/msarilar/EDEngineer)** by msarilar (synthesis, technology broker unlocks,

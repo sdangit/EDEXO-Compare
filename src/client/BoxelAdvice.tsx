@@ -47,13 +47,11 @@ function RateTable({
   columns,
   rows,
   value,
-  fmt = pct,
 }: {
   caption: string;
   columns: { key: string; label: string; title?: string; fmt?: (v: number) => string }[];
   rows: readonly string[];
   value: (row: string, col: string) => number | null;
-  fmt?: (v: number) => string;
 }) {
   const best = new Map(columns.map((c) => [c.key, Math.max(...rows.map((r) => value(r, c.key) ?? -1))]));
   return (
@@ -79,7 +77,7 @@ function RateTable({
                 const top = v != null && v > 0 && v === best.get(c.key);
                 return (
                   <td key={c.key} className={top ? "boxel-best" : undefined}>
-                    {v == null ? "·" : (c.fmt ?? fmt)(v)}
+                    {v == null ? "·" : (c.fmt ?? pct)(v)}
                   </td>
                 );
               })}
@@ -130,7 +128,6 @@ const FOUND: { key: string; label: string; title?: string; fmt?: (v: number) => 
 
 const MASS_ROWS = MASS_CODE_LETTERS as readonly string[];
 
-/** Behind the screen's [?]: what a mass code says, as measured. */
 /**
  * What the boxel screen predicts and how (owner 2026-12-05: "re-work the [?] in boxels to include the new things
  * including procgen related stuff"). Straight to the point, the how on hover (owner, 2026-10-06).
@@ -146,7 +143,13 @@ const HOW: readonly { what: string; short: string; long: string }[] = [
     what: "? Likely",
     short: "right for under 95 %; the % is its share",
     long:
-      "A predicted star without a ? is right for 95 % or more of such stars in the checks. With a ? it is the likeliest answer, and the odds on hover say how often each type turns up with those dice.",
+      "A predicted star without a ? is right for 95 % or more of such stars in the checks. With a ? it is the likeliest answer, and the odds on hover say how often each type turns up with those dice. How sure a class is goes by the star: near the temperature where the next class begins it is a guess, in the middle of its class it is not.",
+  },
+  {
+    what: "F3, G5",
+    short: "the digit: 0 the hottest of its class, 9 the coolest",
+    long:
+      "The dice give the star's temperature, and the digit is where that lies in its class. It is told only where it is right nine times in ten: more often once the boxel's metallicity is known, from your scans or other commanders'. B and O stars have none, theirs does not follow the temperature.",
   },
   {
     what: "Positions",
@@ -158,7 +161,7 @@ const HOW: readonly { what: string; short: string; long: string }[] = [
     what: "Age",
     short: "by the boxel's age window, read at its low corner",
     long:
-      "A star's age decides whether it is still itself, a giant, a dead star, or a young T Tauri or Herbig star. The window of ages a boxel can hold goes by its place: read at the boxel's low corner, \"disc\" within 1,000 ly of the galactic plane and \"wide\" beyond, with rows of its own for the big mass codes f, g and h. Your own scans of a boxel tighten its window.",
+      "A star's age decides whether it is still itself, a giant, a dead star, or a young T Tauri or Herbig star. The window of ages a boxel can hold goes by its place: read at the boxel's low corner, \"disc\" within 1,000 ly of the galactic plane and \"wide\" beyond, with rows of its own for the big mass codes f, g and h. Beyond it about one mass code e boxel in four is a young one all the same, which one known system shows. Your own scans of a boxel tighten its window; where you have none, the ages other commanders scanned there (in the neutron stars download) and the types of its known stars do.",
   },
   {
     what: "T Tauri",
@@ -176,7 +179,7 @@ const HOW: readonly { what: string; short: string; long: string }[] = [
     what: "Big stars",
     short: "e to h: Herbig, Wolf-Rayet, black hole, O, B",
     long:
-      "Mass code e: a Herbig roll and enough birth mass make a Herbig star. Mass codes f to h: the likeliest type with its share, and a rare one that is not the likeliest. Mass code a: no class, only \"not scoopable\" where the birth mass says so.",
+      "Mass code e: a Herbig roll and enough birth mass make a Herbig star while its system is under 100 million years old. Mass code h: told whole once one system of the boxel is known, Wolf-Rayet stars too. Mass codes f and g: the likeliest type with its share, and a rare one that is not the likeliest. Mass code a: no class, only \"not scoopable\" where the birth mass says so.",
   },
   {
     what: "Scoop dot",
@@ -194,7 +197,7 @@ const HOW: readonly { what: string; short: string; long: string }[] = [
     what: "Self-checks",
     short: "the lines under the table, from your scans",
     long:
-      "Stars vs your scans: each arrival star you scanned predicted from your other scans in its boxel, never from its own (hover it for the misses). Bodies vs your scans: the bodies each fully scanned system's address expects, against its honk.",
+      "Stars vs your scans: each arrival star you scanned predicted from everything else known of its boxel, never from its own scan (hover it for the misses). Bodies vs your scans: the bodies each fully scanned system's address expects, against its honk.",
   },
 ];
 
@@ -211,6 +214,7 @@ function BoxelHowItWorks() {
   );
 }
 
+/** Behind the screen's [?]: what a mass code says, as measured. */
 export function BoxelMassCodeHelp({ closing = false }: { closing?: boolean }) {
   const genera = useMemo(() => {
     const g = new Set<string>();

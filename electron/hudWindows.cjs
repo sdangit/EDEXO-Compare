@@ -27,6 +27,7 @@ const {
   freePointFrom,
   freeEachFrom,
   HUD_PATH_BY_SECTION,
+  HUD_SECTION_BY_PATH,
   hudSectionsOf,
   hudGroupOf,
   hudGroupPath,
@@ -38,7 +39,11 @@ const {
 const { hudWindowOptions } = require("./hudWindowOptions.cjs");
 const { createHudHost } = require("./hudHost.cjs");
 
-const MAX_HUD_OVERLAYS = 9; // was 3; the owner wants every HUD selectable at once (9th: Colonize, 1.3.0)
+/**
+ * Room for every HUD at once (the owner's wish) and the merged page. Counted, not written down: a fixed 9 stayed behind
+ * when Ship, Carrier and Exo bodies came, and opening a tenth closed the oldest without a word.
+ */
+const MAX_HUD_OVERLAYS = Object.keys(HUD_SECTION_BY_PATH).length + 1;
 /** Ctrl+Alt+H hides and shows every HUD window at once (menus, screenshots), checked free by the owner. */
 const HUD_TOGGLE_SHORTCUT = "Control+Alt+H";
 /**
@@ -74,6 +79,7 @@ const HUD_KEEP_ON_TOP_MS = 15_000;
  *   shareRenderer?: boolean,
  *   guardWindow?: (win: import("electron").BrowserWindow) => void,
  *   onChange?: () => void,
+ *   getShortcut?: () => string,
  *   onDisplayChange?: () => void,
  * }} deps
  */
@@ -81,6 +87,8 @@ function createHudWindows(deps) {
   const { app, BrowserWindow, screen } = deps.electron;
   const getDiag = deps.getDiag ?? (() => null);
   const onChange = deps.onChange ?? (() => {});
+  /** The hide key as it is set now ("" when switched off). */
+  const getShortcut = deps.getShortcut ?? (() => HUD_TOGGLE_SHORTCUT);
   const onDisplayChange = deps.onDisplayChange ?? (() => {});
 
   /** @type {HudSlot[]} */
@@ -880,7 +888,7 @@ function createHudWindows(deps) {
       const i = hudLayout.order.indexOf(HUD_PATH_BY_SECTION[sec]);
       return i < 0 ? 1000 : i;
     };
-    const base = Object.keys(HUD_PATH_BY_SECTION).map((p) => HUD_PATH_BY_SECTION[p]);
+    const base = Object.keys(HUD_PATH_BY_SECTION);
     return [...new Set(sections)].sort((a, b) => rank(a) - rank(b) || base.indexOf(a) - base.indexOf(b));
   }
 
@@ -1162,15 +1170,7 @@ function createHudWindows(deps) {
     const d = stackDisplay();
     const wa = d.workArea;
     const margin = 14;
-    hudOverlayStack = hudOverlayStack.filter((s) => s.win && !s.win.isDestroyed());
-    const rank = (/** @type {HudSlot} */ s) => {
-      const i = hudLayout.order.indexOf(s.key);
-      return i < 0 ? 1000 + hudOverlayStack.indexOf(s) : i;
-    };
-    const ordered = hudOverlayStack
-      .filter((s) => !outOfStack(s))
-      .sort((a, b) => rank(a) - rank(b));
-    const w = Math.round((Math.max(0, ...hudOverlayStack.map((s) => s.width || 0)) || 404) * hudScale);
+    const { ordered, w } = orderedStack();
     const atBottom = hudLayout.corner.startsWith("b");
     const atRight = hudLayout.corner.endsWith("r");
     const x = atRight ? Math.floor(wa.x + wa.width - margin - w) : wa.x + margin;
@@ -1271,8 +1271,11 @@ function createHudWindows(deps) {
   }
 
   /** Hide or show every HUD window (the global shortcut). Windows keep their state; only visibility changes. */
-  /** @param {unknown} [force]  true hides, false shows, else the other way round */
-  function toggleHudVisibility(force) {
+  /**
+   * @param {unknown} [force]  true hides, false shows, else the other way round
+   * @param {boolean} [reopen]  with none open, showing brings back the last ones; not when one is being opened anyway
+   */
+  function toggleHudVisibility(force, reopen = true) {
     // The hotkey toggles what the commander sees: overlays hidden because the game is away count as
     // hidden, so the press shows them — and a show overrides the game-away state until it changes.
     hudHidden = typeof force === "boolean" ? force : !hiddenNow();
@@ -1295,7 +1298,7 @@ function createHudWindows(deps) {
       restore that failed leaves it empty while `hudHidden` says the HUDs are merely hidden.
     */
     const live = hudOverlayStack.filter((s) => s.win && !s.win.isDestroyed());
-    if (!hudHidden && live.length === 0 && hudRememberedOpen.length) {
+    if (!hudHidden && reopen && live.length === 0 && hudRememberedOpen.length) {
       void reopenRememberedHuds();
       return hudHidden;
     }
@@ -1529,7 +1532,7 @@ function createHudWindows(deps) {
 
       `restoreHudOverlays` reopens last session's set and then hides the stack, so the hotkey brings
       back exactly what the commander left. That leaves `hudHidden` true for the rest of the run, and
-      nothing in the launcher ever cleared it — the launcher has no visibility control at all. So every
+      nothing in the launcher used to clear it. So every
       overlay opened from the picker was hidden the instant it loaded (see the `hudHidden` check further
       down), the picker ticked it as on, and the commander saw nothing. Toggling anything else in the
       picker only opened more invisible windows.
@@ -1537,7 +1540,7 @@ function createHudWindows(deps) {
       `open` is exempt because that *is* the restore path, and un-hiding there would defeat the point of
       restoring quietly. A `toggle` or a `set` is somebody clicking.
     */
-    if (mode !== "open" && hiddenNow()) toggleHudVisibility(false);
+    if (mode !== "open" && hiddenNow()) toggleHudVisibility(false, false);
 
     const key = hudSlotKey(pathNorm);
     /*
@@ -1726,7 +1729,7 @@ function createHudWindows(deps) {
       hideUnfocused,
       moving,
       count: hudOverlayStack.filter((s) => s.win && !s.win.isDestroyed()).length,
-      shortcut: HUD_TOGGLE_SHORTCUT,
+      shortcut: getShortcut(),
     }),
     /** Free move's placing mode (only while free move is on). Returns whether it is on. */
     setMoveMode: (/** @type {unknown} */ on) => {
@@ -1741,7 +1744,7 @@ function createHudWindows(deps) {
     setLayout: (/** @type {unknown} */ next) => ({
       ...setHudLayout(next || {}, true),
       hidden: hudHidden,
-      shortcut: HUD_TOGGLE_SHORTCUT,
+      shortcut: getShortcut(),
     }),
     request: requestHudOverlaySlot,
     close: closeHudOverlayByPath,

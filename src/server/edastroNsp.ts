@@ -34,7 +34,7 @@ import { K10_CODEX_ID } from "../shared/greenGasGiant.js";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveUserSettingsJsonPath } from "./paths.js";
-import { splitCsvLine } from "./edastroCarriers.js";
+import { ownText, splitCsvLine } from "./edastroCarriers.js";
 import { APP_USER_AGENT } from "./appVersion.js";
 import { regionJoinKey } from "../shared/regionMap.js";
 import { writeFileAtomic } from "./atomicWrite.js";
@@ -47,7 +47,7 @@ export const NSP_SOURCE_SIZE_LABEL = "855 MB";
 /** The codex file is rebuilt weekly; asking more often than daily wastes nobody's time but EDAstro's. */
 export const NSP_FETCH_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
-const NSP_ID = /^codex_ent_(gas_clds|small_org|l_(?!type)|s_|spoi|green_)/i;
+const NSP_ID = /^codex_ent_(gas_clds|small_org|[ls]_(?!type)|spoi|green_)/i;
 /** Green gas giant reports ride in the same file but are not phenomena. */
 const GREEN_ID = /^codex_ent_green_/;
 
@@ -81,6 +81,8 @@ interface NspFile {
   filterVersion?: number;
   fetchedAtMs: number;
   etag: string | null;
+  /** EDAstro's Last-Modified for the file read (from 1.4.8; absent in older files). */
+  sourceLastModified?: string | null;
   sourceBytes: number | null;
   /** [id, name, system, address, x, y, z] — short, because there are tens of thousands. */
   rows: [string, string, string, number | null, number, number, number][];
@@ -135,7 +137,7 @@ export function parseNspLine(
 ): NspRecord | null {
   if (!/codex_ent_(gas_clds|small_org|l_|s_|spoi|green_)/i.test(line)) return null;
   const f = splitCsvLine(line);
-  const id = (f[col.id] ?? "").trim().toLowerCase();
+  const id = ownText((f[col.id] ?? "").trim().toLowerCase());
   if (!NSP_ID.test(id)) return null;
   const x = Number(f[col.x]);
   const y = Number(f[col.y]);
@@ -145,8 +147,8 @@ export function parseNspLine(
   const addrN = Number(f[col.addr]);
   return {
     id,
-    name: rawName && ENGLISH.test(rawName) ? rawName : nspFamilyLabel(id),
-    system: (f[col.system] ?? "").trim(),
+    name: rawName && ENGLISH.test(rawName) ? ownText(rawName) : nspFamilyLabel(id),
+    system: ownText((f[col.system] ?? "").trim()),
     systemAddress: Number.isFinite(addrN) && addrN > 0 ? addrN : null,
     x,
     y,
@@ -344,6 +346,12 @@ export function resetNspMemo(): void {
 
 const job = { running: false, bytesDone: 0, bytesTotal: null as number | null, error: null as string | null };
 
+/** The validators kept with the file here (Download / update data compares them with EDAstro's HEAD). */
+export function nspSourceValidators(): { etag: string | null; lastModified: string | null; fetchedAtMs: number | null } {
+  const f = loadFile();
+  return { etag: f?.file.etag ?? null, lastModified: f?.file.sourceLastModified ?? null, fetchedAtMs: f?.file.fetchedAtMs ?? null };
+}
+
 export function readNspStatus(nowMs: number = Date.now()): NspStatusDTO {
   const f = loadFile();
   const since = f ? nowMs - f.file.fetchedAtMs : Number.POSITIVE_INFINITY;
@@ -444,6 +452,7 @@ async function downloadNsp(fetchImpl: typeof fetch): Promise<void> {
     filterVersion: NSP_FILTER_VERSION,
     fetchedAtMs: Date.now(),
     etag: res.headers.get("etag"),
+    sourceLastModified: res.headers.get("last-modified"),
     sourceBytes: job.bytesDone,
     rows,
     bioRegionIds: [...bio].sort(),
@@ -535,6 +544,8 @@ export interface NspSystemsView {
   z(i: number): number;
   ids(i: number): string[];
   names(i: number): string[];
+  /** Each entry once, its id with its name. */
+  entries(i: number): { id: string; name: string }[];
 }
 export function nspSystemsView(): NspSystemsView | null {
   const f = loadFile();
@@ -549,6 +560,11 @@ export function nspSystemsView(): NspSystemsView | null {
     z: (i) => c.sz[i]!,
     ids: (i) => distinct(c, i, c.rowId, c.idStr),
     names: (i) => distinct(c, i, c.rowName, c.nameStr),
+    entries: (i) => {
+      const byId = new Map<string, string>();
+      for (let r = c.rowStart[i]!; r < c.rowStart[i + 1]!; r++) byId.set(c.idStr[c.rowId[r]!]!, c.nameStr[c.rowName[r]!]!);
+      return [...byId].map(([id, name]) => ({ id, name }));
+    },
   };
 }
 
@@ -577,6 +593,21 @@ export function nspK10Systems(): ReadonlySet<number> {
     }
   }
   k10Memo = { file: f.file, addrs };
+  return addrs;
+}
+
+/** Every system with a phenomenon in EDAstro's codex file (the EDDN watch's "nobody has named it"); per file version. */
+let anyMemo: { file: NspFileMeta; addrs: Set<number> } | null = null;
+export function nspSystemAddresses(): ReadonlySet<number> {
+  const f = loadFile();
+  if (!f) return new Set();
+  if (anyMemo?.file === f.file) return anyMemo.addrs;
+  const addrs = new Set<number>();
+  for (let i = 0; i < f.cols.sysName.length; i++) {
+    const a = addrOf(f.cols, i);
+    if (a != null) addrs.add(a);
+  }
+  anyMemo = { file: f.file, addrs };
   return addrs;
 }
 

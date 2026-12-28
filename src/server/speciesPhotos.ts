@@ -37,6 +37,8 @@ export interface ResolvedPhoto {
    * Empty for a species nobody has photographed by variant yet, which is most of them.
    */
   photoVariants: { url: string; colour: string }[];
+  /** No photograph of this species: the one shown is another of its genus, or the placeholder. */
+  standIn?: true;
   /**
    * Photographs that are **not** ED-DSN's, by URL.
    *
@@ -94,7 +96,7 @@ const VARIANT_COLOURS = [
  * remainder: `…-Golden.jpg` is still not a colour this understands, which is the point of keeping
  * {@link VARIANT_COLOURS} a closed list rather than "any word after the species".
  */
-function variantColourOf(file: string, speciesStem: string): string | null {
+export function variantColourOf(file: string, speciesStem: string): string | null {
   const n = normStem(file);
   if (!speciesStem || !n.startsWith(speciesStem)) return null;
   const tail = n.slice(speciesStem.length);
@@ -111,7 +113,7 @@ function variantColourOf(file: string, speciesStem: string): string | null {
  * `…-Gold.jpg` is 0 and `…-Gold-2.jpg` is 2, which is the order a commander adding a second
  * photograph would expect: the one that was already there stays the face of the species.
  */
-function variantIndexOf(file: string, speciesStem: string): number {
+export function variantIndexOf(file: string, speciesStem: string): number {
   const n = normStem(file);
   if (!speciesStem || !n.startsWith(speciesStem)) return 0;
   const m = /(\d+)$/.exec(n.slice(speciesStem.length));
@@ -349,6 +351,7 @@ function resolveSpeciesPhotoUncached(entry: SpeciesEntry, projectRoot: string): 
     photoNote: `No image found in data/species/${entry.genusDataDir}/ — expected a folder like ${entry.genusDataDir}_photos next to your genus .json.`,
     photoUrls: [placeholderUrl],
     photoVariants: [],
+    standIn: true,
   };
 
   if (!photosDir || !existsSync(photosDir)) {
@@ -487,14 +490,8 @@ function resolveSpeciesPhotoUncached(entry: SpeciesEntry, projectRoot: string): 
     .sort((x, y) => Number(/-\d+\.[a-z]+$/i.test(x)) - Number(/-\d+\.[a-z]+$/i.test(y)) || x.localeCompare(y));
   const fallback = own[0] ?? imageFiles[0];
   if (fallback) {
-    return withCredits(
-      entry,
-      projectRoot,
-      fallback,
-      `No photograph of this species yet — showing “${fallback}”, another of its genus.`,
-      [fallback, ...variantFiles],
-      variantFiles,
-    );
+    const note = `No photograph of this species yet — showing “${fallback}”, another of its genus.`;
+    return { ...withCredits(entry, projectRoot, fallback, note, [fallback, ...variantFiles], variantFiles), standIn: true };
   }
 
   return builtin;

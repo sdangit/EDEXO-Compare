@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import { ingestExoOrganicJournalLine, restoreOrganicSessionFromJournal } from "../src/server/exoOrganicTracker.js";
 import { getCachedSpeciesDatabase } from "../src/server/snapshot.js";
 
-const BODY = "Smojai UJ-F b13-0 B 4";
+const BODY = "Smojue UJ-F b13-0 B 4";
 const RADIUS_M = 5_246_376;
 const fix = (latDeg: number) => ({
   latDeg,
@@ -27,14 +27,11 @@ function newStore() {
     exoOrganicTracker: null,
     exoOrganicLastFix: null,
     footSessionBodyKey: null,
-    footSessionBodyNameNorm: null,
-    footTravelOdometerEnabled: false,
     firstFootfallBodies: new Set<string>(),
     surfaceSampleMarks: [] as unknown[],
     explorationScans: new Map<string, { surfaceGravity?: number; radius?: number }>(),
     surfaceShipMark: null,
     addSurfaceSampleMark() {},
-    beginFootTravelOdometerSession() {},
   } as never;
 }
 
@@ -52,7 +49,7 @@ function line(scanType: string, which: keyof typeof SPECIES, i: number) {
     Genus_Localised: genus,
     Species_Localised: species,
     WasLogged: false,
-    SystemAddress: 685719759473,
+    SystemAddress: 668539890289,
     Body: 22,
   } as never;
 }
@@ -122,7 +119,7 @@ describe("sampling another species starts over, rebuilt from the journal", () =>
   const restored = (steps: [string, keyof typeof SPECIES][]) => {
     const store = newStore();
     const lines = steps.map(([type, which], i) => line(type, which, i));
-    restoreOrganicSessionFromJournal(store, lines, process.cwd(), getCachedSpeciesDatabase());
+    restoreOrganicSessionFromJournal(store, lines, getCachedSpeciesDatabase());
     const t = (store as unknown as { exoOrganicTracker: { speciesDisplay: string; anchors: unknown[]; recoveredSamples?: number } | null })
       .exoOrganicTracker;
     return t ? { species: t.speciesDisplay.toLowerCase(), count: Math.min(3, (t.recoveredSamples ?? 0) + t.anchors.length) } : null;

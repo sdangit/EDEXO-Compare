@@ -1,5 +1,5 @@
 /**
- * The scan route screen's settings and small helpers (split out of ScanRouteScreen.tsx, docs/plan-1.4.5.md §3): the
+ * The scan route screen's settings and small helpers (split out of ScanRouteScreen.tsx): the
  * values kept in the browser (stop thresholds, scale, names, zoom), the poll timings, and the system picker's list.
  */
 import type { ScanRouteShipDTO } from "@shared/dto/routeSystem.js";
@@ -30,6 +30,30 @@ export function keep(key: string, v: string): void {
     /* this session only */
   }
 }
+/** The stops skipped, by system address, the last {@link SKIP_SYSTEMS} systems: a restart halfway keeps them. */
+export const SKIPS_KEY = "edexo.scanRoute.skips";
+const SKIP_SYSTEMS = 50;
+/** [system address, body ids], the system changed last at the end. */
+export type Skips = readonly (readonly [string, readonly number[]])[];
+
+export function readSkips(): Skips {
+  try {
+    const v = JSON.parse(localStorage.getItem(SKIPS_KEY) ?? "[]") as unknown;
+    if (!Array.isArray(v)) return [];
+    return v.filter((e): e is [string, number[]] => Array.isArray(e) && typeof e[0] === "string" && Array.isArray(e[1]) && e[1].every((n) => Number.isInteger(n)));
+  } catch {
+    return [];
+  }
+}
+
+export const skippedIn = (all: Skips, addr: string | null | undefined): readonly number[] => all.find(([a]) => a === addr)?.[1] ?? [];
+
+/** The list with one system's skipped stops changed. */
+export function withSkips(all: Skips, addr: string, ids: readonly number[]): Skips {
+  const rest = all.filter(([a]) => a !== addr);
+  return (ids.length ? [...rest, [addr, ids] as const] : rest).slice(-SKIP_SYSTEMS);
+}
+
 export const SCALE_KEY = "edexo.scanRoute.scale";
 /** Which names show and whether the view follows the next stop (owner, 2026-11-05); kept on this PC. */
 export const NAMES_KEY = "edexo.scanRoute.names";
@@ -92,6 +116,21 @@ export const NETLOG_NOTE: Record<ScanRouteShipDTO["netlog"]["state"], string> = 
 
 export const fmtLs = (ls: number) =>
   ls >= 10_000 ? `${Math.round(ls).toLocaleString("en-US")} ls` : ls < 1 ? `${ls.toFixed(2)} ls` : `${ls.toFixed(ls < 10 ? 1 : 0)} ls`;
+
+/** Minutes for the route: "<1 min", "12 min", "1 h 05". */
+export const fmtMin = (s: number) => {
+  const m = Math.round(s / 60);
+  if (m < 1) return "<1 min";
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
+};
+
+/** A work time with how many of his own cases it rests on: "1 min 35 s (from 412)" / "(default)". */
+export const fmtWork = (s: number, n: number) => {
+  const m = Math.floor(s / 60);
+  const sec = Math.round(s % 60);
+  return `${m ? `${m} min ` : ""}${sec ? `${sec} s` : m ? "" : "0 s"}`.trim() + (n ? ` (from ${n.toLocaleString("en-US")})` : " (default)");
+};
 
 export type Stop = { addr: number | null; name: string };
 export type Hit = { addr: number; name: string; note: string };

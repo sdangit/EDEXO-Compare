@@ -24,8 +24,13 @@ function setup() {
     setMoveMode: vi.fn(() => true),
   };
   const aim = { set: vi.fn(() => true), captureSource: () => null, setReader: () => {} };
-  const appWindows = { openAppUiWindow: vi.fn(() => ({ opened: true })), openColonizeWindow: vi.fn(() => ({ opened: true })) };
+  const appWindows = {
+    openAppUiWindow: vi.fn(() => ({ opened: true })),
+    openColonizeWindow: vi.fn(() => ({ opened: true })),
+    openTraderWindow: vi.fn(() => ({ opened: true })),
+  };
   const setCloseToTray = vi.fn();
+  const cockpit = { get: vi.fn(() => ({ enabled: false })), set: vi.fn(() => ({ ok: true })) };
   registerLauncherIpc(
     {
       electron: { app: {}, dialog: {}, ipcMain: { handle: (ch: string, fn: never) => handle.set(ch, fn), on: () => {} }, BrowserWindow: {} },
@@ -36,6 +41,7 @@ function setup() {
       trayControl: {},
       quitFlow: {},
       tray: { closeToTray: () => false, setCloseToTray, trayAvailability: () => ({}) },
+      cockpit,
       graphics: {},
       gpuSafeDir: "",
       hotkey: { get: () => false, set: () => {} },
@@ -44,24 +50,24 @@ function setup() {
     },
     null,
   );
-  return { handle, launcher, huds, aim, setCloseToTray, appWindows };
+  return { handle, launcher, huds, aim, setCloseToTray, appWindows, cockpit };
 }
 
 describe("launcher IPC senders", () => {
   const calls: [string, unknown][] = [
-    ["edexo:open-hud-overlay", { pathname: "/hud-overlay.html" }],
     ["edexo:toggle-hud-overlay", { pathname: "/hud-overlay.html" }],
     ["edexo:set-hud-overlay", { pathname: "/hud-overlay.html" }],
     ["edexo:close-hud-overlay", { pathname: "/hud-overlay.html" }],
     ["edexo:set-hud-layout", { a: 1 }],
     ["edexo:toggle-hud-visibility", { hidden: true }],
     ["edexo:set-hud-move-mode", { on: true }],
-    ["edexo:toggle-foot-overlay", undefined],
     ["edexo:set-aim-overlay", { on: true }],
     ["edexo:set-tray-pref", { enabled: true }],
+    ["edexo:set-cockpit-hud", { enabled: true }],
     // Review 2026-11-10 D6: the launcher's two window buttons.
     ["edexo:open-app-window", undefined],
     ["edexo:open-colonize-window", undefined],
+    ["edexo:open-trader-window", undefined],
   ];
 
   it("changes nothing for a page that is not the launcher", async () => {
@@ -77,20 +83,24 @@ describe("launcher IPC senders", () => {
     expect(t.setCloseToTray).not.toHaveBeenCalled();
     expect(t.appWindows.openAppUiWindow).not.toHaveBeenCalled();
     expect(t.appWindows.openColonizeWindow).not.toHaveBeenCalled();
+    expect(t.appWindows.openTraderWindow).not.toHaveBeenCalled();
+    expect(t.cockpit.set).not.toHaveBeenCalled();
   });
 
   it("does what the launcher asks", async () => {
     const t = setup();
     const own = { sender: t.launcher.webContents };
     for (const [ch, opts] of calls) await t.handle.get(ch)!(own, opts);
-    expect(t.huds.request).toHaveBeenCalledTimes(4);
+    expect(t.huds.request).toHaveBeenCalledTimes(2);
     expect(t.huds.close).toHaveBeenCalledTimes(1);
     expect(t.huds.setLayout).toHaveBeenCalledWith({ a: 1 });
     expect(t.huds.toggleVisibility).toHaveBeenCalledWith(true);
     expect(t.huds.setMoveMode).toHaveBeenCalledWith(true);
+    expect(t.cockpit.set).toHaveBeenCalledWith({ enabled: true });
     expect(t.aim.set).toHaveBeenCalledWith(true);
     expect(t.setCloseToTray).toHaveBeenCalledWith(true);
     expect(t.appWindows.openAppUiWindow).toHaveBeenCalledTimes(1);
     expect(t.appWindows.openColonizeWindow).toHaveBeenCalledTimes(1);
+    expect(t.appWindows.openTraderWindow).toHaveBeenCalledTimes(1);
   });
 });

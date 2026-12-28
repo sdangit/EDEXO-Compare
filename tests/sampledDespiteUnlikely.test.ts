@@ -1,7 +1,7 @@
 /**
  * A species the commander has sampled here belongs in the list, banner and all.
  *
- * The owner, looking at Bacterium omentum on `Synookooe WW-F b55-0 A 2 a`: *"keep the [unlikely]
+ * The owner, looking at Bacterium omentum on `Synookoo WW-F b55-0 A 2 a`: *"keep the [unlikely]
  * banner after the name. But do not continue to hide it in the unlikely list if the user scans it,
  * it should go into candidate species with the [unlikely] banner."*
  *
@@ -17,14 +17,12 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { isListed } from "../src/shared/exoFilter.js";
 import type { SpeciesMatch } from "../src/shared/types.js";
 
-/** The split `BodyPane` applies, transcribed — the component cannot be imported in a node test. */
+/** The two lists the body pane shows. */
 function split(matches: Pick<SpeciesMatch, "unlikely" | "sampledHere">[]) {
-  return {
-    candidates: matches.filter((m) => !m.unlikely || m.sampledHere === true),
-    behindTheFold: matches.filter((m) => m.unlikely && m.sampledHere !== true),
-  };
+  return { candidates: matches.filter(isListed), behindTheFold: matches.filter((m) => !isListed(m)) };
 }
 
 const row = (o: Partial<SpeciesMatch>) => o as Pick<SpeciesMatch, "unlikely" | "sampledHere">;
@@ -79,7 +77,7 @@ describe("where a demoted row is filed", () => {
       A flag nobody sets is a rule that does not hold, and the order matters: it has to run after
       `demoteBelowPresenceFloor`, or the floor would demote the row again straight afterwards. The
       passes live in candidatePipeline.ts since 2026-10-10 (B18), and the body computation
-      (bodyCompute.ts, split out of snapshot.ts in 1.3.1; its computeBody in bodyComputeCore.ts since 1.4.4) runs
+      (bodyComputeCore.ts computeBody) runs
       them there.
     */
     const snap = readFileSync(path.resolve(__dirname, "../src/server/bodyComputeCore.ts"), "utf8");

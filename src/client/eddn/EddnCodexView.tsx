@@ -3,13 +3,15 @@
  * rules say (the collector's ledger). "New in region": the first the ledger heard of it there and, for a plant, not
  * in EDSM's codex data or EDAstro's either (owner 2026-12-04: "something not yet reported for that region").
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { EddnCodexRowDTO } from "@shared/eddnCollect";
 import { CopySystemButton } from "../CopySystemButton";
-import { csvFileName, downloadCsv, toCsv } from "../csv";
+import { ShowOnMapButton } from "../ShowOnMapButton";
 import { useConfirm, useToast } from "../ui/feedback";
+import { EddnCsvButton, everyRow } from "./EddnCsvButton";
 import { EddnSortHead } from "./EddnSortHead";
 import { eddnCollect, nextEddnSort, type EddnSort } from "./eddnCollectClient";
+import { useTabInFront } from "../tabs/TabHost";
 
 const SIZE = 100;
 
@@ -21,6 +23,8 @@ const HEADS: readonly { key: string; label: string; numeric: boolean; num?: bool
   { key: "place", label: "System / body", numeric: false },
   { key: "count", label: "Heard", numeric: true, num: true },
 ];
+
+const rowKey = (r: EddnCodexRowDTO) => `${r.token}|${r.system ?? ""}|${r.body ?? ""}`;
 
 const CSV = [
   { label: "First heard (UTC)", value: (r: EddnCodexRowDTO) => r.firstAt },
@@ -34,6 +38,7 @@ const CSV = [
 
 export function EddnCodexView() {
   const [draft, setDraft] = useState("");
+  const inFront = useTabInFront();
   const [q, setQ] = useState("");
   // On by default (owner 2026-12-08): the ledger hears tens of thousands of entries, the new ones are the point.
   const [newOnly, setNewOnly] = useState(true);
@@ -43,15 +48,18 @@ export function EddnCodexView() {
   // The whole ledger, not what the filter shows (an older server sends no `all`: the filtered count stands in).
   const all = data ? (data.all ?? data.total) : 0;
 
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const n = ++seq.current;
     const d = await eddnCollect.codex({ q, new: newOnly, sort: sort.key, dir: sort.dir, page, size: SIZE });
-    if (d) setData(d);
+    if (d && n === seq.current) setData(d);
   }, [q, newOnly, page, sort]);
   useEffect(() => {
+    if (!inFront) return;
     void load();
     const t = setInterval(() => void load(), 5000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [inFront, load]);
 
   const confirm = useConfirm();
   const toast = useToast();
@@ -109,13 +117,11 @@ export function EddnCodexView() {
           <span>Only new in their region</span>
         </label>
         {data && data.rows.length ? (
-          <button
-            type="button"
-            className="btn-top-neutral ui-btn ui-btn--secondary ui-btn--sm"
-            onClick={() => downloadCsv(csvFileName("EDDN codex ledger"), toCsv(data.rows, CSV))}
-          >
-            Export CSV
-          </button>
+          <EddnCsvButton
+            name="EDDN codex ledger"
+            columns={CSV}
+            rows={() => everyRow((n, size) => eddnCollect.codex({ q, new: newOnly, sort: sort.key, dir: sort.dir, page: n, size }), rowKey)}
+          />
         ) : null}
         {all > 0 ? (
           <button type="button" className="btn-top-neutral ui-btn ui-btn--secondary ui-btn--sm" onClick={() => void empty()}>
@@ -155,7 +161,7 @@ export function EddnCodexView() {
           </thead>
           <tbody>
             {data.rows.map((r) => (
-              <tr key={`${r.token}|${r.system ?? ""}|${r.body ?? ""}`}>
+              <tr key={rowKey(r)}>
                 <td className="dim tiny">{`${r.firstAt.slice(5, 10)} ${r.firstAt.slice(11, 16)}`}</td>
                 <td>
                   {r.name}
@@ -165,7 +171,8 @@ export function EddnCodexView() {
                 <td>
                   <span className="eddn-tab__where">
                     {r.body ?? r.system ?? "—"}
-                    {r.system ? <CopySystemButton system={r.system} /> : null}
+                    <CopySystemButton system={r.system} />
+                    <ShowOnMapButton system={r.system} body={r.body} source={`Codex entry heard on EDDN: ${r.name}`} />
                   </span>
                 </td>
                 <td className="num">{r.count.toLocaleString("en-US")}</td>

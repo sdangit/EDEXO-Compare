@@ -1,5 +1,5 @@
 /**
- * A boxel's metallicity (docs/plan-1.4.5.md §1d; owner 2026-12-05: "start the build"). The arrival stars' temperature
+ * A boxel's metallicity (plan-1.4.5 §1d; owner 2026-12-05: "start the build"). The arrival stars' temperature
  * factor (real / predicted temperature; shared/stellarScoop.ts boxelTemperatureFactor) is one value per boxel, and it
  * is the same hidden value as the boxel's gas giant helium (rank correlation +0.976). It sets how many bodies its
  * systems hold when they have planets (mass code d: 5.5 at the low end, 17 at the high end), how often they hold a gas
@@ -73,11 +73,6 @@ export function metalLevelOf(code: string, factor: number): MetalLevel | null {
   return ratio < 0.6 ? "poor" : ratio < 0.85 ? "low" : ratio <= 1.15 ? "average" : ratio <= 1.4 ? "high" : "rich";
 }
 
-/**
- * `o` moved by its boxel's metallicity: bodies when planets / when none and the gas giant share by the band's ratio to
- * the mass code's whole, the share with planets too (flat in b-d, it moves in e). `o` as it was where the band
- * is not measured.
- */
 const r1 = (x: number) => Math.round(x * 10) / 10;
 
 /** A planets-or-none mixture moved by the boxel's metallicity (bodies when planets / when none); as it was elsewhere. */
@@ -98,6 +93,11 @@ export function withMetalMix(mix: PlanetMix, code: string, metal: BoxelMetal): P
   };
 }
 
+/**
+ * `o` moved by its boxel's metallicity: bodies when planets / when none and the gas giant share by the band's ratio to
+ * the mass code's whole, the share with planets too (flat in b-d, it moves in e). `o` as it was where the band
+ * is not measured.
+ */
 export function withMetal(o: PlanetOdds, code: string, metal: BoxelMetal): PlanetOdds {
   const r = isHeliumMetal(metal) ? null : metalRowOf(code, metal.factor);
   if (!r || o.metal) return o;
@@ -184,6 +184,29 @@ export const METAL_LEVEL_SHORT: Record<MetalLevel, string> = {
   high: "Metal-rich",
   rich: "Very metal-rich",
 };
+
+/** The level in a column headed "Metallicity", poorest first. */
+export const METAL_LEVEL_WORD: Record<MetalLevel, string> = {
+  poor: "Poor",
+  low: "Low",
+  average: "Average",
+  high: "Rich",
+  rich: "Very rich",
+};
+const LEVELS = Object.keys(METAL_LEVEL_WORD) as MetalLevel[];
+
+/** Sorts metallicities poorest first: by level, inside one by the reading (a factor near 1, or helium in %). */
+export const metalOrder = (m: BoxelMetal & { level: MetalLevel }): number =>
+  LEVELS.indexOf(m.level) + Math.min(0.999, Math.max(0, isHeliumMetal(m) ? (m.factor - 20) / 20 : (m.factor - 0.9) / 0.2));
+
+/** What a reading comes from, in a few words. */
+export function metalSource(m: BoxelMetal): string {
+  const n = m.witnesses;
+  if (m.from === "scan") return n === 1 ? "your scan" : `${n} of your scans`;
+  if (m.from === "eddn" || m.from === "spansh") return `${n === 1 ? "1 star" : `${n} stars`}, ${m.from === "eddn" ? "EDDN year" : "Spansh + EDDN"}`;
+  const systems = n === 1 ? "1 system" : `${n} systems`;
+  return m.from === "gasGiants" ? `your gas giants in ${systems}` : `${systems}, EDAstro`;
+}
 
 const LEVEL_WORDS: Record<MetalLevel, string> = {
   poor: "metal-poor: its systems with planets hold far fewer bodies, and few gas giants",

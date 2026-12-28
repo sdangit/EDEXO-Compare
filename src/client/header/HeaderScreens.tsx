@@ -5,8 +5,9 @@
  * view off), and come in as props.
  */
 import { lazy, memo, Suspense } from "react";
+import { createPortal } from "react-dom";
 import type { EncyclopediaSpawnCompare } from "../EncyclopediaModal";
-import type { AppSnapshot, FootScannedEntry, NotableBodyInfo } from "@shared/types";
+import type { AppSnapshot, OwnFindEntry, NotableBodyInfo } from "@shared/types";
 import type { useFeederStatus } from "../FeederStatusPanel";
 import {
   AchievementsModal,
@@ -26,6 +27,7 @@ import {
   PlanetQuickFactsPopup,
 } from "../SharedModals";
 import { TabSlot } from "../tabs/TabHost";
+import { tabStore } from "../tabs/tabStore";
 import { EddnTabAlerts } from "../eddn/EddnTabAlerts";
 import { isThisPc } from "../thisPc";
 import { useFootScanned } from "./useFootScanned";
@@ -42,6 +44,7 @@ const ScanRouteScreen = lazy(() => import("../scanRoute/ScanRouteScreen").then((
 /** The EDEXO browser's tab (plan 9): its code loads only when the tab opens. */
 const BrowserScreen = lazy(() => import("../BrowserScreen").then((m) => ({ default: m.BrowserScreen })));
 const EddnWatchScreen = lazy(() => import("../eddn/EddnWatchScreen").then((m) => ({ default: m.EddnWatchScreen })));
+const PhotoPlantsScreen = lazy(() => import("../PhotoPlantsScreen").then((m) => ({ default: m.PhotoPlantsScreen })));
 const EngineeringScreen = lazy(() => import("../engineering/EngineeringScreen").then((m) => ({ default: m.EngineeringScreen })));
 
 
@@ -61,9 +64,9 @@ function notableNotes(n: NotableBodyInfo): string[] {
 
 export interface HeaderScreensProps {
   snap: AppSnapshot;
-  app: "compare" | "colonize";
+  app: "compare" | "colonize" | "trader";
   encyclopediaSpawnCompare: EncyclopediaSpawnCompare | null;
-  onFootCatalogNavigate?: (e: FootScannedEntry) => void;
+  onFootCatalogNavigate?: (e: OwnFindEntry) => void;
   onDiscoveriesNavigate?: (systemAddress: number, bodyKey?: string) => void;
   onGoToBioBody?: (bodyKey: string) => void;
   galaxyTab: boolean;
@@ -88,7 +91,7 @@ export interface HeaderScreensProps {
   closeMyExo: () => void;
   sessionOpen: boolean;
   closeSession: () => void;
-  /** The EDDN watch tab (docs/plan-01122026-eddn-watch.md §4b): open in the strip, in front or not. */
+  /** The EDDN watch tab (plan-01122026-eddn-watch §4b): open in the strip, in front or not. */
   eddnOpen: boolean;
   closeEddn: () => void;
   /** The Engineering tab (1.4.7). */
@@ -96,6 +99,9 @@ export interface HeaderScreensProps {
   closeEngineering: () => void;
   scanRouteOpen: boolean;
   closeScanRoute: () => void;
+  /** The owner's build only. */
+  photoPlantsOpen: boolean;
+  closePhotoPlants: () => void;
   dataBreakdownOpen: boolean;
   setDataBreakdownOpen: (open: boolean) => void;
   scanDataOn: boolean;
@@ -103,7 +109,6 @@ export interface HeaderScreensProps {
   postCarrierSetting: (route: string, on: boolean) => void;
   optionsOpen: boolean;
   setOptionsOpen: (open: boolean) => void;
-  resetExobiology: () => void;
   feederOpen: boolean;
   setFeederOpen: (open: boolean) => void;
   feeder: ReturnType<typeof useFeederStatus>;
@@ -148,6 +153,8 @@ export function HeaderScreens({
   closeEngineering,
   scanRouteOpen,
   closeScanRoute,
+  photoPlantsOpen,
+  closePhotoPlants,
   dataBreakdownOpen,
   setDataBreakdownOpen,
   scanDataOn,
@@ -155,7 +162,6 @@ export function HeaderScreens({
   postCarrierSetting,
   optionsOpen,
   setOptionsOpen,
-  resetExobiology,
   feederOpen,
   setFeederOpen,
   feeder,
@@ -269,6 +275,7 @@ export function HeaderScreens({
         <Suspense fallback={<ModalLoading />}>
           <MyExobiologyModal
             entries={footScanned}
+            rebuilding={snap.journalRebuilding === true}
             onClose={closeMyExo}
             onNavigateEntry={onFootCatalogNavigate}
             onNavigateSystem={onDiscoveriesNavigate}
@@ -301,7 +308,20 @@ export function HeaderScreens({
       {scanRouteOpen ? (
         <TabSlot kind="scanRoute" releaseAfterMs={GALAXY_RELEASE_MS}>
           <Suspense fallback={<ModalLoading />}>
-            <ScanRouteScreen onClose={closeScanRoute} />
+            <ScanRouteScreen
+              onClose={closeScanRoute}
+              bodyTabKeys={snap.bodies.map((b) => b.state.key)}
+              onGoToBioBody={
+                onGoToBioBody
+                  ? (bk) => {
+                      onGoToBioBody(bk);
+                      // As from the System map: the tab stays open behind Main, a pop-up closes.
+                      if (tabStore.get().on) tabStore.activate("main");
+                      else closeScanRoute();
+                    }
+                  : undefined
+              }
+            />
           </Suspense>
         </TabSlot>
       ) : null}
@@ -312,6 +332,13 @@ export function HeaderScreens({
         <TabSlot kind="eddn">
           <Suspense fallback={<ModalLoading />}>
             <EddnWatchScreen onClose={closeEddn} />
+          </Suspense>
+        </TabSlot>
+      ) : null}
+      {photoPlantsOpen && snap.ownerTools && snap.photoMode && onPc ? (
+        <TabSlot kind="photoPlants">
+          <Suspense fallback={<ModalLoading />}>
+            <PhotoPlantsScreen onClose={closePhotoPlants} />
           </Suspense>
         </TabSlot>
       ) : null}
@@ -329,18 +356,21 @@ export function HeaderScreens({
           </Suspense>
         </TabSlot>
       ) : null}
-      {optionsOpen ? (
-        <Suspense fallback={<ModalLoading />}>
-          <MapOptionsModal
-            snap={snap}
-            plusMinCr={snap.exoMapTierPlusMinCr}
-            plusPlusMinCr={snap.exoMapTierPlusPlusMinCr}
-            onResetExobiology={resetExobiology}
-            onClose={() => setOptionsOpen(false)}
-            app={app}
-          />
-        </Suspense>
-      ) : null}
+      {/* Over the whole window, not in Main's pane: a screen in a tab and one in a window of its own open it too. */}
+      {optionsOpen
+        ? createPortal(
+            <Suspense fallback={<ModalLoading />}>
+              <MapOptionsModal
+                snap={snap}
+                plusMinCr={snap.exoMapTierPlusMinCr}
+                plusPlusMinCr={snap.exoMapTierPlusPlusMinCr}
+                onClose={() => setOptionsOpen(false)}
+                app={app}
+              />
+            </Suspense>,
+            document.body,
+          )
+        : null}
       {feederOpen ? (
         <Suspense fallback={<ModalLoading />}>
           <FeederModal status={feeder.status} onRefresh={feeder.refresh} onClose={() => setFeederOpen(false)} />

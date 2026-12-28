@@ -26,17 +26,13 @@ const site: DepotSnapshot = {
     { name: "$cmmcomposite_name;", nameLocalised: "CMM Composite", required: 3000, provided: 700, payment: 6000 },
   ],
   contributions: [],
-  progressHistory: [],
-  contributionProgressHistory: [],
 };
 
 const elsewhere: DepotSnapshot = { ...site, marketId: "3950000002", starSystem: "Other Colony", systemAddress: 2, constructionSiteLabel: "Their Port", stationName: "Orbital Construction Site: Their Port" };
 
 const snapshot = {
-  ownColonies: [{ name: "Smoke Colony", systemAddress: 1, claimedAt: "2026-05-15T19:04:23Z" }],
+  ownColonies: [{ name: "Smoke Colony", systemAddress: 1, claimedAt: "2026-05-01T12:00:00Z" }],
   journalDir: "journals",
-  journalDirConfigured: true,
-  edsmApiKeyPresent: false,
   wingRoster: [],
   carriers: [
     {
@@ -158,7 +154,7 @@ describe("the Colonize window", () => {
     const colonies = host.querySelector("[data-testid='colonies']")?.textContent ?? "";
     expect(colonies).toContain("Your colonies (1)");
     expect(colonies).toContain("Smoke Colony");
-    expect(colonies).toContain("claimed 2026-05-15");
+    expect(colonies).toContain("claimed 2026-05-01");
     expect(colonies).toContain("1 building");
     // Aluminium is delivered in full, so it is not among the needs shown on the card (only in its folded list).
     expect(host.querySelector("article[aria-label='Hammond Port'] > .cz-mats")?.textContent).not.toContain("Aluminium");
@@ -178,6 +174,31 @@ describe("the Colonize window", () => {
     } finally {
       answers.getSnapshot = snapshot;
     }
+  });
+
+  it("asks for a hold while none is known, and plans with the one picked", async () => {
+    answers.getSnapshot = { ...snapshot, shipCargo: [], shipCargoCapacity: null, liveDocked: null };
+    try {
+      act(() => root.render(<ColonizeScreen />));
+      await settle();
+      expect(host.textContent).toContain("No hold to fill");
+      expect(host.textContent).toContain("no cargo racks");
+      // Not the advice to look for more sellers: they are not what is missing.
+      expect(host.textContent).not.toContain("Loosen the filters above");
+      const pick = [...host.querySelectorAll("button")].find((b) => b.textContent === "720 t")!;
+      act(() => pick.click());
+      await settle();
+      expect(host.textContent).not.toContain("No hold to fill");
+      expect(host.querySelector(".cz-chip[title^='Your hold']")?.textContent).toContain("0 / 720 t");
+    } finally {
+      answers.getSnapshot = snapshot;
+    }
+  });
+
+  it("does not ask for a hold when the ship has one", async () => {
+    act(() => root.render(<ColonizeScreen />));
+    await settle();
+    expect(host.textContent).not.toContain("No hold to fill");
   });
 
   it("draws every tab", async () => {

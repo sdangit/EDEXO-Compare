@@ -27,14 +27,9 @@ export const toggleSectionPublic = /** @type {HTMLInputElement} */ (document.get
 export const eyeLan = /** @type {HTMLButtonElement} */ (document.getElementById("eyeLan"));
 export const eyePublic = /** @type {HTMLButtonElement} */ (document.getElementById("eyePublic"));
 export const forgetPublic = /** @type {HTMLButtonElement} */ (document.getElementById("forgetPublic"));
-export const btnExomasteryRefresh = /** @type {HTMLButtonElement} */ (document.getElementById("btnExomasteryRefresh"));
 export const btnOverlayMenu = document.getElementById("btnOverlayMenu");
 export const overlayPickModal = /** @type {HTMLElement} */ (document.getElementById("overlayPickModal"));
 export const overlayPickClose = document.getElementById("overlayPickClose");
-export const ovExoDistance = document.getElementById("ovExoDistance");
-export const ovFssScan = document.getElementById("ovFssScan");
-export const ovExoCandidates = document.getElementById("ovExoCandidates");
-export const ovDataValue = document.getElementById("ovDataValue");
 export const launcherActionMsg = /** @type {HTMLElement} */ (document.getElementById("launcherActionMsg"));
 export const btnMainUi = /** @type {HTMLElement} */ (document.getElementById("btnMainUi"));
 export const btnMainUiMenu = /** @type {HTMLElement} */ (document.getElementById("btnMainUiMenu"));
@@ -55,8 +50,6 @@ export const pollStatusMs = /** @type {HTMLInputElement} */ (document.getElement
 export const pollJournalMs = /** @type {HTMLInputElement} */ (document.getElementById("pollJournalMs"));
 export const pollApplied = /** @type {HTMLElement} */ (document.getElementById("pollApplied"));
 export const pollDefaults = document.getElementById("pollDefaults");
-export const hudPollSummary = document.getElementById("hudPollSummary");
-export const btnPollFromOverlay = document.getElementById("btnPollFromOverlay");
 export const radarRadiusRow = document.getElementById("radarRadiusRow");
 export const radarRadiusM = /** @type {HTMLInputElement} */ (document.getElementById("radarRadiusM"));
 const statusBoot = document.getElementById("statusBoot");
@@ -90,23 +83,11 @@ export function connectWs() {
     ws = sock;
     ws.onopen = function () {
       wsOk = true;
-      /* The launcher's slice only: lamp, folder, boot progress. The strip polls /api/status. */
-      try { sock.send(JSON.stringify({ type: "hello", channel: "launcher" })); } catch (e) {}
     };
-    /*
-      Every state push is the full snapshot (hundreds of KB, up to once a second while the
-      game writes Status.json). The launcher only needs the lamp, the folder and the live
-      strip, so a big frame is parsed at most every 3 s; small frames (boot progress) always.
-    */
-    var lastWsApply = 0;
     ws.onmessage = function (ev) {
-      var now = Date.now();
-      var big = typeof ev.data === "string" && ev.data.length > 60000;
-      if (big && now - lastWsApply < 3000) return;
       try {
         var msg = JSON.parse(ev.data);
         if (msg && msg.type === "state" && msg.payload) {
-          lastWsApply = now;
           applyLauncherSnapshotData(msg.payload);
         }
       } catch (e) {}

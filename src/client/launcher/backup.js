@@ -4,6 +4,7 @@
   Split out of public/launcher.js (discuss item 19, 1.3.1).
 */
 import { apiUrl } from "./network.js";
+import { noteOnSettings } from "./settings.js";
 
 /* ------------------------------------------------------------------------------ backups */
 const backupModal = document.getElementById("backupModal");
@@ -84,8 +85,8 @@ function backupJson(path, body) {
   });
 }
 
-/** The tile's line and, when the panel is open, its state and fields. */
 /**
+ * The tile's line and, when the panel is open, its state and fields.
  * `fillFields`: write the saved settings back into the fields. `sent`: the field values a save sent;
  * then only fields still holding them are written, so what was typed meanwhile stays (2026-10-12: a
  * save's late answer put the suggested folder back over a folder typed after it, and "Use this
@@ -112,6 +113,8 @@ function backupRefresh(fillFields, sent) {
         backupSub.textContent = line;
         backupSub.className = "subline" + (tone ? " backup-sub--" + tone : "");
       }
+      // On the main screen only what asks for something now; a folder on the same drive is said on the tile.
+      noteOnSettings("backups", s.running || s.lastError || !s.folderChosen ? line : "", s.lastError && !s.running ? "red" : "yellow");
       backupFolderChosen = !!s.folderChosen;
       var needs = document.getElementById("backupNeedsFolder");
       if (needs) needs.hidden = !!s.folderChosen;
@@ -324,13 +327,13 @@ function backupRestoreJournals(file) {
  */
 function backupRestoreMissing() {
   backupShowErr("");
-  backupNote("Checking the newest backup…");
+  backupNote("Checking your backups…");
   /** @param {number} n @param {string} one @param {string} many */
   var count = function (n, one, many) { return n + " " + (n === 1 ? one : many); };
   backupJson("/api/backup/restore-missing", { dryRun: true })
     .then(function (d) {
       if (!d.written) {
-        backupNote("Nothing to restore: every file in the newest backup (" + backupWhen(d.created) + ") is still there.");
+        backupNote("Nothing to restore: every file in the backup of " + backupWhen(d.created) + " is still there.");
         return null;
       }
       var logs = d.logs ? d.logs.written : d.written;

@@ -2,17 +2,15 @@ import { localOnly } from "../lanAuth.js";
 import { readNspStatus, startNspDownload } from "../edastroNsp.js";
 import express from "express";
 import {
-  countCarriers,
   fetchCarrierData,
   parseCarrierQueryParams,
-  queryCarriers,
+  carrierPage,
   readCarrierStatus,
 } from "../edastroCarriers.js";
-import { countPoi, fetchPoiData, queryPoi, readPoiStatus } from "../edastroPoi.js";
+import { fetchPoiData, poiPage, readPoiStatus } from "../edastroPoi.js";
 import { lookupCarrierOnSpansh } from "../spanshCarrier.js";
 import { EDASTRO_USER_AGENT } from "../edastroCarriers.js";
 import { lookupCarrierOnGalmap } from "../edastroGalmap.js";
-import { summariseStatistics } from "../statistics.js";
 import { statisticsScanProgress } from "../statisticsScan.js";
 
 import type { HttpServerOptions, RouteContext } from "../httpServerTypes.js";
@@ -22,8 +20,39 @@ import { corridorOf, routeAhead, type RoutePoint } from "../routeCorridor.js";
 import { touchGalaxyMemory } from "../galaxyMemory.js";
 import { readAutoRefreshSettings, writeAutoRefreshSettings } from "../dataAutoRefresh.js";
 import { findTritium } from "../tritiumSearch.js";
+import { lookFor, type LookingForQuery } from "../lookingFor.js";
+import { GOODS_AT_ONCE, isKnownName, type LookingForKind } from "../../shared/lookingFor.js";
+import { SHIPS } from "../../shared/lookingForCatalog.gen.js";
 import { listOldCopies, removeOldCopies } from "../oldCopies.js";
 import { errorText, fail } from "../errorText.js";
+import { NO_POSITION, pointFromQuery } from "./httpHelpers.js";
+
+const KINDS: readonly LookingForKind[] = ["goods", "ships", "modules"];
+/** `also=Steel&also=Titanium`: the catalogue's of them, each once. */
+const goodsIn = (v: unknown): string[] => [...new Set((Array.isArray(v) ? v : [v]).filter((g): g is string => typeof g === "string" && isKnownName("goods", g)))];
+
+/** A Looking for query, or null for a name the catalogue does not have; anything else out of place is left out. */
+export function lookingForQuery(q: Record<string, unknown>): LookingForQuery | null {
+  const word = (k: string, ok: RegExp) => (typeof q[k] === "string" && ok.test(q[k]) ? q[k] : "");
+  const amount = (k: string) => Math.min(1_000_000, Math.max(0, Math.floor(Number(q[k]) || 0)));
+  const kind = KINDS.find((k) => k === q.kind);
+  const name = String(q.name ?? "");
+  if (!kind || !isKnownName(kind, name)) return null;
+  return {
+    kind,
+    name,
+    also: kind === "goods" ? goodsIn(q.also).filter((g) => g !== name).slice(0, GOODS_AT_ONCE - 1) : [],
+    size: word("size", /^[0-8]$/),
+    rating: word("rating", /^[A-I]$/),
+    mount: word("mount", /^[FGT]$/),
+    ship: SHIPS.find((s) => s === q.ship) ?? "",
+    pad: q.pad === "L" ? "L" : q.pad === "M" ? "M" : "",
+    maxLs: amount("maxLs"),
+    carriers: q.carriers === "1",
+    maxDays: amount("maxDays"),
+    minStock: amount("minStock"),
+  };
+}
 
 /** The station filter of a search's query: `services` (a|b), `mode`, `pad`, `maxLs`, `settlements`, `construction`. */
 export function filterFromQuery(q: Record<string, unknown>): StationFilter {
@@ -44,22 +73,11 @@ export function filterFromQuery(q: Record<string, unknown>): StationFilter {
   };
 }
 
-/** `?x&y&z` when all three are numbers (a point picked on the galaxy map), else null. */
-function pointFromQuery(q: Record<string, unknown>): { x: number; y: number; z: number } | null {
-  if (q.x === undefined || q.y === undefined || q.z === undefined) return null;
-  const p = { x: Number(q.x), y: Number(q.y), z: Number(q.z) };
-  return [p.x, p.y, p.z].every(Number.isFinite) ? p : null;
-}
-
 export function registerCarriersPoiRoutes(
   app: express.Express,
   opts: HttpServerOptions,
   _ctx: RouteContext,
 ): void {
-  app.get("/api/carriers/status", (_req, res) => {
-    res.json(readCarrierStatus());
-  });
-
   /*
     Stations (plan 7, 1.2.16): an optional download beside the galaxy index (Spansh's station dump, built by
     docs/perf/build_stations.py), then every question answered locally.
@@ -85,7 +103,7 @@ export function registerCarriersPoiRoutes(
 
   /** Stations by name (or name and system), nearest to the ship first: `?q=`. */
   app.get("/api/stations/search", (req, res) => {
-    touchGalaxyMemory();
+    touchGalaxyMemory("stations");
     let index;
     try {
       index = loadStationsIndex();
@@ -93,12 +111,12 @@ export function registerCarriersPoiRoutes(
       index = null;
     }
     if (!index) return void res.status(404).json({ error: "No station data yet." });
-    const from = pointFromQuery(req.query as Record<string, unknown>) ?? opts.getCommanderPosition?.() ?? null;
+    const from = pointFromQuery(req.query, opts.getCommanderPosition?.());
     res.json({ from, stations: markOwn(index.search(String(req.query.q ?? "").slice(0, 80), 50, from)) });
   });
   /** The stations of the system at a point (the galaxy map's Stations dot): `?x&y&z`. */
   app.get("/api/stations/at", (req, res) => {
-    touchGalaxyMemory();
+    touchGalaxyMemory("stations");
     const p = { x: Number(req.query.x), y: Number(req.query.y), z: Number(req.query.z) };
     if (![p.x, p.y, p.z].every(Number.isFinite)) return void res.status(400).json({ error: "x, y, z" });
     let index;
@@ -112,7 +130,7 @@ export function registerCarriersPoiRoutes(
     res.json({ stations: markOwn(index.stationsNear(p, 0.5)) });
   });
   app.get("/api/stations/nearest", (req, res) => {
-    touchGalaxyMemory();
+    touchGalaxyMemory("stations");
     let index;
     try {
       index = loadStationsIndex();
@@ -121,17 +139,8 @@ export function registerCarriersPoiRoutes(
     }
     if (!index) return void res.status(404).json({ error: "No station data yet: download it first." });
     const q = req.query;
-    const x = Number(q.x);
-    const y = Number(q.y);
-    const z = Number(q.z);
-    const from =
-      q.x !== undefined && [x, y, z].every(Number.isFinite)
-        ? { x, y, z }
-        : (opts.getCommanderPosition?.() ?? null);
-    if (!from)
-      return void res
-        .status(400)
-        .json({ error: "No position: give x, y, z, or fly a jump so the journals have one." });
+    const from = pointFromQuery(q, opts.getCommanderPosition?.());
+    if (!from) return void res.status(400).json({ error: NO_POSITION });
     res.json({
       from,
       stations: markOwn(index.nearest({ ...filterFromQuery(q), from, limit: Number(q.limit) || 30 })),
@@ -147,9 +156,10 @@ export function registerCarriersPoiRoutes(
   */
   // No route to search along is a state, not a failure (the tab shows the words): answered 200 with `code`.
   const noRoute = (code: "no-route" | "route-end", error: string) => ({ code, error, stations: [], total: 0 });
-  let alongCache: { index: StationsIndex; key: string; found: ReturnType<StationsIndex["alongRoute"]> } | null = null;
+  // The index weakly: this answer must not keep the whole file once its memory was let go (galaxyMemory.ts).
+  let alongCache: { index: WeakRef<StationsIndex>; key: string; found: ReturnType<StationsIndex["alongRoute"]> } | null = null;
   app.get("/api/stations/along", (req, res) => {
-    touchGalaxyMemory();
+    touchGalaxyMemory("stations");
     let index;
     try {
       index = loadStationsIndex();
@@ -183,10 +193,10 @@ export function registerCarriersPoiRoutes(
     */
     const from = opts.getCommanderPosition?.() ?? null;
     const key = `${req.originalUrl}|${points.map((p) => p.name).join("|")}|${from ? [from.x, from.y, from.z].join(",") : ""}`;
-    let found = alongCache && alongCache.index === index && alongCache.key === key ? alongCache.found : null;
+    let found = alongCache && alongCache.index.deref() === index && alongCache.key === key ? alongCache.found : null;
     if (!found) {
       found = index.alongRoute({ ...filterFromQuery(q), corridor, from, limit: Number(q.limit) || 100 });
-      alongCache = { index, key, found };
+      alongCache = { index: new WeakRef(index), key, found };
     }
     res.json({
       route: {
@@ -220,31 +230,19 @@ export function registerCarriersPoiRoutes(
     }
   });
 
-  /*
-    Points of interest, from EDAstro's Galactic Exploration Catalog. Same shape as the carrier
-    routes, same rule: the commander presses a button, the fetch happens on their machine, and it
-    never goes through a server of ours.
-  */
-  /*
-    Statistics: income by source, activity and balances, over a window.
-
-    The scan behind it reads 303 MB of journals and is cached on a manifest of the folder, so the
-    first call after a new journal costs a few seconds and the rest are arithmetic.
-  */
   /** How far the journal scan behind Statistics is, while one runs (null otherwise). */
   app.get("/api/statistics/progress", (_req, res) => {
     res.json({ progress: statisticsScanProgress() });
   });
 
-  app.get("/api/statistics", async (req, res) => {
-    if (typeof opts.getStatisticsScan !== "function") {
+  /** The whole of Statistics, in rows the browser cuts into windows (shared/statisticsWindows.ts). */
+  app.get("/api/statistics", async (_req, res) => {
+    if (typeof opts.getStatistics !== "function") {
       res.status(501).json({ error: "Not available" });
       return;
     }
-    const window = typeof req.query?.window === "string" ? req.query.window : "all";
     try {
-      const scan = await opts.getStatisticsScan();
-      res.json(summariseStatistics(scan, window));
+      res.json(await opts.getStatistics());
     } catch (e) {
       res.status(500).json({ error: errorText(e) });
     }
@@ -261,10 +259,6 @@ export function registerCarriersPoiRoutes(
     } catch (e) {
       res.status(500).json({ error: errorText(e) });
     }
-  });
-
-  app.get("/api/poi/status", (_req, res) => {
-    res.json(readPoiStatus());
   });
 
   /*
@@ -304,6 +298,7 @@ export function registerCarriersPoiRoutes(
         : [];
     const minRating = Number(req.query?.minRating);
     const limit = Number(req.query?.limit);
+    const offset = Number(req.query?.offset);
     const origin = opts.getCommanderPosition();
     const query = {
       origin,
@@ -312,8 +307,9 @@ export function registerCarriersPoiRoutes(
       minRating: Number.isFinite(minRating) ? minRating : 0,
       search: typeof req.query?.q === "string" ? req.query.q : "",
       limit: Number.isFinite(limit) ? limit : 100,
+      offset: Number.isFinite(offset) ? offset : 0,
     };
-    res.json({ rows: queryPoi(query), matchCount: countPoi(query), status: readPoiStatus(), origin });
+    res.json({ ...poiPage(query), status: readPoiStatus(), origin });
   });
 
   /*
@@ -410,9 +406,22 @@ export function registerCarriersPoiRoutes(
     res.json(writeAutoRefreshSettings((req.body ?? {}) as Record<string, unknown>));
   });
 
+  /** Looking for (lookingFor.ts): the nearest stations selling a good, a ship or a module. */
+  app.get("/api/looking-for", async (req, res) => {
+    const q = lookingForQuery(req.query);
+    if (!q) return void res.status(400).json({ error: "Nothing by that name is sold anywhere EDEXO knows of." });
+    const from = pointFromQuery(req.query, opts.getCommanderPosition?.());
+    if (!from) return void res.status(400).json({ error: "No position yet: jump once, or pick a system on the map." });
+    try {
+      res.json(await lookFor(q, from));
+    } catch (e) {
+      fail(res, e);
+    }
+  });
+
   /** Find Tritium (tritiumSearch.ts): rings with hotspots and sellers nearest the point, else the ship. */
   app.get("/api/tritium", async (req, res) => {
-    const from = pointFromQuery(req.query as Record<string, unknown>) ?? opts.getCommanderPosition?.() ?? null;
+    const from = pointFromQuery(req.query, opts.getCommanderPosition?.());
     if (!from) return void res.status(400).json({ error: "No position yet: jump once, or pick a system on the map." });
     try {
       res.json(await findTritium(from));
@@ -423,13 +432,12 @@ export function registerCarriersPoiRoutes(
 
   app.get("/api/carriers/query", (req, res) => {
     // Nearest the system picked on the galaxy map when it sends one (R4), else the ship.
-    const origin = pointFromQuery(req.query as Record<string, unknown>) ?? opts.getCommanderPosition();
+    const origin = pointFromQuery(req.query, opts.getCommanderPosition());
     // One parser, tested: see parseCarrierQueryParams. Inlining this is how the OASIS filter shipped
     // as a chip that did nothing.
     const query = parseCarrierQueryParams(req.query as Record<string, unknown>, origin);
     res.json({
-      rows: queryCarriers(query),
-      matchCount: countCarriers(query),
+      ...carrierPage(query),
       status: readCarrierStatus(),
       origin,
     });

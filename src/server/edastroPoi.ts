@@ -3,7 +3,7 @@
  *
  * Same contract as the carrier list and for the same reasons: the commander presses a button, the
  * file lands on their machine, every question after that is answered locally, and nothing from
- * EDAstro is in this repository or the installer. See `docs/archive/edastro-integration.md`; the
+ * EDAstro is in this repository or the installer. See edastro-integration; the
  * rule that must not move is that this fetch never goes through a server of ours.
  *
  * ### Which feed, and why it is the big one
@@ -33,6 +33,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { poiGroup, poiIsOrganic, poiTypeLabel, type PoiGroup } from "../shared/gecCategories.js";
 import { parseCarrierQuery, textMatchesQuery } from "../shared/carrierSearch.js";
+import { decodeEntities } from "../shared/htmlEntities.js";
 import { EDASTRO_USER_AGENT } from "./edastroCarriers.js";
 import { resolveUserSettingsJsonPath } from "./paths.js";
 import type { PoiDataStatusDTO, PoiRowDTO } from "../shared/types.js";
@@ -53,7 +54,7 @@ export function resolvePoiCachePath(): string {
   return join(dirname(resolveUserSettingsJsonPath()), "edexo-compare-poi.json");
 }
 
-function resolvePoiMetaPath(): string {
+export function resolvePoiMetaPath(): string {
   return join(dirname(resolveUserSettingsJsonPath()), "edexo-compare-poi.meta.json");
 }
 
@@ -124,7 +125,7 @@ export function parsePoiJson(text: string): PoiRecord[] {
     out.push({
       key,
       source,
-      name: String(p.name ?? "").trim(),
+      name: decodeEntities(String(p.name ?? "")).trim(),
       system: String(p.galMapSearch ?? "").trim(),
       region: String(p.region ?? "").trim(),
       type,
@@ -134,7 +135,7 @@ export function parsePoiJson(text: string): PoiRecord[] {
       x: x!,
       y: y!,
       z: z!,
-      summary: String(p.summary ?? "").trim(),
+      summary: decodeEntities(String(p.summary ?? "")).trim(),
       rating: Number.isFinite(ratingRaw) && ratingRaw > 0 ? ratingRaw : null,
       url: webUrl(String(p.poiUrl ?? p.galMapUrl ?? "")),
     });
@@ -266,11 +267,13 @@ export interface PoiQuery {
   /** Hide anything the catalogue rates below this. Rows with no rating are kept — see below. */
   minRating?: number;
   search?: string;
+  /** Rows at most (1 to 500, else 100), after the first `offset` of the sorted list. */
   limit?: number;
+  offset?: number;
 }
 
-export function queryPoi(q: PoiQuery, nowMs: number = Date.now()): PoiRowDTO[] {
-  void nowMs;
+/** One page of the sorted list, and how many match before the limit ("200 of 2,766"), from one pass. */
+export function poiPage(q: PoiQuery): { rows: PoiRowDTO[]; matchCount: number } {
   const rows = loadRows();
   const terms = parseCarrierQuery(q.search);
   const limit = Math.max(1, Math.min(500, q.limit ?? 100));
@@ -291,6 +294,9 @@ export function queryPoi(q: PoiQuery, nowMs: number = Date.now()): PoiRowDTO[] {
       group: r.group,
       organic: r.organic,
       distanceLy,
+      x: r.x,
+      y: r.y,
+      z: r.z,
       summary: r.summary,
       rating: r.rating,
       url: r.url,
@@ -304,26 +310,16 @@ export function queryPoi(q: PoiQuery, nowMs: number = Date.now()): PoiRowDTO[] {
     if (b.distanceLy == null) return -1;
     return a.distanceLy - b.distanceLy;
   });
-  return out.slice(0, limit);
+  const offset = Math.max(0, Math.floor(q.offset ?? 0));
+  return { rows: out.slice(offset, offset + limit), matchCount: out.length };
 }
 
-/** Matches before the limit, so the panel can say "100 of 2,766". One pass, same predicate. */
-export function countPoi(q: PoiQuery): number {
-  const terms = parseCarrierQuery(q.search);
-  let n = 0;
-  for (const r of loadRows()) {
-    if (!poiPasses(r, q, terms)) continue;
-    n += 1;
-  }
-  return n;
+/** The rows alone. */
+export function queryPoi(q: PoiQuery): PoiRowDTO[] {
+  return poiPage(q).rows;
 }
 
-/**
- * The filter, in one place.
- *
- * The list and the count must apply exactly the same predicate or "N of M" is a lie, and it is the
- * kind of lie nothing notices: both numbers stay small and plausible while disagreeing.
- */
+/** The filter. */
 function poiPasses(r: PoiRecord, q: PoiQuery, terms: readonly string[]): boolean {
   if (q.organicOnly && !r.organic) return false;
   if (q.groups && q.groups.length > 0 && !q.groups.includes(r.group)) return false;

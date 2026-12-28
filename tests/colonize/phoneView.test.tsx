@@ -14,8 +14,8 @@ import { tripBuyLineId } from "../../src/shared/colonize/tripPlanProgress";
 
 const site: DepotSnapshot = {
   marketId: "1",
-  starSystem: "Swoilz KI-E b4-9",
-  systemAddress: 20464042518049,
+  starSystem: "Synuefue KI-E b4-9",
+  systemAddress: 20429682779169,
   stationName: "Orbital Construction Site: Kraepelin City",
   constructionSiteLabel: "Kraepelin City",
   progress: 0.52,
@@ -24,11 +24,9 @@ const site: DepotSnapshot = {
   lastTimestamp: "2026-09-08T15:50:17Z",
   resources: [{ name: "steel", nameLocalised: "Steel", required: 6000, provided: 3000, payment: 1 }],
   contributions: [],
-  progressHistory: [],
-  contributionProgressHistory: [],
 };
 const snapshot = {
-  ownColonies: [{ name: "Swoilz KI-E b4-9", systemAddress: 20464042518049, claimedAt: "2026-05-15T19:04:23Z" }],
+  ownColonies: [{ name: "Synuefue KI-E b4-9", systemAddress: 20429682779169, claimedAt: "2026-05-01T12:00:00Z" }],
   activeDepots: [site],
   completedDepots: [],
   archivedDepots: [],
@@ -50,7 +48,7 @@ const trip = (n: number, station: string) => ({
     {
       stopIndex: 0,
       kind: "buy",
-      systemName: "Laso UF-E d12-16",
+      systemName: "Lyaisai UF-E d12-16",
       stationName: station,
       distanceLy: 14,
       stationType: "Coriolis Starport",

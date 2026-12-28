@@ -1,9 +1,10 @@
 /*
-  The store's session fields: the ship and its live files, the foot odometer, the user's switches, the screen's
+  The store's session fields: the ship and its live files, the user's switches, the screen's
   focus, the surface marks, and the memos and positions declared last (1.4.4 class refactor). Declarations only, in
   their original order, after GameStateJournalFields'; GameStateStore (gameState.ts) extends this class, so every field
   is still an own property of the store, initialised in the same order as before.
 */
+import { EMPTY_EXO_FILTER, type ExoFilter } from "../shared/exoFilter.js";
 import type { BodyExoState, ExplorationScanRecord, HudPrefsDTO, PhotoStampPrefs } from "../shared/types.js";
 import { DEFAULT_SYSTEM_CARD_CHIPS, type SystemCardChipsPrefs } from "../shared/systemCardChips.js";
 import { DEFAULT_STAR_PREDICTIONS, type StarPredictionMode } from "../shared/starPredictions.js";
@@ -27,6 +28,10 @@ import { GameStateJournalFields } from "./gameStateFieldsJournal.js";
 export class GameStateSessionFields extends GameStateJournalFields {
   /** Journal `Loadout` / `LoadGame` — FSD range with minimal fuel (Ly). */
   loadoutMaxJumpRangeLy: number | null = null;
+  /** Journal `Loadout`: the ship flown (`Ship`, journal id), its own name (`ShipName`) and its hold (`CargoCapacity`, t). */
+  loadoutShipType: string | null = null;
+  loadoutShipName: string | null = null;
+  loadoutCargoCapacityT: number | null = null;
   /** From journal `Loadout.FuelCapacity` (tonnes). */
   loadoutFuelMainCapacityT: number | null = null;
   loadoutFuelReserveCapacityT: number | null = null;
@@ -85,25 +90,12 @@ export class GameStateSessionFields extends GameStateJournalFields {
   rejectedNavRouteKey: string | null = null;
   lastLiveNavRoutePushKey: string | null = null;
 
-  /** User pref: show HUD + poll Status.json (launcher / settings). */
-  footTravelOdometerEnabled = false;
   /** User pref: extra lines on a branded panel snapshot (Options), all off by default. */
   photoStamp: PhotoStampPrefs = { commander: false, system: false, timestamp: false };
   /** User pref: the header System card's chips, his order, two rows (plan-1.4.6 §91); the old row by default. */
   systemCardChips: SystemCardChipsPrefs = DEFAULT_SYSTEM_CARD_CHIPS;
-  /** True while odometer accumulates distance for the persisted organic sample session body. */
-  footTravelOdometerTracking = false;
-  /** Metres accumulated while tracking (great-circle); cleared when a new tracking session starts or pref off. */
-  footTravelDistanceMeters = 0;
-  footTravelPrevLat: number | null = null;
-  footTravelPrevLon: number | null = null;
-  footTravelLastPlanetRadiusM: number | null = null;
-
-  /**
-   * Foot odometer is only counted when `Status.json` body name matches this normalized name (same session body).
-   */
+  /** The body the sample run in progress is on. */
   footSessionBodyKey: string | null = null;
-  footSessionBodyNameNorm: string | null = null;
 
   /** Electron overlay: live organic sample distance (see `exoOrganicTracker.ts`). */
   exoOrganicTracker: ExoOrganicTrackerInternal | null = null;
@@ -114,8 +106,8 @@ export class GameStateSessionFields extends GameStateJournalFields {
   /**
    * The system locked in the nav panel (`FSDTarget`), which fires well before the countdown. Cleared
    * on arriving there. Second rung of the next-jump ladder, see {@link nextJumpTarget}.
+   * `remaining`: the line's RemainingJumpsInRoute, when it came with a plotted route (checks NavRoute.json against it).
    */
-  /** `remaining`: the line's RemainingJumpsInRoute, when it came with a plotted route (checks NavRoute.json against it). */
   fsdTarget: { starSystem: string; systemAddress: number; starClass: string; at: string; remaining?: number } | null = null;
   /**
    * The boxel system last put on the clipboard (server/boxelRun.ts), for the HUD's next-jump card:
@@ -134,13 +126,13 @@ export class GameStateSessionFields extends GameStateJournalFields {
     starClass: string;
     at: string;
     arrived: boolean;
+    /** Arrived at the plotted route's last stop (`onFSDJumpEtc`). */
+    destination?: boolean;
   } | null = null;
   /**
    * A hyperspace jump under way, for the HUD's "Hyperspace jump in progress" (owner 2026-12-10): set by StartJump
    * (JumpType Hyperspace), kept through the FSDTarget the game writes for the next hop mid-jump, cleared by FSDJump or
    * by whatever else ends it (Location, LoadGame, Died, Resurrect, Shutdown). Session only: never in the journal cache.
-   */
-  /**
    * The jump under way (hyperspaceJump.ts). `targetPos`: the target's place on the route when the jump started, kept
    * because a one-jump route is cleared mid-jump (NavRouteClear ~6 s after StartJump empties NavRoute.json).
    */
@@ -173,8 +165,11 @@ export class GameStateSessionFields extends GameStateJournalFields {
    */
   minimapRadiusM = RADAR_RADIUS_DEFAULT_M;
 
-  /** When true, bacterium genus/species rules are included in body search (default off, can leak spoilers). */
-  includeBacteriumInSearch = false;
+  /**
+   * Which species and bodies the commander wants on screen (shared/exoFilter.ts). Empty to start with, so everything
+   * is shown; it never reaches the matcher or the chances.
+   */
+  exoFilter: ExoFilter = EMPTY_EXO_FILTER;
   /** Mirrored launcher HUD settings, see AppSnapshot.hudPrefs. */
   hudPrefs: HudPrefsDTO | null = null;
 
@@ -219,6 +214,8 @@ export class GameStateSessionFields extends GameStateJournalFields {
   lookupBackupEnabled = true;
   /** Options' choice of three (review 2026-12-11 §1.5; lookupPolicy.ts): EDEXO-API then Spansh / EDSM by default. */
   lookupMode: "api-then-others" | "api-only" | "others-only" = "api-then-others";
+  /** EDSM's Receive box: whether EDEXO asks EDSM anything (lookupPolicy.ts). */
+  edsmLookupsEnabled = true;
 
   /**
    * The app version the "share your discoveries?" question was last answered in, either way (null: never). Owner
@@ -302,11 +299,15 @@ export class GameStateSessionFields extends GameStateJournalFields {
   /** What the star predictor is used for outside the Boxels screen (shared/starPredictions.ts). */
   starPredictions: StarPredictionMode = DEFAULT_STAR_PREDICTIONS;
   /**
-   * The data feeder's entries (the app menu's Data feeder, the launcher's Spansh dump import): off by default (owner,
-   * 2026-10-18: "the feeder is no longer needed… hide it in the options, disabled by default"). A developer tool;
-   * the profiles ship built.
+   * The data feeder's entries (the app menu's Data feeder, the launcher's Spansh dump import): off by default. A
+   * developer tool; the profiles ship built.
    */
   feederEnabled = false;
+  /**
+   * The owner's build only: the [PHOTO] mark on plants that need a photograph and the Plants to photograph entry. Off
+   * by default, like every developer tool.
+   */
+  photoMode = false;
   /**
    * The carrier is the commander's own: of the 25 % the sale keeps, 10 % goes into the carrier's bank,
    * which he can take back, so his real cost is 15 % (owner, 2026-10-04).
@@ -315,9 +316,24 @@ export class GameStateSessionFields extends GameStateJournalFields {
 
   /** Consumed once in `buildSnapshot` so the client can select that bio body tab. */
   pendingUiAutoSelectBodyKey: string | null = null;
+  /** …he asked for that body himself (targeted it, or a notice's Show): opened even when his filter leaves it out. */
+  pendingUiAutoSelectByHand = false;
 
   /** Web client POST — which planetary body tab is active (for Exo-Candidates overlay). */
   uiSelectedBodyKey: string | null = null;
+
+  /**
+   * The body tabs' order as the app shows them (POST /api/ui/body-order), for the HUD's body line: the sorting and the
+   * orbit groups are the app's. Empty until the app has sent one.
+   */
+  uiBodyOrder: string[] = [];
+
+  /**
+   * Targeting a body was his last choice, over the tab picked before it (owner, 2026-12-23: "targeting a body is a
+   * manual override that changes to that body, but F1 and F2 still changes it"): the HUD shows the target until the
+   * app picks another body.
+   */
+  targetLeads = false;
 
   /** Last journal Touchdown on a planet (commander). */
   overlayTouchdownBodyKey: string | null = null;
@@ -359,15 +375,13 @@ export class GameStateSessionFields extends GameStateJournalFields {
   surfaceSrvMark: SurfaceMark | null = null;
 
   /**
-   * Live and sold scan records grouped by system (code review B2, 2026-09-28). Six places walked every
-   * record in the store — over 100k after a long history — to find one system's, several of them on
-   * every snapshot. Rebuilt only when {@link explorationScansRevision} moves, which every change to
-   * either map does. Built and patched in gameStateScanIndex.ts.
+   * Live scan records grouped by system: six places walked every record in the store to find one system's,
+   * several of them on every snapshot. Rebuilt only when {@link explorationScansRevision} moves, which every
+   * change to the map does. Built and patched in gameStateScanIndex.ts; the sold ones are kept by system anyway.
    */
   scanIndexMemo: {
     key: string;
     live: Map<number, ExplorationScanRecord[]>;
-    sold: Map<number, ExplorationScanRecord[]>;
   } | null = null;
 
   /**
@@ -407,17 +421,9 @@ export class GameStateSessionFields extends GameStateJournalFields {
   /** The bodies of each Spansh lookup, built once per fetch (gameStateBodyViews.ts). */
   remoteBodyCache = new Map<number, { fetchedAt: string; bodies: BodyExoState[] }>();
 
-  /*
-    Body keys per system, so the refresh looks at one system's bodies instead of filtering every bio
-    body ever seen (~2 ms a snapshot on his journals, profiled 2026-10-01). Bodies are only ever
-    added, or all cleared: the index is rebuilt when the count moves and dropped on clear/load.
-    Keys, not objects, so a body replaced in the map is still read fresh.
-  */
-  bodyKeysBySystem: Map<number, string[]> | null = null;
   /**
    * Bumped whenever a body gains a confirmed colour variant, or the bodies are cleared or loaded:
    * the colour-outlier sweep (snapshot.ts) skips its pass over every body when this has not moved.
    */
   confirmedVariantsRevision = 0;
-  bodyKeysIndexedAt = -1;
 }

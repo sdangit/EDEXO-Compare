@@ -39,6 +39,8 @@ export interface EdsmLedgerFileEntry {
   events: number;
   /** File size when it was last read, so a rotated or restored file can be spotted. */
   size: number;
+  /** The size it had when every line was through; absent while a run stopped partway (and in ledgers before 1.4.9). */
+  doneSize?: number;
   lastAt: string;
 }
 
@@ -123,29 +125,33 @@ export function ledgerLinesDoneFor(ledger: EdsmUploadLedger, fileName: string, c
   return e.linesDone;
 }
 
-/** Move one file's watermark forward. Never backwards — see {@link ledgerLinesDoneFor}. */
+/**
+ * Move one file's watermark forward, never backwards, unless the file is shorter than it was: those are other lines
+ * and are counted from the start (see {@link ledgerLinesDoneFor}). `finished`: every line of it is through, so a run
+ * may leave the file closed until its size changes.
+ */
 export function advanceLedger(
   ledger: EdsmUploadLedger,
   fileName: string,
   linesDone: number,
   eventsSent: number,
   size: number,
+  finished = false,
   at = new Date().toISOString(),
 ): void {
   const prev = ledger.files[fileName];
   ledger.files[fileName] = {
-    linesDone: Math.max(prev?.linesDone ?? 0, linesDone),
+    linesDone: Math.max(prev && size >= prev.size ? prev.linesDone : 0, linesDone),
     events: (prev?.events ?? 0) + eventsSent,
     size,
+    ...(finished ? { doneSize: size } : {}),
     lastAt: at,
   };
 }
 
 /** What the Options panel shows: totals and when, never the key or the file list. */
 export interface EdsmUploadLedgerSummary {
-  filesTracked: number;
   eventsAccepted: number;
-  eventsRejected: number;
   lastRunAt: string | null;
   lastError: string | null;
 }
@@ -153,9 +159,7 @@ export interface EdsmUploadLedgerSummary {
 export function edsmUploadLedgerSummary(): EdsmUploadLedgerSummary {
   const l = readEdsmUploadLedger();
   return {
-    filesTracked: Object.keys(l.files).length,
     eventsAccepted: l.totals.accepted,
-    eventsRejected: l.totals.rejected,
     lastRunAt: l.lastRunAt,
     lastError: l.lastError,
   };

@@ -9,18 +9,25 @@
  * Was lines 4488-5443 of the original.
  */
 
-/** FSS-required prompt image (repo root). Accessible text: SystemMapModal aria-label. */
-.system-map-fss-required {
-  min-height: clamp(12rem, 38vh, 22rem);
+/** Nothing known yet: the radar and what to do (RadarPrompt.tsx). */
+.radar-prompt {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-height: clamp(16rem, 46vh, 30rem);
   margin: 0 0 0.5rem;
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  border: 1px solid rgba(var(--accent-rgb), 0.32);
-  background-color: #0a0908;
-  background-image: url("../assets/fss-required.webp");
-  background-position: center;
-  background-size: cover;
-  background-repeat: no-repeat;
+  padding: 1.4rem 1rem;
+  text-align: center;
+  border: 1px solid var(--accent-a35);
+  background:
+    radial-gradient(ellipse at 50% 38%, rgba(var(--accent-rgb), 0.07), transparent 62%),
+    linear-gradient(180deg, rgba(var(--shade-rgb), 0.35), transparent 40%), var(--panel-warm);
+}
+
+.radar-prompt .radar-prompt__scope {
+  width: clamp(9rem, 26vh, 14rem);
+  height: clamp(9rem, 26vh, 14rem);
+  margin-bottom: 1.3rem;
 }
 
 .system-map-notable {
@@ -490,13 +497,6 @@ button.body-detail-kv-value.body-detail-kv-interactive:hover {
   text-align: left;
 }
 
-.exo-payout-detail-table th {
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-
 .exo-payout-detail-num {
   text-align: right !important;
   font-variant-numeric: tabular-nums;
@@ -538,6 +538,11 @@ button.body-detail-kv-value.body-detail-kv-interactive:hover {
   color: var(--muted);
 }
 .body-value-line dd {
+  /* The note goes under the number where the panel is too narrow for both. */
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.5rem;
   margin: 0;
   font-size: var(--fs-lg);
   font-weight: 800;
@@ -551,7 +556,6 @@ button.body-detail-kv-value.body-detail-kv-interactive:hover {
   color: var(--ok-bright);
 }
 .body-value-note {
-  margin-left: 0.5rem;
   font-size: var(--fs-2xs);
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -680,6 +684,8 @@ button.body-detail-kv-value.body-detail-kv-interactive:hover {
 .system-map-panel--wide {
   height: min(94vh, 60rem);
   max-height: min(94vh, 60rem);
+  /* A low or narrow window has no room for the legend under the map: it scrolls. */
+  overflow: hidden auto;
 }
 
 .system-map-panel--wide > * {
@@ -780,6 +786,19 @@ button.body-detail-kv-value.body-detail-kv-interactive:hover {
 .system-map-panel {
   container: sysmap / inline-size;
 }
+/* Narrow: the page scrolls, so the map keeps a height of its own instead of what the legend leaves it. */
+@container sysmap (max-width: 600px) {
+  .system-map-panel--wide > .system-map-body {
+    flex: 0 0 auto;
+  }
+  .system-map-body .system-map-svg-wrap {
+    flex: 0 0 auto;
+    height: 46vh;
+  }
+  .system-map-legend-item {
+    white-space: normal;
+  }
+}
 @container sysmap (max-width: 900px) {
   .system-map-body {
     flex-direction: column;
@@ -853,6 +872,54 @@ button.body-detail-kv-value.body-detail-kv-interactive:hover {
   font-weight: 700;
   font-size: var(--fs-sm);
   line-height: 1.35;
+}
+/* A gas giant's own cloud colours (GiantColours.tsx), over the ladder that numbers the same seven layers. */
+.giant-colours {
+  padding: 0.35rem 0.6rem 0.4rem;
+  border: 1px solid rgba(154, 164, 178, 0.28);
+  font-size: var(--fs-sm);
+}
+.giant-colours__head {
+  font-weight: 700;
+}
+.giant-colours__sub {
+  margin-left: 0.5rem;
+  font-weight: 400;
+}
+.giant-colours__sub,
+.giant-colours__note {
+  color: var(--text-muted, #9aa4b2);
+  font-size: var(--fs-xs);
+}
+.giant-colours__note {
+  margin: 0.25rem 0 0;
+}
+.giant-colours__row {
+  display: flex;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.giant-colours__row li {
+  flex: 1;
+  text-align: center;
+  color: var(--text-muted, #9aa4b2);
+  font-size: var(--fs-2xs);
+}
+.giant-colours__swatch {
+  display: block;
+  height: 1.6rem;
+  margin-bottom: 0.1rem;
+}
+.giant-colours__row li:first-child .giant-colours__swatch {
+  border-radius: 3px 0 0 3px;
+}
+.giant-colours__row li:last-child .giant-colours__swatch {
+  border-radius: 0 3px 3px 0;
+}
+.giant-colours__row .giant-colours__layer--green {
+  color: rgb(111, 227, 138);
+  font-weight: 700;
 }
 /* GGG ladder drawer (GggLadderDrawer.tsx, 2026-10-09): the giant on Arcanic's cloud ladder. */
 .ggg-ladder {

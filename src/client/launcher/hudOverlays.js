@@ -3,15 +3,15 @@
   The HUD overlays: separate windows or one merged panel, which sections are open, the phone HUD's sections, and Elite's display mode warning.
   Split out of public/launcher.js (discuss item 19, 1.3.1).
 */
-import { btnOverlayMenu, launcherActionMsg, ovDataValue, ovExoCandidates, ovExoDistance, ovFssScan, overlayPickClose, overlayPickModal } from "./status.js";
+import { btnOverlayMenu, launcherActionMsg, overlayPickClose, overlayPickModal } from "./status.js";
 import { webOriginBase } from "./exomastery.js";
 import { HUD_SECTION_KEYS } from "@shared/hudSections";
-import { hudOrder, syncHudPrefs } from "./hudSettings.js";
+import { hudOrder, renderHudCards, syncHudPrefs } from "./hudSettings.js";
 
 /*
-  Two ways to show the same four HUDs: separate click-through windows, or one merged window
+  Two ways to show the same HUDs: separate click-through windows, or one merged window
   (/hud-overlay.html?s=…) whose sections are named in its query string. The merge checkbox
-  picks the form; the four rows toggle the same content either way. Every window asks for
+  picks the form; the rows toggle the same content either way. Every window asks for
   the same width so the stack lines up.
 */
 export var HUD_W = 404;
@@ -20,6 +20,7 @@ export var HUD_MERGED = "/hud-overlay.html";
 export var HUD_SECTION_BY_PATH = {
   "/jump-overlay.html": "jump",
   "/fss-scan-overlay.html": "fss",
+  "/exo-bodies-overlay.html": "bodies",
   "/exo-candidates-overlay.html": "candidates",
   "/distance-overlay.html": "distance",
   "/data-value-overlay.html": "datavalue",
@@ -37,6 +38,7 @@ export var HUD_SECTION_ORDER = HUD_SECTION_KEYS.slice();
 export var HUD_SECTION_LABEL = {
   jump: "Next jump",
   fss: "Discovery scan",
+  bodies: "Exo bodies",
   candidates: "Exo candidates",
   distance: "Exo-distance tracker",
   datavalue: "Data value",
@@ -47,8 +49,48 @@ export var HUD_SECTION_LABEL = {
   ship: "Ship",
   carrier: "Carrier",
 };
+/** What each card is, on its row's hover. @type {Record<string, string>} */
+export var HUD_SECTION_HINT = {
+  jump: "Target system and star class: scoopable, no fuel, black hole, neutron",
+  fss: "Bodies found vs total after the honk (D-Scan)",
+  bodies: "Every body with exobiology and its best value; the body keys move the choice",
+  candidates: "Genus · species · scan progress for the targeted or current body",
+  distance: "Radar, sample distances and payout while on foot",
+  datavalue: "Unsold exobiology plus optional scan data, as in the header",
+  achievement: "The tracked achievement's progress and which plants here count toward it",
+  notable: "This system's Earth-likes, water and ammonia worlds, terraformables, with your unread notices",
+  notices: "What the app's bell collects (Options → Notices), for 20 seconds as it arrives",
+  colonize: "Your construction sites, what to unload when docked at one, and the haul plan's next stop",
+  ship: "Your ship drawn part by part: hull and module damage, worst first",
+  carrier: "Your fleet carrier's jump: countdown to lockdown and departure, then the cooldown",
+};
+/** How tall a card opens in a browser window, without the app round it (px). @type {Record<string, number>} */
+var BROWSER_HEIGHT = {
+  jump: 160,
+  fss: 212,
+  bodies: 110,
+  candidates: 480,
+  distance: 330,
+  datavalue: 268,
+  achievement: 220,
+  notable: 160,
+  notices: 140,
+  colonize: 260,
+  ship: 300,
+  carrier: 140,
+};
 /** @type {Record<string, string>} */
 export var HUD_PATH_BY_SECTION = {};
+
+/**
+ * "3 on: Discovery scan, Next jump, Exo-distance tracker": what a HUD slot shows, on its button's hover.
+ * @param {string[]} sections
+ */
+export function sectionsLine(sections) {
+  if (!sections.length) return "none on";
+  var names = sections.map(function (s) { return HUD_SECTION_LABEL[/** @type {keyof typeof HUD_SECTION_LABEL} */ (s)] || s; });
+  return sections.length + " on: " + names.slice(0, 3).join(", ") + (names.length > 3 ? ", …" : "");
+}
 var LS_HUD_MERGE = "edexoHudMerge";
 const ovMerge = /** @type {HTMLInputElement | null} */ (document.getElementById("ovMerge"));
 export function hudMergeOn() {
@@ -148,7 +190,7 @@ export async function showSections(sections) {
     if (!sections.length) {
       if (typeof ee.closeHudOverlay === "function") await ee.closeHudOverlay({ pathname: HUD_MERGED });
     } else if (typeof ee.setHudOverlay === "function") {
-      var ordered = (typeof hudOrder !== "undefined" ? hudOrder : HUD_SECTION_ORDER).filter(function (/** @type {string} */ x) {
+      var ordered = (hudOrder || HUD_SECTION_ORDER).filter(function (/** @type {string} */ x) {
         return sections.indexOf(x) >= 0;
       });
       var r = await ee.setHudOverlay({
@@ -203,17 +245,57 @@ export async function showSections(sections) {
   }
 }
 
+/** Whether a page is one of the HUDs: a section's own, or the merged one with known sections. @param {unknown} p */
+export function isHudPath(p) {
+  if (typeof p !== "string") return false;
+  if (Object.prototype.hasOwnProperty.call(HUD_SECTION_BY_PATH, p)) return true;
+  return /^\/hud-overlay\.html(\?s=[a-zA-Z,]+(&g=\d{1,3})?)?$/.test(p) && sectionsOfMerged(p).length > 0;
+}
+
+/**
+ * The HUDs of a settings file (hudSettingsFile.js): merged or separate, and which pages, chained groups included. The
+ * wanted ones open before the others close: with none left open, the app would bring back the last ones.
+ * @param {boolean} merged @param {string[]} pages
+ */
+export function showHudSet(merged, pages) {
+  return inHudQueue(async function () {
+    var ee = window.edexoElectron;
+    try {
+      localStorage.setItem(LS_HUD_MERGE, merged ? "1" : "0");
+    } catch (e) {
+      /* ignore */
+    }
+    if (ee && typeof ee.setHudOverlay === "function") {
+      var active = activeSections(pages);
+      // Separate HUDs: the whole merged panel is none of them, a chained group is.
+      var wanted = pages.filter(function (p) {
+        return p.indexOf(HUD_MERGED) !== 0 || groupPaths([p]).length > 0;
+      });
+      if (merged)
+        wanted = active.length
+          ? [HUD_MERGED + "?s=" + (hudOrder || HUD_SECTION_ORDER).filter(function (/** @type {string} */ s) { return active.indexOf(s) >= 0; }).join(",")]
+          : [];
+      for (var i = 0; i < wanted.length; i++) {
+        var r = await ee.setHudOverlay({ pathname: wanted[i], width: HUD_W, height: 330 });
+        if (r && r.error) throw new Error(r.error);
+      }
+      var open = await hudPaths();
+      for (var k = 0; k < open.length; k++) {
+        if (wanted.indexOf(open[k]) < 0) await ee.closeHudOverlay({ pathname: open[k] });
+      }
+    }
+    await refreshOverlayMenuChecks();
+  });
+}
+
 async function refreshOverlayMenuChecks() {
   var paths = await hudPaths();
   var active = activeSections(paths);
-  document.querySelectorAll("[data-overlay-path]").forEach(function (btn) {
-    var p = btn.getAttribute("data-overlay-path");
-    if (!p) return;
-    var on = active.indexOf(HUD_SECTION_BY_PATH[p]) >= 0;
-    btn.classList.toggle("overlay-btn--on", on);
-    var mark = btn.querySelector(".overlay-check");
-    if (mark) mark.textContent = on ? "✓" : "";
-  });
+  renderHudCards(
+    HUD_SECTION_ORDER.filter(function (s) {
+      return picking.has(s) ? picking.get(s) === true : active.indexOf(s) >= 0;
+    }),
+  );
   if (ovMerge) ovMerge.checked = hudMergeOn();
   void refreshPhoneSections();
 }
@@ -225,12 +307,13 @@ async function refreshOverlayMenuChecks() {
 */
 /** @type {string[] | null} */
 export var hudPhoneSections = null;
-export async function refreshPhoneSections() {
+
+/** The cards the HUD over the game shows now, in the order they have there. */
+export async function shownSections() {
   var ee = window.edexoElectron;
-  if (!ee || typeof ee.getHudOverlayState !== "function") return;
-  var order = typeof hudOrder !== "undefined" && hudOrder ? hudOrder : HUD_SECTION_ORDER;
+  var order = hudOrder || HUD_SECTION_ORDER;
   try {
-    if (typeof ee.getHudLayout === "function") {
+    if (ee && typeof ee.getHudLayout === "function") {
       var lay = await ee.getHudLayout();
       if (lay && Array.isArray(lay.order) && lay.order.length) {
         var secs = lay.order.map(function (/** @type {string} */ k) { return HUD_SECTION_BY_PATH[k]; }).filter(Boolean);
@@ -241,25 +324,22 @@ export async function refreshPhoneSections() {
     /* the launcher's own list */
   }
   var active = activeSections(await hudPaths());
-  var list = order.filter(function (/** @type {string} */ s) {
+  return order.filter(function (/** @type {string} */ s) {
     return active.indexOf(s) >= 0;
   });
+}
+
+export async function refreshPhoneSections() {
+  var ee = window.edexoElectron;
+  if (!ee || typeof ee.getHudOverlayState !== "function") return;
+  var list = await shownSections();
   if (hudPhoneSections && hudPhoneSections.join(",") === list.join(",")) return;
   hudPhoneSections = list;
   syncHudPrefs();
 }
 
-/** @param {string} pathname @param {number} width @param {number} height */
-async function toggleHudOverlayPath(pathname, width, height) {
-  launcherActionMsg.className = "msg-launcher";
-  launcherActionMsg.textContent = "";
-  var ee = window.edexoElectron;
-  if (ee && typeof ee.toggleHudOverlay === "function") {
-    var rOv = await ee.toggleHudOverlay({ pathname: pathname, width: width, height: height });
-    if (rOv && rOv.error) throw new Error(rOv.error);
-    await refreshOverlayMenuChecks();
-    return;
-  }
+/** A HUD page in a browser window of its own (no app around it). @param {string} pathname @param {number} width @param {number} height */
+function openHudInBrowser(pathname, width, height) {
   var base = webOriginBase();
   var name = "edexoHud" + String(pathname).replace(/[^\w-]+/g, "_");
   window.open(
@@ -269,37 +349,38 @@ async function toggleHudOverlayPath(pathname, width, height) {
   );
 }
 
-/** @param {string} pathname @param {number} width @param {number} height */
-export function pickOverlay(pathname, width, height) {
-  return inHudQueue(function () {
-    return pickOverlayNow(pathname, width, height);
-  });
-}
+/** The cards ticked or unticked whose windows are still opening or closing: the list shows them as picked. @type {Map<string, boolean>} */
+var picking = new Map();
 
-/** @param {string} pathname @param {number} width @param {number} height */
-async function pickOverlayNow(pathname, width, height) {
-  // The picker stays open: with five HUDs and the settings below, one pick per open was a chore.
-  try {
-    var ee = window.edexoElectron;
-    var sec = HUD_SECTION_BY_PATH[pathname];
-    if (ee && sec && typeof ee.setHudOverlay === "function") {
-      var active = activeSections(await hudPaths());
-      var idx = active.indexOf(sec);
-      if (idx >= 0) active.splice(idx, 1);
-      else active.push(sec);
-      await showSections(
-        HUD_SECTION_ORDER.filter(function (s) {
-          return active.indexOf(s) >= 0;
-        }),
-      );
-      await refreshOverlayMenuChecks();
-      return;
+/** Shows a card of the HUD over the game, or takes it off. @param {string} section @param {boolean} on */
+export function pickOverlay(section, on) {
+  picking.set(section, on);
+  return inHudQueue(async function () {
+    // The picker stays open: with a dozen HUDs and the settings below, one pick per open was a chore.
+    try {
+      var ee = window.edexoElectron;
+      if (ee && typeof ee.setHudOverlay === "function") {
+        // An earlier click's run took the tick as it is now along already.
+        if (!picking.has(section)) return;
+        var active = activeSections(await hudPaths());
+        // A later click may have changed it back while this waited: follow the tick as it is now.
+        var want = picking.get(section) !== false;
+        await showSections(
+          HUD_SECTION_ORDER.filter(function (s) {
+            return s === section ? want : active.indexOf(s) >= 0;
+          }),
+        );
+        if (picking.get(section) !== want) return;
+      } else if (on) {
+        openHudInBrowser(HUD_PATH_BY_SECTION[section], HUD_W, BROWSER_HEIGHT[section] || 330);
+      }
+    } catch (eOv) {
+      launcherActionMsg.className = "msg-launcher err";
+      launcherActionMsg.textContent = eOv instanceof Error ? eOv.message : String(eOv);
     }
-    await toggleHudOverlayPath(pathname, width, height);
-  } catch (eOv) {
-    launcherActionMsg.className = "msg-launcher err";
-    launcherActionMsg.textContent = eOv instanceof Error ? eOv.message : String(eOv);
-  }
+    picking.delete(section);
+    await refreshOverlayMenuChecks();
+  });
 }
 
 /*
@@ -381,26 +462,6 @@ export function start() {
   if (overlayPickModal) {
     overlayPickModal.addEventListener("click", function (e) {
       if (e.target === overlayPickModal) overlayPickModal.classList.remove("on");
-    });
-  }
-  if (ovExoDistance) {
-    ovExoDistance.addEventListener("click", function () {
-      void pickOverlay("/distance-overlay.html", HUD_W, 330);
-    });
-  }
-  if (ovFssScan) {
-    ovFssScan.addEventListener("click", function () {
-      void pickOverlay("/fss-scan-overlay.html", HUD_W, 212);
-    });
-  }
-  if (ovExoCandidates) {
-    ovExoCandidates.addEventListener("click", function () {
-      void pickOverlay("/exo-candidates-overlay.html", HUD_W, 480);
-    });
-  }
-  if (ovDataValue) {
-    ovDataValue.addEventListener("click", function () {
-      void pickOverlay("/data-value-overlay.html", HUD_W, 268);
     });
   }
 }

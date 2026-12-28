@@ -16,14 +16,14 @@ type PrefsKeys =
   | "setHudPrefs"
   | "getCollectionFocus"
   | "setCollectionFocus"
-  | "setIncludeBacterium"
+  | "setExoFilter"
   | "setIncludeExplorationScanData"
   | "setPranavAntalBonus"
   | "setSellAtFleetCarrier"
   | "setStarPredictions"
   | "setFeederEnabled"
+  | "setPhotoMode"
   | "setFleetCarrierIsOwn"
-  | "setFootTravelOdometer"
   | "setPhotoStamp"
   | "setSystemCardChips"
   | "setExoMapTierThresholds";
@@ -70,7 +70,11 @@ export function prefsOptions({
       push();
       return next;
     },
-    setIncludeBacterium: persisted((v) => store.setIncludeBacteriumInSearch(v)),
+    setExoFilter: (raw) => {
+      store.setExoFilter(raw);
+      persistUserPreferences();
+      return store.exoFilter;
+    },
     setIncludeExplorationScanData: persisted((v) => store.setIncludeExplorationScanDataInDataValue(v)),
     setPranavAntalBonus: persisted((v) => store.setPranavAntalBonus(v)),
     setSellAtFleetCarrier: persisted((v) => store.setSellAtFleetCarrier(v)),
@@ -79,8 +83,8 @@ export function prefsOptions({
       onStarPredictions?.();
     }),
     setFeederEnabled: persisted((v) => store.setFeederEnabled(v)),
+    setPhotoMode: persisted((v) => store.setPhotoMode(v)),
     setFleetCarrierIsOwn: persisted((v) => store.setFleetCarrierIsOwn(v)),
-    setFootTravelOdometer: persisted((v) => store.setFootTravelOdometerEnabled(v)),
     setPhotoStamp: persisted((p) => store.setPhotoStamp(p)),
     setSystemCardChips: persisted((raw) => store.setSystemCardChips(raw)),
     setExoMapTierThresholds: persisted((plus, pp) => store.setExoMapTierThresholds(plus, pp)),

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { boxelAgeWindows, replacedYoungAge, systemAges, YOUNG_RULE_FROM_MASS } from "../src/shared/stellarClass.js";
+import { boxelAgeWindows, replacedYoungAge, systemAges, VERY_YOUNG_BELOW_MY, YOUNG_RULE_FROM_MASS } from "../src/shared/stellarClass.js";
 import { systemRolls } from "../src/shared/stellarPlacement.js";
 import { planetOddsOf, planetMixOf } from "../src/shared/planetOdds.js";
-import { bioOddsOf } from "../src/shared/bioByAgePath.js";
+import { systemHoldsOf } from "../src/server/systemHolds.js";
+import { holdsWith } from "./helpers/holds.js";
 import { herbigPicked } from "../src/shared/stellarTypes.js";
 import {
-  AGE_FACTORS, ageClassLine, bioOddsByAge, planetOddsByAge, systemAgeClass, VERY_YOUNG_BELOW_MY,
+  AGE_FACTORS, ageClassLine, ageClassOfScan, bioOddsByAge, BODY_AGE_FACTORS, bodyFactorsByAge, holdsByAge, planetOddsByAge, systemAgeClass,
 } from "../src/shared/systemAgeClass.js";
 
 // Addresses of a mass code d (3) or e (4) boxel: the low 3 bits are the mass code, system n sits at n << (44 - 3 × mc).
@@ -129,33 +130,71 @@ describe("the odds moved by the age class", () => {
   const a = find(4, (x) => path(x) === "young" && birthMassE(x) > 1100 && herbigPicked(x, 12));
   const young = systemAgeClass(a, "e", 12, null, null)!;
   it("moves biology and the planets by the class's factors", () => {
-    const bio = bioOddsOf("e", a)!;
+    const bio = { chance: 0.2, path: "young" as const, average: 0.13 };
     const moved = bioOddsByAge(bio, "e", young);
     expect(moved.chance).toBeCloseTo(Math.min(1, bio.chance * AGE_FACTORS.e.veryYoung.bio), 4);
     expect(moved.age).toEqual(young);
     const po = { ...planetOddsOf("e", a)!, mix: planetMixOf("e", "B")! };
+    const [share, withPlanets, bodies] = bodyFactorsByAge("e", young);
+    expect(bodies).toBeLessThan(0.7);
     const p = planetOddsByAge(po, "e", young);
-    expect(p.mix!.planetShare).toBeCloseTo(Math.min(1, po.mix.planetShare * AGE_FACTORS.e.veryYoung.planetShare), 4);
-    expect(p.bodies).toBeCloseTo(Math.max(1, po.bodies * AGE_FACTORS.e.veryYoung.bodies), 6);
+    expect(p.mix!.planetShare).toBeCloseTo(Math.min(1, po.mix.planetShare * share), 4);
+    expect(p.mix!.withPlanets).toBeCloseTo(po.mix.withPlanets * withPlanets, 6);
+    expect(p.bodies).toBeCloseTo(Math.max(1, po.bodies * bodies), 6);
     expect(p.age).toEqual(young);
   });
   it("leaves the odds alone with no class, or outside d and e", () => {
-    const bio = bioOddsOf("e", a)!;
+    const bio = { chance: 0.2, path: "young" as const, average: 0.13 };
     expect(bioOddsByAge(bio, "e", null)).toBe(bio);
     expect(bioOddsByAge(bio, "c", young)).toBe(bio);
+  });
+  it("moves every kind of world the same way, until a honk has counted the bodies", () => {
+    const h = systemHoldsOf("e", a, { star: "B" })!;
+    const moved = holdsByAge(h, "e", young);
+    expect(moved.bio).toBeCloseTo(h.bio * AGE_FACTORS.e.veryYoung.bio, 3);
+    expect(moved.terra).toBeCloseTo(h.terra * AGE_FACTORS.e.veryYoung.terra, 3);
+    expect(moved.ww).toBeCloseTo(h.ww * AGE_FACTORS.e.veryYoung.valuable, 3);
+    expect(moved.gg).toBe(h.gg);
+    expect(moved.age).toEqual(young);
+    const counted = systemHoldsOf("e", a, { star: "B", bodies: 3 })!;
+    expect(holdsByAge(counted, "e", young)).toBe(counted);
+    expect(holdsByAge(h, "c", young)).toBe(h);
   });
   it("very young systems hold less: the factors say so", () => {
     for (const code of ["d", "e"] as const) {
       const f = AGE_FACTORS[code].veryYoung;
       expect(f.bio).toBeLessThan(1);
-      expect(f.planetShare).toBeLessThan(1);
-      expect(f.bodies).toBeLessThan(1);
+      for (const b of [BODY_AGE_FACTORS[code].seen[0], BODY_AGE_FACTORS[code].told[0], BODY_AGE_FACTORS[code].untold.veryYoung])
+        for (const x of b) expect(x).toBeLessThan(1);
     }
+  });
+  it("reads the bodies by the age in the journal's years: most of all at 200 to 500 My, fewer later", () => {
+    for (const code of ["d", "e"] as const) {
+      const f = BODY_AGE_FACTORS[code];
+      // The dice's 99 shows as 198 in the journal, 100 as 200.
+      expect(bodyFactorsByAge(code, { cls: "veryYoung", age: 99 })).toBe(f.told[0]);
+      expect(bodyFactorsByAge(code, { cls: "older", age: 100 })).toBe(f.told[1]);
+      expect(bodyFactorsByAge(code, { cls: "older", age: 500 })).toBe(f.told[2]);
+      expect(bodyFactorsByAge(code, { cls: "older", age: 5000 })).toBe(f.told[3]);
+      expect(bodyFactorsByAge(code, { cls: "likelyVeryYoung", share: 0.6 })).toBe(f.untold.likelyVeryYoung);
+      for (const steps of [f.seen, f.told]) {
+        const most = Math.max(...steps.map((s) => s[2]));
+        expect(steps[1][2]).toBe(most);
+      }
+    }
+  });
+  it("takes a scan's age over the dice's", () => {
+    expect(ageClassOfScan(199)).toEqual({ cls: "veryYoung", seen: 199 });
+    expect(ageClassOfScan(200)).toEqual({ cls: "older", seen: 200 });
+    expect(bodyFactorsByAge("e", ageClassOfScan(499.6))).toBe(BODY_AGE_FACTORS.e.seen[2]);
+    expect(bodyFactorsByAge("e", ageClassOfScan(499))).toBe(BODY_AGE_FACTORS.e.seen[1]);
+    expect(ageClassLine(ageClassOfScan(12))).toMatch(/^Very young \(about 12 My old by its star's scan\)/);
   });
   it("says why in the hover text, with the age as the scan will show it", () => {
     expect(ageClassLine({ cls: "veryYoung", age: 1 })).toMatch(/^Very young \(about 2 My old by its dice\)/);
     expect(ageClassLine({ cls: "likelyVeryYoung", share: 0.7 })).toMatch(/70 % of the age windows/);
-    expect(ageClassLine({ cls: "older", age: 300 })).toBe("Not very young (about 344 My old by its dice).");
+    expect(ageClassLine({ cls: "older", age: 300 })).toMatch(/^Not very young \(about 344 My old by its dice\): systems of 200 to 500 My hold the most bodies/);
+    expect(ageClassLine({ cls: "older", age: 2100 })).toBe("Not very young (about 2,152 My old by its dice).");
     expect(ageClassLine({ cls: "veryYoung", age: 40, replaced: true })).toMatch(/the dice of the small star in its place/);
     expect(ageClassLine({ cls: "older", replaced: true })).toMatch(/^Not very young \(the small star in its place/);
     expect(ageClassLine({ cls: "older", light: true })).toMatch(/^Not very young \(a star this light/);
@@ -167,7 +206,6 @@ describe("in the Boxels table", () => {
     const { boxelTable } = await import("../src/server/boxel.js");
     const stats = { n: 100, bodies: 10, gasGiants: 0.6, gasGiantShare: 0.3, landable: 3, ringed: 1, valuableShare: 0.05 };
     const odds = { ...stats, path: "A" as const, richness: 5, average: stats };
-    const bio = { chance: 0.2, path: "A" as const, third: "middle" as const, average: 0.2 };
     const t = boxelTable({
       boxels: [{ id: "a", prefix: "Eol Prou AB-C d1-", end: 4, skipped: [], boxel: "AB-C d1", sector: "Eol Prou" } as never],
       index: null,
@@ -179,12 +217,12 @@ describe("in the Boxels table", () => {
           [4, { cls: "F", right: 0.9, ageClass: { cls: "older" as const, age: 1500 } }],
         ]),
       planetOdds: () => () => odds,
-      bioOdds: () => () => bio,
+      holds: () => () => holdsWith(0.2, { path: "A", third: "middle" }),
     });
     const r3 = t.rows.find((r) => r.n === 3)!;
     const r4 = t.rows.find((r) => r.n === 4)!;
     const r2 = t.rows.find((r) => r.n === 2)!;
-    expect(r3.planetOdds!.bodies).toBeCloseTo(10 * AGE_FACTORS.d.veryYoung.bodies, 6);
+    expect(r3.planetOdds!.bodies).toBeCloseTo(10 * BODY_AGE_FACTORS.d.told[0][2], 6);
     expect(r3.bioOdds!.chance).toBeCloseTo(0.2 * AGE_FACTORS.d.veryYoung.bio, 4);
     expect(r3.planetOdds!.age).toEqual({ cls: "veryYoung", age: 40 });
     expect(r4.bioOdds!.chance).toBeCloseTo(0.2 * AGE_FACTORS.d.older.bio, 4);
@@ -192,5 +230,10 @@ describe("in the Boxels table", () => {
     expect(r2.planetOdds!.bodies).toBe(10);
     expect(r2.bioOdds!.chance).toBe(0.2);
     expect(r2.planetOdds!.age).toBeUndefined();
+    // The chance of a valuable world moves with it, in the Notable column and in the Bodies hover alike.
+    expect(r3.holds!.valuable).toBeCloseTo(0.1 * AGE_FACTORS.d.veryYoung.valuable, 4);
+    expect(r3.planetOdds!.valuableShare).toBe(r3.holds!.valuable);
+    expect(r2.planetOdds!.valuableShare).toBe(0.1);
+    expect(r2.planetOdds!.gasGiantShare).toBe(0.3);
   });
 });

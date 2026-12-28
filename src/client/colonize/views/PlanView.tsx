@@ -23,6 +23,7 @@ import { onGalaxyDrawerLinkClick } from "../../galaxyDrawerRequest";
 import type { ColonizeModel } from "../useColonize";
 import { Select, type SelectOption } from "../../ui/Select";
 import { BuyHerePanel, DeliverHerePanel } from "./DockPanels";
+import { HoldNeeded } from "./HoldNeeded";
 import { SitesColumn } from "./SitesColumn";
 import { NextTripCard, TripList } from "./Trips";
 import { MissingSellers } from "./MissingSellers";
@@ -37,17 +38,14 @@ export function PlanView({ m, shown = true }: { m: ColonizeModel; shown?: boolea
   const maxDistanceLy = f.maxDistanceLy.trim() && Number(f.maxDistanceLy) > 0 ? Number(f.maxDistanceLy) : null;
 
   const { depotNeeds, checkouts, checkoutAge, checkoutStale } = usePlannerCheckouts({
-    isActive: true,
     activeDepots,
     cargoByKey: m.cargoByKey,
     checkoutBundle: m.stations.checkoutBundle,
     bannedStations: m.bannedStations,
     constructionRefSystems: m.constructionRefSystems,
-    constructionSiteSystems: m.constructionSiteRefs,
     homeSystem: m.homeSystem,
   });
   const { listings, listingsReady, listingsLoading, localFetchingId, fetchMissingMaterialLocally, localFetchNotice } = useDepotBuyListings({
-    isActive: true,
     depotNeeds,
     activeDepots,
     constructionRefSystems: m.constructionRefSystems,
@@ -65,14 +63,12 @@ export function PlanView({ m, shown = true }: { m: ColonizeModel; shown?: boolea
   });
   const { coords, ready: coordsReady } = usePlannerSystemCoords({
     api: colonizeApi,
-    isActive: true,
     listingsReady,
     checkouts,
     buyListings: listings,
     shopHistory: m.shopHistory,
   });
   const { plan, displayPlan, completedLineIds } = useLogisticsPlan({
-    isActive: true,
     deferred,
     listingsReady,
     systemCoords: coords,
@@ -90,6 +86,7 @@ export function PlanView({ m, shown = true }: { m: ColonizeModel; shown?: boolea
     stationKind: f.showPlanetary ? "any" : "space",
     excludeFleetCarriers: f.excludeFleetCarriers,
     maxDistanceLy,
+    order: m.routingMode,
     constructionSiteSystems: m.constructionSiteRefs,
     buyIndexRefreshToken: m.buyIndexRefreshToken,
   });
@@ -125,6 +122,8 @@ export function PlanView({ m, shown = true }: { m: ColonizeModel; shown?: boolea
   // What the listed trips carry, and what is left after them when the plan stopped at its trip limit (a small hold).
   const totalTons = trips.reduce((a, tr) => a + tr.loadTons, 0);
   const afterTons = plan?.afterTripsTons ?? 0;
+  // Without a hold there is nothing to fill, whatever the sellers have.
+  const noHold = m.capacity == null && !trips.length;
 
   if (!activeDepots?.length) {
     return (
@@ -160,9 +159,11 @@ export function PlanView({ m, shown = true }: { m: ColonizeModel; shown?: boolea
             <span className="cz-aside-note">
               {trips.length
                 ? `${trips.length} trip${trips.length === 1 ? "" : "s"} · ${formatTons(totalTons)}`
-                : listingsLoading || m.stations.busy
-                  ? "Working it out…"
-                  : "No trips yet"}
+                : noHold
+                  ? "No hold set"
+                  : listingsLoading || m.stations.busy
+                    ? "Working it out…"
+                    : "No trips yet"}
             </span>
           }
           help={
@@ -220,9 +221,11 @@ export function PlanView({ m, shown = true }: { m: ColonizeModel; shown?: boolea
           onSaved={(item) => void fetchMissingMaterialLocally(item)}
         />
 
-        {trips.length > 1 ? <TripList trips={trips} completed={completedLineIds} onBan={m.stations.ban} /> : null}
+        {trips.length > 1 ? <TripList trips={trips} completed={completedLineIds} /> : null}
 
-        {!trips.length && !listingsLoading ? (
+        {noHold ? <HoldNeeded onHold={m.setCapacity} /> : null}
+
+        {!trips.length && !noHold && !listingsLoading ? (
           <Panel k="plan-no-trips" title="No trips yet">
             <div className="cz-stack">
               <p style={{ margin: 0 }}>
@@ -291,7 +294,7 @@ function PlanFilters({ m }: { m: ColonizeModel }) {
           ariaLabel="Landing pad"
           value={f.minLandingPad ?? "any"}
           options={PADS}
-          onChange={(v) => set({ minLandingPad: v, largePadOnly: v === "L" })}
+          onChange={(v) => set({ minLandingPad: v })}
         />
       </span>
       <label className="cz-field">
@@ -306,7 +309,10 @@ function PlanFilters({ m }: { m: ColonizeModel }) {
         />
         <span className="cz-dim">ly</span>
       </label>
-      <span className="cz-field">
+      <span
+        className="cz-field"
+        title="Fewest stops: the biggest batches first. Nearest: the least flying for each ton. Cheapest: the lowest prices, often much farther away; Within sets how far."
+      >
         <span className="cz-label">Order</span>
         <Select<CheckoutRoutingMode> ariaLabel="Order" value={m.routingMode} options={ORDERS} onChange={(v) => m.setRoutingMode(v)} />
       </span>
@@ -315,7 +321,7 @@ function PlanFilters({ m }: { m: ColonizeModel }) {
         className={`btn-top-toggle cz-toggle${f.showPlanetary ? " btn-top-toggle--on" : ""}`}
         aria-pressed={f.showPlanetary}
         title="Surface ports and settlements"
-        onClick={() => set({ showPlanetary: !f.showPlanetary, includePlanetaryAndGround: !f.showPlanetary })}
+        onClick={() => set({ showPlanetary: !f.showPlanetary })}
       >
         Planet ports
       </button>

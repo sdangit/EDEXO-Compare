@@ -1,5 +1,5 @@
 /**
- * The 3D galaxy map's engine (G1–G2, docs/galaxy-plan-28092026.md): renderer, camera and controls,
+ * The 3D galaxy map's engine (G1–G2, galaxy-plan-28092026): renderer, camera and controls,
  * the layers, picking, groups, labels, and a frame loop that only runs when something changed.
  *
  * Frame: (1) the backdrop — the Milky Way picture and region borders — straight to the screen; (2) every
@@ -54,7 +54,6 @@ import type {
   handles, the benchmark, dispose). Each takes the engine; the class keeps the state and a one-line method of each
   public name, so no caller changed. The fields those modules read are not `private` for that reason.
 */
-export { CORE, SOL } from "./engineGl";
 export type {
   EngineLabel,
   EngineOptions,
@@ -122,10 +121,11 @@ export class GalaxyEngine {
    * ticked. Null when nothing is ticked.
    */
   filterBits: Uint8Array | null = null;
+  filterMatched = 0;
   overviewMatch: Uint8Array | null = null;
   /** The overview's values, kept to count what clears the value floor. */
   overviewValues: Uint16Array | null = null;
-  readonly ringUniforms = { uPixelRatio: { value: 1 }, uBase: { value: 0 } };
+  readonly ringUniforms = { uPixelRatio: { value: 1 } };
   /** Marker dots shrink from afar (autoExpose sets it). */
   readonly markerScale = { value: 1 };
   overview: THREE.Points | null = null;
@@ -138,6 +138,8 @@ export class GalaxyEngine {
   readonly slots = new Map<number, TileEntry>();
   nextSlot = 1;
   readonly inflight = new Set<string>();
+  /** Tiles that failed, and when each may be asked for again (engineData.ts). */
+  readonly tileRetryAt = new Map<string, number>();
   wanted: string[] = [];
   photo: THREE.Mesh | null = null;
   /** The Milky Way as clouds in 3D (setClouds): the light, then the dust over it. */
@@ -176,9 +178,9 @@ export class GalaxyEngine {
   /** Every group of the current grid (columns on the plane); only `shownGroups` get a ring. */
   allGroups: ShownGroup[] = [];
   shownGroups: ShownGroup[] = [];
-  /** Camera signature, and when it last changed: names and rings are chosen once it settles. */
   /** The camera at the last frame (position, then target x and z), to tell whether it moved. */
   readonly camLast = [NaN, NaN, NaN, NaN, NaN];
+  /** Camera signature, and when it last changed: names and rings are chosen once it settles. */
   settleAt = 1;
   lodDirty = true;
   readonly hoverMarker: THREE.Points;
@@ -567,10 +569,6 @@ export class GalaxyEngine {
   /** Elite-style controls on or off (see the note at `elite`). */
   setEliteControls(on: boolean): void {
     engineControls.setEliteControls(this, on);
-  }
-
-  getEliteControls(): boolean {
-    return this.elite;
   }
 
   onKeyDown = (ev: KeyboardEvent): void => engineControls.onKeyDown(this, ev);

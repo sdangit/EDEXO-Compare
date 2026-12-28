@@ -19,8 +19,6 @@ import {
 import { EARTH_G_MS2 } from "../shared/journalPhysics.js";
 import { rareFamilyOfStarType, rareFamilyOneIn } from "../shared/rareStars.js";
 import { starTypeLabel } from "../shared/starTypeNames.js";
-import { gasSharePercent } from "../shared/atmosphereGasShare.js";
-import type { PlanetScan } from "../shared/types.js";
 import { add, num, shortBodyName, str, type NoticesCore } from "./noticesCore.js";
 import { recordKey, sameBody, scanSubject, seed, versusGalactic } from "./noticesRecords.js";
 import type { Line, NoticesContext } from "./noticesTypes.js";
@@ -91,24 +89,6 @@ export function onScan(c: NoticesCore, line: Line, ctx: NoticesContext): boolean
     }
   }
 
-  // The owner's photo list (his exe only: ctx.photoTarget is absent elsewhere): a gas giant worth a System map photo.
-  if (ctx.photoTarget && /giant/i.test(planetClass)) {
-    const he = gasSharePercent({ atmosphereComposition: line.AtmosphereComposition } as unknown as PlanetScan, "Helium");
-    const ringed = Array.isArray(line.Rings) && line.Rings.length > 0;
-    const p = ctx.photoTarget({ planetClass, surfaceTemperature: num(line.SurfaceTemperature), heliumPct: he, ringed, systemAddress: addr });
-    if (p) {
-      const ls = num(line.DistanceFromArrivalLS);
-      added =
-        add(c, {
-          ...base,
-          id: `photo:${bodyKey}`,
-          kind: "notable",
-          title: p.title,
-          text: `${body} in ${system} — ${p.why}${ls != null ? ` · ${Math.round(ls).toLocaleString("en-US")} ls` : ""}`,
-        }) || added;
-    }
-  }
-
   const jp = state.prefs.jumponium?.tiers ? state.prefs.jumponium : DEFAULT_NOTIFY_PREFS.jumponium;
   if (jp.on && line.Landable === true) {
     const bj = bodyJumponium(line.Materials);
@@ -152,8 +132,8 @@ export function onScan(c: NoticesCore, line: Line, ctx: NoticesContext): boolean
     const parent = dp && dp.kind !== "Null" ? (ctx.scanOf?.(toBodyKey(addr, dp.id)) ?? null) : null;
     for (const f of bodyFeatures(featureRecordFromScan(line), parent)) {
       if (!state.prefs.features[f.key]) continue;
-      // A helium-rich boxel is the boxel's mark, not the body's: once per system (owner 2026-12-08: "activate only once
-      // per system, as it gets annoying in systems like Dryoea Flyao TO-H d10-1340").
+      // A helium-rich boxel is the boxel's mark, not the body's: once per system, a notice
+      // for every such body gets annoying.
       const id = f.key === "heliumRich" ? `feature:${f.key}:system:${addr}` : `feature:${f.key}:${bodyKey}`;
       added = add(c, { ...base, id, kind: "notable", title: f.label, text: `${body} in ${system} — ${f.why}` }) || added;
     }

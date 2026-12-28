@@ -126,8 +126,12 @@
 /* Behind the magnifier (plan-1.4.6 §92): the block shrinks to the button and whatever stays beside it. */
 .appbar-search:has(.journal-system-search--closed),
 .top > .appbar .appbar-search:has(.journal-system-search--closed) {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
+}
+.appbar-search .journal-system-search--closed {
+  max-width: 100%;
 }
 /* Dark ground and shadow: it stands on the header art (owner: "shadow behind icon so its more visible"). */
 .journal-system-search-toggle {
@@ -311,6 +315,17 @@
 
 .appbar-icon-btn:active {
   transform: translateY(0);
+}
+
+/* The data icon carries the notices bell's count badge, plain: it counts, it does not call (DataUpdatesIcon.tsx). */
+.data-updates-btn {
+  position: relative;
+  /* Room for the badge, which sits over the corner (the CMDR name follows). */
+  margin-right: 0.35rem;
+}
+.appbar-icon-btn .data-updates-btn__count {
+  background: #b7791f;
+  box-shadow: none;
 }
 
 .appbar-tray-toggle svg {
@@ -588,15 +603,6 @@
   backdrop-filter: blur(6px);
 }
 
-.bio-empty-caption-hed {
-  margin: 0 0 0.2rem;
-  font-size: var(--fs-lg);
-  font-weight: 700;
-  letter-spacing: 0.03em;
-  color: var(--accent-bright);
-  text-shadow: 0 0 10px var(--accent-glow);
-}
-
 .bio-empty-caption-sub {
   margin: 0;
   font-size: var(--fs-md);
@@ -769,4 +775,50 @@
 }
 .apis-call--err .apis-call__result {
   color: var(--danger-soft);
+}
+
+/* Help (plan-1.4.8 item 19; header/HelpMenu.tsx): the tour and contact links. */
+.help-menu {
+  position: relative;
+  display: inline-flex;
+}
+.help-menu__list {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: var(--z-menu);
+  min-width: 15rem;
+  padding: 0.25rem;
+  background: var(--panel);
+  border: 1px solid var(--accent-a38);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+.help-menu__item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0.35rem 0.6rem;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+}
+.help-menu__item:hover,
+.help-menu__item:focus-visible {
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent-bright);
+}
+.help-menu__item .dim {
+  font-size: var(--fs-xs, 0.72rem);
+}
+.help-menu__label {
+  display: block;
+  padding: 0.4rem 0.6rem 0.1rem;
+  color: var(--accent);
+  font-size: var(--fs-xs, 0.72rem);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+html.custom-title-bar .help-menu__list {
+  -webkit-app-region: no-drag;
 }

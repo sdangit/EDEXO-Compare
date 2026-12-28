@@ -11,12 +11,10 @@ import { fmtCrExact } from "@shared/format";
 export function ExoPayoutRangeDetailModal({
   pr,
   bodyTabLabel,
-  includeBacteriumInSearch,
   onClose,
 }: {
   pr: ExoPayoutRangeDTO;
   bodyTabLabel: string;
-  includeBacteriumInSearch: boolean;
   onClose: () => void;
 }) {
   const dialogRef = useModal<HTMLDivElement>(true, onClose);
@@ -77,8 +75,7 @@ export function ExoPayoutRangeDetailModal({
               <li>
                 <strong>Candidates ({pr.pricedCandidateCount} priced)</strong> — species that pass the same
                 matching rules as &quot;Candidate species&quot; below for this body (scan gates, DSS genus
-                filter, on-foot locks, and <strong>Include Bacterium</strong>{" "}
-                {includeBacteriumInSearch ? "ON" : "OFF"}).
+                filter, on-foot locks). Your exobiology filter does not change this range.
               </li>
               <li>
                 <strong>List price</strong> — each row uses <code>data/price-list.json</code> with a{" "}
@@ -112,6 +109,14 @@ export function ExoPayoutRangeDetailModal({
                   ? " There are fewer priced matches than bio slots, so both totals only include the species shown."
                   : ""}
               </li>
+              {(pr.furtherKinds ?? []).map((k) => (
+                <li key={k.plant}>
+                  <strong>More than one {k.plant}</strong> can grow here, under one signal, and each kind is sampled on its
+                  own. Both totals count one of them; every further kind lists at {fmtCrExact(k.minListCredits)}
+                  {k.maxListCredits > k.minListCredits ? ` to ${fmtCrExact(k.maxListCredits)}` : ""}. It is left out because a
+                  sale of two from one body has not been seen in a journal yet.
+                </li>
+              ))}
             </ul>
           </section>
 

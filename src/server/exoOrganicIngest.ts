@@ -50,8 +50,6 @@ export type ExoOrganicTrackerInternal = {
   anchorSlots?: number[];
   phase: "tracking" | "celebrate";
   celebrationUntil: number;
-  /** Set when Analyse merges; true = species already in codex (no 5× codex bonus). */
-  analyseWasLogged?: boolean;
 };
 
 /** Store slice used by overlay tracker (`GameStateStore` implements this). */
@@ -65,6 +63,8 @@ export type ExoOrganicOverlayHost = {
   surfaceSampleMarks: SurfaceMark[];
   /** Body records, for the reference gravity and radius an elevation is measured against. */
   readonly explorationScans: ReadonlyMap<string, { surfaceGravity?: number; radius?: number; bodyName?: string }>;
+  /** The body's record though its system is sold (gameStateScanIndex.ts); a test's plain store has none. */
+  physicsExplorationScan?(key: string): { surfaceGravity?: number; radius?: number } | null;
   /** Composition-scan waypoints (`CodexEntry` positions). Optional so the test hosts keep working unchanged. */
   surfaceCodexMarks?: SurfaceMark[];
   /** Where the commander left the SRV (live lines only). Optional so the test hosts keep working unchanged. */
@@ -95,11 +95,7 @@ export type ExoOrganicOverlayHost = {
 export const minimapRadiusFor = (store: ExoOrganicOverlayHost): number =>
   clampRadarRadiusM(store.minimapRadiusM ?? RADAR_RADIUS_DEFAULT_M);
 
-export type ExoOrganicJournalStore = ExoOrganicOverlayHost &
-  OrganicSampleSessionHost & {
-    footTravelOdometerEnabled: boolean;
-    beginFootTravelOdometerSession(bodyKey: string, bodyNameNorm: string | null): void;
-  };
+export type ExoOrganicJournalStore = ExoOrganicOverlayHost & OrganicSampleSessionHost;
 
 export function expireCelebrationIfNeeded(store: ExoOrganicJournalStore, projectRoot: string): void {
   const t = store.exoOrganicTracker;
@@ -212,7 +208,6 @@ function speciesDisplayFromLine(line: JournalLine): string {
 export function restoreOrganicSessionFromJournal(
   store: ExoOrganicJournalStore,
   lines: readonly JournalLine[],
-  projectRoot: string,
   db: SpeciesDatabase,
 ): boolean {
   /*
@@ -436,7 +431,7 @@ export function ingestExoOrganicJournalLine(
     `BodyName` can never match.
 
     That is what hid the radar dot: the mark was filed under "body 22" while the radar asked for
-    "smojai uj-f b13-0 b 4". The ship was unaffected because `Touchdown` does carry a real name.
+    "dehau cg-v d3-1126 b 4". The ship was unaffected because `Touchdown` does carry a real name.
 
     `Status.json` is read at the moment the scan lands and names the surface the commander is
     standing on, which is by definition the body being scanned — so it is both the correct name and
@@ -450,7 +445,7 @@ export function ingestExoOrganicJournalLine(
     exist only while they are standing there. Elevation is derived from that gravity against the
     body's own figures — `Altitude` is absent on foot, so there is no other source for it.
   */
-  const bodyRec = store.explorationScans.get(bodyKey(sa, bodyId));
+  const bodyRec = store.physicsExplorationScan?.(bodyKey(sa, bodyId)) ?? store.explorationScans.get(bodyKey(sa, bodyId));
   const conditionsAtPlant = {
     temperatureK: statusFix?.temperatureK ?? null,
     gravityG: statusFix?.gravityG ?? null,
@@ -542,10 +537,6 @@ export function ingestExoOrganicJournalLine(
           conditionsAtPlant,
         );
       store.footSessionBodyKey = bk;
-      store.footSessionBodyNameNorm = bodyNameNormEarly;
-      if (store.footTravelOdometerEnabled) {
-        store.beginFootTravelOdometerSession(bk, bodyNameNormEarly);
-      }
       persistSoon(store, projectRoot);
     };
 
@@ -650,10 +641,8 @@ export function ingestExoOrganicJournalLine(
       );
     }
 
-    const wasLogged = line.WasLogged === true;
     t.phase = "celebrate";
     t.celebrationUntil = Date.now() + 60_000;
-    t.analyseWasLogged = wasLogged;
     persistSoon(store, projectRoot);
   }
 }

@@ -11,7 +11,8 @@ import { hydrateEngineering } from "../shared/engineeringState.js";
 import { hydrateShipDamage } from "../shared/shipDamage.js";
 import { hydrateJumpRangeOthers } from "../shared/jumpRange.js";
 import { JOURNAL_MERGE_CACHE_FORMAT, type JournalMergeCachePayload } from "./journalMergePayload.js";
-import { internParents, shareScanLists } from "./intern.js";
+import { internParents } from "./intern.js";
+import { footJournalContext } from "./gameStateEventsTravel.js";
 import type { GameStateStore } from "./gameState.js";
 
 /*
@@ -23,9 +24,7 @@ import type { GameStateStore } from "./gameState.js";
 */
 export const CACHED_MAPS = [
   "visitedSystems",
-  "bodies",
   "explorationScans",
-  "soldExplorationScans",
   "dssFirstMapperEligibleByBodyKey",
   "dssMappingEfficientByBodyKey",
   "orbitParentPlanetByBody",
@@ -60,13 +59,13 @@ type AnySet = Set<unknown>;
 /** Journal replay snapshot for disk cache (`format` must match {@link JOURNAL_MERGE_CACHE_FORMAT}). */
 export function serializeJournalMergePayload(store: GameStateStore): JournalMergeCachePayload {
   const kept: Record<string, unknown[]> = {};
-  // The sold archive still unread since the cache load goes back as the blob it came as (lazySoldScans.ts).
-  const soldUnread = store.soldExplorationScans.unreadBlob();
-  for (const k of CACHED_MAPS) kept[k] = k === "soldExplorationScans" && soldUnread ? [] : [...(store[k] as AnyMap).entries()];
+  for (const k of CACHED_MAPS) kept[k] = [...(store[k] as AnyMap).entries()];
   for (const k of CACHED_SETS) kept[k] = [...(store[k] as AnySet)];
   return {
     ...(kept as Pick<JournalMergeCachePayload, (typeof CACHED_MAPS)[number] | (typeof CACHED_SETS)[number]>),
-    ...(soldUnread ? { soldScansBlob: soldUnread } : {}),
+    bodies: [],
+    bodiesPacked: store.bodies.packed(),
+    soldScansPacked: store.soldExplorationScans.packed(),
     format: JOURNAL_MERGE_CACHE_FORMAT,
     commanderName: store.commanderName,
     commanderFid: store.commanderFid,
@@ -78,7 +77,7 @@ export function serializeJournalMergePayload(store: GameStateStore): JournalMerg
     targetedSystems: [...store.targetedSystems.entries()].map(([a, t]) => [a, t.name, t.starClass]),
     lastEventIso: store.lastEventIso,
     aboard: store.aboard,
-    footJournalContextBuffer: store.footJournalContextBuffer.slice(),
+    footJournalContextBuffer: footJournalContext(store),
     commanderPos: store.commanderPos,
     fsdTarget: store.fsdTarget,
     lastJumpTarget: store.lastJumpTarget,
@@ -101,6 +100,9 @@ export function serializeJournalMergePayload(store: GameStateStore): JournalMerg
     systemPositions: [...store.systemPositions.entries()],
     remainingJumpsInRoute: store.remainingJumpsInRoute,
     loadoutMaxJumpRangeLy: store.loadoutMaxJumpRangeLy,
+    loadoutShipType: store.loadoutShipType,
+    loadoutShipName: store.loadoutShipName,
+    loadoutCargoCapacityT: store.loadoutCargoCapacityT,
     loadoutFuelMainCapacityT: store.loadoutFuelMainCapacityT,
     loadoutFuelReserveCapacityT: store.loadoutFuelReserveCapacityT,
     lastFsdJumpFuelUsedT: store.lastFsdJumpFuelUsedT,
@@ -163,24 +165,19 @@ export function hydrateJournalMergePayload(store: GameStateStore, data: JournalM
   for (const [a, n, c] of data.targetedSystems ?? [])
     if (typeof a === "number" && typeof n === "string") store.targetedSystems.set(a, { name: n, starClass: typeof c === "string" ? c : "" });
   store.visitedSystemNames = null;
-  store.bodyKeysBySystem = null;
+  store.visitedAddressByName = null;
   store.confirmedVariantsRevision += 1;
-  // One copy of each list again: the cache wrote the body scans' and the records' lists apart (intern.ts).
+  store.organicLocksRevision += 1;
   for (const r of store.explorationScans.values()) internParents(r.parents);
-  /*
-    The sold archive as a blob (1.4.4 §5b): held unread, read when something needs it or a few seconds after the
-    first push (journalPipeline.ts). Its lists are shared, and the scan index rebuilt, when it is read.
-  */
-  if (data.soldScansBlob) {
-    store.soldExplorationScans.holdUnread(data.soldScansBlob, (sold) => {
-      for (const r of sold.values()) internParents(r.parents);
-      shareScanLists(store.bodies, (k) => (store.explorationScans.has(k) ? undefined : sold.get(k)));
-      store.dropScanIndex();
-    });
-  } else {
-    for (const r of store.soldExplorationScans.values()) internParents(r.parents);
+  if (data.soldScansPacked) store.soldExplorationScans.holdPacked(data.soldScansPacked);
+  if (data.bodiesPacked) store.bodies.holdPacked(data.bodiesPacked);
+  // A cache from before they were packed has them as rows.
+  store.soldScanLists.restore(data.bodies.map(([, b]) => b));
+  for (const [k, b] of data.bodies) store.bodies.set(k, b);
+  for (const [k, r] of data.soldExplorationScans ?? []) {
+    store.soldExplorationScans.set(k, r);
+    store.bodies.sold(k, r);
   }
-  shareScanLists(store.bodies, (k) => store.explorationScans.get(k) ?? (store.soldExplorationScans.isRead ? store.soldExplorationScans.get(k) : undefined));
   store.explorationScansRevision += 1;
   store.orbitParentRevision += 1;
   store.footJournalContextBuffer.length = 0;
@@ -267,6 +264,10 @@ export function hydrateJournalMergePayload(store: GameStateStore, data: JournalM
     typeof rj === "number" && Number.isFinite(rj) ? Math.max(0, Math.floor(rj)) : null;
   const lmj = data.loadoutMaxJumpRangeLy;
   store.loadoutMaxJumpRangeLy = typeof lmj === "number" && Number.isFinite(lmj) && lmj > 0 ? lmj : null;
+  store.loadoutShipType = typeof data.loadoutShipType === "string" && data.loadoutShipType ? data.loadoutShipType : null;
+  store.loadoutShipName = typeof data.loadoutShipName === "string" && data.loadoutShipName ? data.loadoutShipName : null;
+  const lcc = data.loadoutCargoCapacityT;
+  store.loadoutCargoCapacityT = typeof lcc === "number" && Number.isFinite(lcc) && lcc >= 0 ? lcc : null;
   const lfm = data.loadoutFuelMainCapacityT;
   store.loadoutFuelMainCapacityT = typeof lfm === "number" && Number.isFinite(lfm) && lfm > 0 ? lfm : null;
   const lfr = data.loadoutFuelReserveCapacityT;

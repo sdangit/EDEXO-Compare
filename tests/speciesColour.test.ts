@@ -1,7 +1,7 @@
 /**
  * Naming the colour variant before the commander lands.
  *
- * Reported from the field: Blu Thua VH-G b38-1 1 showed "Bacterium Vesicula (unknown)" when the only
+ * Reported from the field: Pro Eurl VH-G b38-1 1 showed "Bacterium Vesicula (unknown)" when the only
  * colour-driving material on the body was yttrium — which makes it Lime, with certainty, by a rule
  * the app already had in its own data and never applied.
  */
@@ -9,7 +9,6 @@ import { describe, expect, it } from "vitest";
 import {
   colourFromMaterials,
   colourFromStar,
-  inferColour,
   normaliseMaterial,
 } from "../src/shared/speciesColour.js";
 
@@ -101,16 +100,11 @@ describe("star-driven species", () => {
   });
 });
 
-describe("choosing a rule", () => {
-  it("uses whichever the species actually has", () => {
-    expect(inferColour(VESICULA, { materials: BLU_THUA }).colour).toBe("Lime");
-    expect(inferColour({ type: "star_based", mapping: { A: "Blue" } }, { parentStarClass: "A" }).colour).toBe(
-      "Blue",
-    );
-  });
-
+describe("a species with no colour rule", () => {
   it("returns nothing for a species with no colour rule", () => {
-    expect(inferColour(null, { materials: BLU_THUA }).basis).toBe("none");
-    expect(inferColour({}, { materials: BLU_THUA }).basis).toBe("none");
+    for (const rules of [null, {}]) {
+      expect(colourFromMaterials(rules, BLU_THUA).basis).toBe("none");
+      expect(colourFromStar(rules, "K").basis).toBe("none");
+    }
   });
 });

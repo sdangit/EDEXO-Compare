@@ -112,6 +112,13 @@ export interface NeutronRoute {
 export const NEIGHBOURS = 32;
 /** Places kept for stars the ship can refuel at, with predicted neutron stars about (searchLeg `reserveFuel`). */
 export const FUEL_SLOTS = NEIGHBOURS / 4;
+/** How far a point is from the straight line between two others (ly). */
+export function distToSegment(p: { x: number; y: number; z: number }, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number {
+  const ab = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+  const len2 = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y + (p.z - a.z) * ab.z) / len2)) : 0;
+  return Math.hypot(p.x - (a.x + t * ab.x), p.y - (a.y + t * ab.y), p.z - (a.z + t * ab.z));
+}
 /** A neutron star whose own system has a scoopable star near enough to refuel there. */
 export const refuels = (n: NeutronStar) => n.scoopLs != null && n.scoopLs <= MAX_SCOOP_LS;
 /** Candidates once each (one star can be in two of the lists). */
@@ -128,7 +135,7 @@ export const unique = <T extends { n: NeutronStar }>(list: T[]): T[] => {
  * The greedier pass got 120,000 steps in 1.4.7 (owner, 2026-12-13: "Double neutron step limit"). With a range that
  * follows the fuel and no drive law every fuel level is its own state, and on the owner's route (Dryoea Flyao PO-E
  * c26-228 to Vegnae RS-U d2-445, 91 ly ×4) both passes ran out at 60,000: the plain plot, 247 jumps. At 120,000: 96
- * jumps, 81 supercharged, no unsafe leg, 4.5 s (docs/research-13122026/neutron-route.md). The search is
+ * jumps, 81 supercharged, no unsafe leg, 4.5 s (research-13122026/neutron-route). The search is
  * deterministic, so a plan that finished under 60,000 finds the same route; only plans that failed change, and a leg
  * with no route at all takes longer before the plain plot (the 1.4.7 search is 2-3× faster than 1.4.6's).
  */
@@ -176,7 +183,6 @@ export const PAST_REACH_COST = 0.5;
  * at 47,050 ls, a long supercruise for a tank of fuel (2026-10-13).
  */
 export const MAX_SCOOP_LS = 5000;
-export const FSD_WARN = 0.8;
 /**
  * How much shorter a state's range may be and still beat one with less fuel, the same jumps or fewer (0.5 %: under a
  * light year on a ×6 supercharge; the 2 % supercharge margin is four times it).

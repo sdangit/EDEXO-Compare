@@ -1,6 +1,6 @@
 /**
  * What causes the boxel misses, and the fixes (owner, 2026-11-29: "build those with tests and rerun the judge";
- * docs/boxel-star-placement-23112026.md §3x):
+ * boxel-star-placement-23112026 §3x):
  * - a boxel's age window is not known before two scans, but its kind is: under 1,024 ly from the galaxy's plane the
  *   disc's, from there the old boxels' wide one; the stage is the one most of that kind's windows give, and one scan
  *   narrows the base to one or two (shared/stellarClass.ts `boxelAgeWindows`);
@@ -24,7 +24,7 @@ import {
   type ArrivalStarScan,
 } from "../src/shared/stellarClass.js";
 import { boxelStarSet, setBoxelReplacedSource } from "../src/server/boxelStars.js";
-import { E_HERBIG_FROM_MASS, E_HERBIG_SHARE_YOUNG, herbigPicked } from "../src/shared/stellarTypes.js";
+import { E_HERBIG_FROM_MASS, E_HERBIG_SHARE, herbigPicked } from "../src/shared/stellarTypes.js";
 import { boxelPositionSet, setBoxelLookupSource, setBoxelSectorSource } from "../src/server/boxelPositions.js";
 import type { BoxelLookupRecord } from "../src/server/boxelLookup.js";
 
@@ -70,7 +70,7 @@ describe("the kind of a boxel's age window, from its height", () => {
       expect(boxelAgeWindows("d", y, [])).toEqual({ kind: "wide", ranges: [[4000, 250, 9200]], fromScans: false, sureOnly: false });
     }
     // The edge lies between 1,015 and 1,025 ly: mass code e's boxels centred 1,015 ly up have the disc's
-    // (docs/plan-01122026-queue.md item 1).
+    // (plan-01122026-queue item 1).
     expect(boxelAgeWindows("e", 1015, [])!.kind).toBe("disc");
     expect(boxelAgeWindows("e", -1065, [])!.kind).toBe("wide");
     expect([1000, 1015, 1023.9, -1023.9].map(windowKindAt)).toEqual(["disc", "disc", "disc", "disc"]);
@@ -210,13 +210,13 @@ describe("mass code e", () => {
     for (const [n, at] of lastTwentieth) {
       const p = set.stars.get(n)!;
       const address = frame!.base | (BigInt(n) << frame!.shift);
-      // The Herbig roll overrides the age (§3z): such a star, born heavy enough, is a likely Herbig star instead.
+      // Picked by the Herbig roll and born heavy enough, a young system's star is a newborn Herbig star instead.
       if (herbigPicked(address, at) && 460 + (systemRolls(address, 1)[0]! % 1100) >= E_HERBIG_FROM_MASS) {
         herbigs++;
-        expect(p, `-${n}`).toMatchObject({ stage: "herbig", aged: "dice", likely: true });
+        expect(p, `-${n}`).toMatchObject({ stage: "herbig", aged: "dice" });
         // Less only the place's small chance that the boxel replaces its heavy stars.
-        expect(p.right, `-${n}`).toBeLessThanOrEqual(E_HERBIG_SHARE_YOUNG);
-        expect(p.right, `-${n}`).toBeGreaterThan(0.75);
+        expect(p.right, `-${n}`).toBeLessThanOrEqual(E_HERBIG_SHARE);
+        expect(p.right, `-${n}`).toBeGreaterThan(0.85);
         continue;
       }
       expect(p.stage, `-${n}`).toBeUndefined();

@@ -17,9 +17,9 @@ import { currentMacReleaseForm } from "./macUpdateCheck.js";
 import { APP_VERSION } from "./appVersion.js";
 import { buildDiagnosticsText, loggedLines, serverMemory } from "./diagnostics.js";
 import { galaxyMemoryState } from "./galaxyMemory.js";
-import { edexoApiAvailable } from "./edexoApiUploader.js";
+import { edexoApiAvailable } from "./edexoApiAddress.js";
 import { loadPersistedJournalDir } from "./journalDirPreference.js";
-import { getCachedSpeciesDatabase } from "./snapshot.js";
+import { getCachedSpeciesDatabase } from "./speciesDb.js";
 import { openUrlInBrowser } from "./openUrl.js";
 
 type UpdateDiagnosticsKeys =
@@ -95,11 +95,12 @@ export function updateDiagnosticsOptions({
         lanAccess: st.lanAccess,
         gameRunning: process.env.EDEXO_ELECTRON === "1" ? gamePresence.running() : null,
         uploads: {
+          edsmLookups: store.edsmLookupsEnabled,
           edsmFetch: store.edsmAutoFetchEnabled,
           edsmUpload: store.edsmUploadEnabled,
           canonn: store.canonnUploadEnabled,
           eddn: store.eddnUploadEnabled,
-          // What is really sent: nothing while EDEXO-API is "coming soon", whatever the stored switch says.
+          // What is really sent: nothing while EDEXO-API is not answering, whatever the stored switch says.
           edexoApi: store.edexoApiUploadEnabled && edexoApiAvailable(),
         },
         update: {

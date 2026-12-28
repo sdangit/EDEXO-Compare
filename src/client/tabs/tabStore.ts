@@ -36,6 +36,7 @@ export type TabKind =
   | "session"
   | "engineering"
   | "eddn"
+  | "photoPlants"
   | "browser";
 
 /**
@@ -66,6 +67,8 @@ export const TAB_SCREENS: readonly { kind: TabKind; label: string }[] = [
   // Owner, 2026-12-12 (1.4.7): engineering, synthesis, materials and on-foot gear in one tab.
   { kind: "engineering", label: "Engineering" },
   { kind: "eddn", label: "EDDN watch" },
+  // The owner's build only (screenFitsHere): the plants that still need a photo.
+  { kind: "photoPlants", label: "Plants to photograph" },
   ...(BROWSER_AVAILABLE ? [{ kind: "browser" as const, label: "Browser" }] : []),
 ];
 
@@ -86,17 +89,20 @@ const LS_ON = "edexo.tabView";
 
 const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
 /**
- * Which app this page is (1.3.0, owner 2026-10-22): Compare and Colonize are two apps on one shell. Each keeps its own
- * open tabs; only Compare's join the desktop app's window registry (drag a tab out, focus it elsewhere).
+ * Which app this page is (1.3.0, owner 2026-10-22): Compare and Colonize are two apps on one shell, Trader the third
+ * (plan-1.4.8 item 21). Each keeps its own open tabs; only Compare's join the desktop app's window registry (drag a tab
+ * out, focus it elsewhere).
  */
-export const TAB_APP: "compare" | "colonize" = params.get("screen") === "colonize" ? "colonize" : "compare";
+const SCREEN_APP = params.get("screen");
+export const TAB_APP: "compare" | "colonize" | "trader" =
+  SCREEN_APP === "colonize" ? "colonize" : SCREEN_APP === "trader" ? "trader" : "compare";
 /** The home tab's label: the app's own main screen. */
-export const HOME_TAB_LABEL = TAB_APP === "colonize" ? "Colonize" : "Compare";
+export const HOME_TAB_LABEL = TAB_APP === "colonize" ? "Colonize" : TAB_APP === "trader" ? "Trader" : "Compare";
 /** A window a tab was dragged out into (`?tabwin=`): no home tab, and it closes with its last tab. */
 export const IS_DETACHED = params.has("tabwin");
 /** This window's key in the desktop app's registry: "main" (Compare), "colonize", or the detached window's. */
-export const WINDOW_KEY = params.get("tabwin") ?? (TAB_APP === "colonize" ? "colonize" : "main");
-const LS_TABS_BASE = TAB_APP === "colonize" ? "edexo.colonize.tabs" : "edexo.tabs";
+export const WINDOW_KEY = params.get("tabwin") ?? (TAB_APP === "compare" ? "main" : TAB_APP);
+const LS_TABS_BASE = TAB_APP === "compare" ? "edexo.tabs" : `edexo.${TAB_APP}.tabs`;
 const LS_TABS = IS_DETACHED ? `${LS_TABS_BASE}.${WINDOW_KEY}` : LS_TABS_BASE;
 /*
   The streamer view (`?view=stream`) shows the home screen only, with no tab strip (owner, 2026-10-27: it took the
@@ -133,8 +139,16 @@ export const TAB_BRIDGE: TabBridge | null =
  * EDDN watch only on the PC (owner 2026-12-01: "Do not show on phone").
  */
 export function screenFitsHere(kind: TabKind): boolean {
+  if (kind === "photoPlants") return photoMode && isThisPc();
   if (kind === "eddn" && !isThisPc()) return false;
   return TAB_APP === "compare" || (kind !== "systemMap" && kind !== "scanRoute");
+}
+/** Options → Developer → Photo mode, in the owner's own build; a public build never says so. */
+let photoMode = false;
+/** Called by the header with every snapshot: opens Plants to photograph to the menus, or closes it. */
+export function setPhotoMode(on: boolean): void {
+  photoMode = on;
+  if (!on && state.tabs.includes("photoPlants")) tabStore.close("photoPlants");
 }
 /** Which tabs every other window holds (from the main process). */
 let elsewhere: Record<string, string[]> = {};
@@ -293,6 +307,14 @@ export const tabStore = {
   },
 };
 
+/** Tab view off: a screen asked for from outside its own menu (TabHost's useScreenOpen opens its pop-up). */
+export const OPEN_SCREEN_EVENT = "edexo:open-screen";
+/** Opens a screen as this window shows them: its tab, or with Tab view off its pop-up. */
+export function openScreen(kind: TabKind): void {
+  if (state.on) tabStore.open(kind);
+  else window.dispatchEvent(new CustomEvent(OPEN_SCREEN_EVENT, { detail: kind }));
+}
+
 // The main process tells this window what the others hold, and hands over or takes away its tabs.
 if (TAB_BRIDGE) {
   TAB_BRIDGE.on((m) => {
@@ -302,7 +324,7 @@ if (TAB_BRIDGE) {
     // Another window picked a system to show here: Main, or a screen opened for it.
     else if (m.type === "show") {
       if (m.kind === "main") tabStore.activate("main");
-      else if (isKind(m.kind)) tabStore.open(m.kind);
+      else if (isKind(m.kind)) openScreen(m.kind);
     }
     // A tab dragged in any window: the strip stops being the window's drag handle until it ends.
     else if (m.type === "dragging") document.documentElement.classList.toggle("tab-dragging", m.on);
@@ -335,7 +357,7 @@ export function useTabSelector<T>(select: (s: TabState) => T): T {
  */
 export function showPickedSystem(closePopup?: () => void): void {
   if (!state.on) closePopup?.();
-  if (TAB_APP === "colonize") void TAB_BRIDGE?.showInMain?.("systemMap");
+  if (TAB_APP !== "compare") void TAB_BRIDGE?.showInMain?.("systemMap");
   else if (IS_DETACHED) void TAB_BRIDGE?.showInMain?.("main");
   else if (state.on) tabStore.activate("main");
 }

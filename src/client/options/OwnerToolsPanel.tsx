@@ -1,8 +1,8 @@
 /**
- * Options › Research, the owner's own exe only (owner 2026-12-05, docs/plan-1.4.5.md §4l: "Only in my .exe, not
- * shipping to others"). Nothing renders unless /api/owner/status answers (server/ownerTools.ts). Two trackers worked
- * out from his journals on request: body counts predicted against the discovery scan, and planets' materials by the
- * boxel's metallicity; "Save CSVs" writes every row for the research scripts.
+ * Options › Developer › Research, in the owner's own build only: nothing renders unless /api/owner/status answers
+ * (server/ownerTools.ts). Two trackers worked out from the journals on request: body counts predicted against the
+ * discovery scan, and planets' materials by the boxel's metallicity; "Save both as CSV" writes every row for the
+ * research scripts.
  */
 import { useEffect, useState } from "react";
 import {
@@ -12,9 +12,9 @@ import {
   type BodyTrackReport,
   type MaterialsReport,
 } from "@shared/ownerTrackers";
-import type { PhotoTargetsReport } from "@shared/ownerPhotoTargets";
 import { FoldPanel } from "../ui/Fold";
 import { sendJson } from "../http";
+import { OptionGroup } from "./OptionParts";
 
 const pct = (x: number) => `${Math.round(x * 100)} %`;
 const fx = (x: number | null, d = 2) => (x == null ? "–" : x.toFixed(d));
@@ -68,7 +68,7 @@ function BodyTracker() {
     }
   };
   return (
-    <FoldPanel foldKey="owner-bodies" defaultOpen={false} className="options-meta-block" title="Body count tracker" summary={r && r.ok ? `${r.systems.toLocaleString("en-US")} systems` : "predicted vs the discovery scan"}>
+    <FoldPanel foldKey="owner-bodies" defaultOpen={false} className="options-notify-section" title="Body count tracker" summary={r && r.ok ? `${r.systems.toLocaleString("en-US")} systems` : "predicted vs the discovery scan"}>
       <p className="dim">
         Every procedural system in your journals with a discovery scan: its body count as each step predicts it, against the honk. Miss = mean bodies off a system,
         (bias: + predicted too many). Each column adds one thing to the one before.
@@ -141,7 +141,7 @@ function MaterialsTracker() {
     }
   };
   return (
-    <FoldPanel foldKey="owner-materials" defaultOpen={false} className="options-meta-block" title="Materials by metallicity" summary={r && r.ok ? `${r.bodies.toLocaleString("en-US")} planets` : "composition, helium, surface materials"}>
+    <FoldPanel foldKey="owner-materials" defaultOpen={false} className="options-notify-section" title="Materials by metallicity" summary={r && r.ok ? `${r.bodies.toLocaleString("en-US")} planets` : "composition, helium, surface materials"}>
       <p className="dim">
         Every planet you scanned in a procedural system, by its boxel's metallicity and its class: mean ice / rock / metal, gas giant helium, and the landables'
         surface materials (mean %, the most common first).
@@ -194,123 +194,15 @@ function MaterialsTracker() {
   );
 }
 
-const shortClass = (c: string) => c.replace(/^Sudarsky class (\w+) gas giant$/i, "Class $1").replace(/ gas giant$/i, "");
-
-/** Gas giants worth a System map photo in the boxel he is in (owner 2026-12-05: "build the photo list"). */
-function PhotoTargets() {
-  const [r, setR] = useState<PhotoTargetsReport | { ok: false; error: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const run = async () => {
-    setBusy(true);
-    try {
-      const res = await fetch("/api/owner/photo-targets");
-      setR(res.ok ? ((await res.json()) as PhotoTargetsReport) : { ok: false, error: `HTTP ${res.status}` });
-    } catch (e) {
-      setR({ ok: false, error: String(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-  // Once shown, it follows him: again every 30 s (a jump, a new scan).
-  useEffect(() => {
-    if (!r) return;
-    const t = window.setInterval(() => void run(), 30_000);
-    return () => window.clearInterval(t);
-  }, [r != null]); // eslint-disable-line react-hooks/exhaustive-deps
-  const summary = r && r.ok ? `${r.rows.length} worth a photo${r.boxel ? ` in ${r.boxel}` : ""}` : "System map shots that close open questions";
-  return (
-    <FoldPanel foldKey="owner-photos" defaultOpen={false} className="options-meta-block" title="Gas giants worth a photo" summary={summary}>
-      <p className="dim">
-        The gas giants you scanned in the boxel you are in whose class and temperature fall where the looks are not known yet: a class nobody has shot (★), or a
-        temperature near an edge between two looks. A boxel with low helium (under 26.5 %) tests whether the edges move. The journal does not say which body a
-        screenshot shows, so the last column counts your shots in that system.
-      </p>
-      <button type="button" className="btn secondary ui-btn ui-btn--secondary ui-btn--sm" disabled={busy} onClick={() => void run()}>
-        {busy ? "Looking…" : r ? "Look again" : "Show the list"}
-      </button>
-      {r && !r.ok ? <p className="dim">{r.error}</p> : null}
-      {r && r.ok ? (
-        <>
-          <p className="dim">
-            {r.system ?? "No system"}
-            {r.boxel ? ` · boxel ${r.boxel}` : " · not a procedural system: this system only"} · {r.gasGiants} gas giant{r.gasGiants === 1 ? "" : "s"} scanned
-            {r.boxelHelium != null ? ` · helium ${r.boxelHelium.toFixed(2)} %${r.lowHelium ? " (low: every edge shot here counts double)" : ""}` : ""}
-          </p>
-          {r.rows.length ? (
-            <table className="owner-table">
-              <thead>
-                <tr>
-                  <th>Body</th>
-                  <th>Class</th>
-                  <th>K</th>
-                  <th>He %</th>
-                  <th>ls</th>
-                  <th>Why</th>
-                  <th title="Screenshots you took in that system">Shots</th>
-                </tr>
-              </thead>
-              <tbody>
-                {r.rows.map((x) => (
-                  <tr key={x.body} className={x.here ? "owner-here" : undefined}>
-                    <th scope="row" title={x.system}>
-                      {x.priority === 1 ? "★ " : x.priority === 3 ? "🎲 " : ""}
-                      {x.body}
-                    </th>
-                    <td>{shortClass(x.cls)}</td>
-                    <td>{x.tempK ?? "–"}</td>
-                    <td>{x.heliumPct != null ? x.heliumPct.toFixed(1) : "–"}</td>
-                    <td>{x.distLs != null ? x.distLs.toLocaleString("en-US") : "–"}</td>
-                    <td className="dim">{x.why}</td>
-                    <td>{x.shots || ""}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : (
-            <p className="dim">Nothing here falls in an open window: every gas giant you scanned in this boxel sits inside a known look.</p>
-          )}
-        </>
-      ) : null}
-    </FoldPanel>
-  );
-}
-
-/** The nudge test switch (server/ownerNudgeTest.ts): every class II gas giant a photo target, notice and banner (2026-12-06). */
-function NudgeTestSwitch({ initial }: { initial: boolean }) {
-  const [on, setOn] = useState(initial);
-  const [err, setErr] = useState<string | null>(null);
-  const flip = async (v: boolean) => {
-    setErr(null);
-    try {
-      const j = (await (await sendJson("/api/owner/nudge-test", { on: v })).json()) as { ok: boolean; on?: boolean; error?: string };
-      if (j.ok) setOn(j.on === true);
-      else setErr(j.error ?? "Not saved");
-    } catch (e) {
-      setErr(String(e));
-    }
-  };
-  return (
-    <p className="options-oneline">
-      <label title="Every class II is always nudged: its cloud ladder starts from a hidden 250-280 K draw. Photos of many, best under one star type, may show the draw under or over 270 K">
-        <input type="checkbox" checked={on} onChange={(e) => void flip(e.target.checked)} /> Nudge test: every class II gas giant is a photo
-        target (the other nudge ranges have enough shots; notice + main screen)
-      </label>
-      {err ? <span className="dim"> · {err}</span> : null}
-    </p>
-  );
-}
-
 export function OwnerToolsPanel() {
   const [on, setOn] = useState(false);
-  const [nudge, setNudge] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     void fetch("/api/owner/status")
       .then((r) => (r.ok ? r.json() : null))
-      .then((j: { on?: boolean; nudgeTest?: boolean } | null) => {
+      .then((j: { on?: boolean } | null) => {
         if (!live) return;
-        setNudge(j?.nudgeTest === true);
         setOn(j?.on === true);
       })
       .catch(() => undefined);
@@ -320,12 +212,7 @@ export function OwnerToolsPanel() {
   }, []);
   if (!on) return null;
   return (
-    <>
-      <h4 className="options-group-head" title="Research tools in your own exe only: they never ship to others">
-        Research (your exe only)
-      </h4>
-      <NudgeTestSwitch initial={nudge} />
-      <PhotoTargets />
+    <OptionGroup title="Research" help={<p>Two trackers worked out from your journals when you ask. In your own exe only: they never ship to others.</p>}>
       <BodyTracker />
       <MaterialsTracker />
       <p className="options-oneline">
@@ -343,6 +230,6 @@ export function OwnerToolsPanel() {
         </button>
         {saved ? <span className="dim owner-saved">{saved}</span> : null}
       </p>
-    </>
+    </OptionGroup>
   );
 }

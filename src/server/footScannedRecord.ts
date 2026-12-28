@@ -36,7 +36,6 @@ import {
 } from "./matchSpecies.js";
 import { filterByGenusHints } from "./genusMatchUtils.js";
 import { resolveSpeciesPhoto } from "./speciesPhotos.js";
-import { isBacteriumSpeciesEntry } from "../shared/speciesBacterium.js";
 import { lookupPrice } from "./priceList.js";
 import { REL_TOLERANCE, buildFootScanMatchPayload } from "./footScanCompare.js";
 import { sampleGenusEvidence } from "../shared/genusEvidence.js";
@@ -57,10 +56,6 @@ import {
   speciesMatchesOrganicLabels,
 } from "./footScannedProfile.js";
 
-/**
- * Persist one confirmed exobiology species from `ScanOrganic` (`Analyse` and/or `Sample`) plus planet stats.
- * Runs for **all** merged journal systems when a detailed `Scan` row exists for that body key.
- */
 /**
  * The smallest `SystemAddress` the game could plausibly issue.
  *
@@ -83,21 +78,39 @@ function isPlausibleSystemAddress(address: number): boolean {
   return Number.isFinite(address) && address >= MIN_SYSTEM_ADDRESS;
 }
 
-export function recordFootScanned(
-  projectRoot: string,
-  meta: {
-    systemAddress: number;
-    bodyId: number;
-    bodyName: string;
-    starSystem: string;
-    scan: PlanetScan;
-    lock: OrganicGenusLock;
-    ts: string;
-    includeBacterium: boolean;
-    /** When set, foot-catalog probable species uses same DSS slack as live matching. */
-    confirmationSource: FootCatalogConfirmation;
-  },
-): void {
+/** One plant scanned on foot, with its planet as it was known then. */
+export interface FootScan {
+  systemAddress: number;
+  bodyId: number;
+  bodyName: string;
+  starSystem: string;
+  scan: PlanetScan;
+  lock: OrganicGenusLock;
+  ts: string;
+  /** When set, foot-catalog probable species uses same DSS slack as live matching. */
+  confirmationSource: FootCatalogConfirmation;
+}
+
+let handedOver: FootScan[] | null = null;
+
+/**
+ * From now on this thread records no scan but puts it in the list returned: the catalog is the running app's, which
+ * records them when the history read anew comes in (journalRebuildWorker.ts).
+ */
+export function handOverFootScans(): FootScan[] {
+  return (handedOver = []);
+}
+
+/**
+ * Persist one confirmed exobiology species from `ScanOrganic` (`Analyse` and/or `Sample`) plus planet stats.
+ * Runs for **all** merged journal systems when a detailed `Scan` row exists for that body key.
+ */
+export function recordFootScanned(projectRoot: string, meta: FootScan): void {
+  if (handedOver) {
+    // A copy: the store goes on changing the scan and the lock.
+    handedOver.push(structuredClone(meta));
+    return;
+  }
   const lock = meta.lock;
   const scan: PlanetScan = {
     ...meta.scan,
@@ -138,9 +151,7 @@ export function recordFootScanned(
   };
   if (!genusHint.Genus_Localised.trim()) return;
 
-  const probableRun = matchDatabaseToScan(db, scan, sampleGenusEvidence(genusHint), null, {
-    includeBacterium: meta.includeBacterium,
-  });
+  const probableRun = matchDatabaseToScan(db, scan, sampleGenusEvidence(genusHint), null);
   const probable = shownSpeciesMatches(probableRun.matches);
   const topProb = probable.find((m) => !m.approximateMatch) ?? probable[0] ?? probableRun.matches[0] ?? null;
   const dbProbableSpeciesId = topProb ? topProb.entry.id : null;
@@ -284,10 +295,6 @@ export function resolveEntryForCatalogRow(e: FootScannedEntry, db: SpeciesDataba
 }
 
 /**
- * Adds learned `SpeciesMatch` rows from `foot_scanned.json` when DSS/signals are under-satisfied vs the DB,
- * and a prior on-foot record is a **close** profile match (same `PlanetClass` + atmosphere; T/P within ±10%).
- */
-/**
  * The rows learned candidates are drawn from: this commander's own catalog, plus every find in the
  * shared-exomastery folder it does not already hold (§S — other commanders' finds count exactly like
  * your own; your own backups bring back what the journals lost). A shared row carries who reported it.
@@ -340,6 +347,10 @@ export function ownFootEntriesNewestFirst(projectRoot: string): FootScannedEntry
   return rows;
 }
 
+/**
+ * Adds learned `SpeciesMatch` rows from `foot_scanned.json` when DSS/signals are under-satisfied vs the DB,
+ * and a prior on-foot record is a **close** profile match (same `PlanetClass` + atmosphere; T/P within ±10%).
+ */
 export function augmentMatchesWithFootCatalog(
   matches: SpeciesMatch[],
   body: BodyExoState,
@@ -350,13 +361,6 @@ export function augmentMatchesWithFootCatalog(
   explorationRec: ExplorationScanRecord | null,
   journalHost?: JournalHostStarObservation | null,
   matchContext?: SpeciesMatchContext | null,
-  options?: {
-    /**
-     * The Candidate species "Bacterium" toggle. Off means off: a bacterium the catalog remembers on a
-     * body like this one is not brought back in through this door either (owner, 2026-09-12).
-     */
-    includeBacterium?: boolean;
-  },
 ): SpeciesMatch[] {
   const mode = footGenusMode(body, matches);
   if (mode.kind === "none") return matches;
@@ -413,7 +417,6 @@ export function augmentMatchesWithFootCatalog(
   for (const [speciesId, rawRows] of rowsBySpeciesId) {
     const entry = db.species.find((s) => s.id === speciesId);
     if (!entry) continue;
-    if (options?.includeBacterium === false && isBacteriumSpeciesEntry(entry)) continue;
 
     const rows = dedupeFootRowsById(rawRows).sort((a, b) => b.recordedAt.localeCompare(a.recordedAt));
     const gFold = genusFold(entry.genus);
@@ -482,7 +485,6 @@ export function augmentMatchesWithFootCatalog(
             exomasteryProfilePresent: true,
             exomasteryHabitatQuality: hq ?? null,
             exomasterySimilarityPercent: null,
-            exomasteryGenusRelativePercent: null,
             exomasteryVarietyHints: profile ? buildExomasteryVarietyHints(profile) : null,
             exomasteryExportBasename: resolveExomasteryExportBasename(projectRoot, entry),
             exomasteryDetail:

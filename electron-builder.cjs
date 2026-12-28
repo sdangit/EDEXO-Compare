@@ -57,7 +57,16 @@ const win = {
   target: [{ target: "portable", arch: ["x64"] }],
   icon: "build/icon.ico",
   // The HUD's foreground watcher (native/src/fgwatch.rs, 1.3.1; scripts/build-native.mjs builds it): Windows only.
-  extraResources: [{ from: "build/native/edexo-fgwatch.exe", to: "edexo/edexo-fgwatch.exe" }],
+  /*
+    The cockpit HUD's DLL (native/edexo-hud, plan-1.4.8 item 17): the launcher's d3d11 tab installs it into the game
+    folder (src/server/hudDllInstall.ts looks for it here, beside app.cjs). scripts/build-native.mjs builds it.
+  */
+  extraResources: [
+    { from: "build/native/edexo-fgwatch.exe", to: "edexo/edexo-fgwatch.exe" },
+    // Presses the game's screenshot key for EDEXO's "Take a screenshot" bind (plan-1.4.8 item 14).
+    { from: "build/native/edexo-sendkey.exe", to: "edexo/edexo-sendkey.exe" },
+    { from: "build/native/edexo-hud/edexo_hud.dll", to: "edexo/edexo_hud.dll" },
+  ],
 };
 
 if (usePfx) {
@@ -128,6 +137,9 @@ module.exports = {
     "electron/hudWindows.cjs",
     "electron/hudGeometry.cjs",
     "electron/hudWindowOptions.cjs",
+    "electron/hudCockpit.cjs",
+    // Loaded into the cockpit's pages by hudCockpit.cjs, not required: list it by hand.
+    "electron/cockpitPreload.cjs",
     "electron/aimWindow.cjs",
     "electron/hudHost.cjs",
     "electron/tray.cjs",
@@ -137,6 +149,7 @@ module.exports = {
     "electron/foregroundHost.cjs",
     "electron/windowGuards.cjs",
     "electron/keybinds.cjs",
+    "electron/screenshots.cjs",
     "electron/tabWindows.cjs",
     // The EDEXO browser (plan 9).
     "electron/browserTabs.cjs",
@@ -163,6 +176,8 @@ module.exports = {
     { from: "build/app.cjs", to: "edexo/app.cjs" },
     // The candidate search's worker thread (finderWorkerClient.ts looks for it beside app.cjs).
     { from: "build/finder-worker.cjs", to: "edexo/finder-worker.cjs" },
+    // The journals read again beside the running app after an update (journalRebuild.ts looks for it there too).
+    { from: "build/journal-rebuild.cjs", to: "edexo/journal-rebuild.cjs" },
     // The EDEXO browser's blocking engine (plan 9.1): outside the asar, a worker thread loads it.
     { from: "build/browser-adblock.cjs", to: "edexo/browser-adblock.cjs" },
     { from: "dist/eb-staging/web", to: "web" },
@@ -201,7 +216,7 @@ module.exports = {
   */
   electronLanguages: ["en-US"],
   /*
-    Linux (owner, 2026-09-28; docs/linux-plan-28092026.md Phase B): an AppImage, built in WSL by
+    Linux (owner, 2026-09-28; linux-plan-28092026 Phase B): an AppImage, built in WSL by
     scripts/dist-linux-appimage.mjs. `executableName` lower-case, as Linux expects; main.cjs runs it
     under XWayland so the HUD stack can be placed and kept on top.
   */

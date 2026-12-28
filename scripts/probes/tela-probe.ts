@@ -27,8 +27,8 @@
  *
  * Nothing is changed here. The condition rows are data and the owner decides data.
  *
- *   npx tsx scripts/probes/tela-probe.ts
- *   npx tsx scripts/probes/tela-probe.ts --species "Bacterium cerbrus"   # the same report for another
+ *   node scripts/in-electron.mjs scripts/probes/tela-probe.ts
+ *   node scripts/in-electron.mjs scripts/probes/tela-probe.ts --species "Bacterium cerbrus"   # the same report for another
  */
 import path from "node:path";
 import { readFileSync, existsSync } from "node:fs";
@@ -151,7 +151,6 @@ for (const b of bodies) {
     whether to fly there. Genus hints arrive with the DSS, after the trip is paid for.
   */
   const matches = matchDatabaseToScan(db, b.scan, null, null, {
-    includeBacterium: true,
     matchContext: ctx,
     biologicalSignals: b.biologicalSignals,
   }).matches.filter((m) => !m.unlikely);
@@ -226,7 +225,6 @@ for (const b of bodies) {
       hinted list the panel would floor.
     */
     const hintedMatches = matchDatabaseToScan(db, b.scan, ownGenusEvidence(b), null, {
-      includeBacterium: true,
       matchContext: ctx,
       biologicalSignals: b.biologicalSignals,
     }).matches.filter((m) => !m.unlikely);
@@ -260,7 +258,6 @@ for (const b of bodies) {
   let hintedAfterFloor: typeof matches = [];
   if (b.genusHints?.length) {
     hinted = matchDatabaseToScan(db, b.scan, ownGenusEvidence(b), null, {
-      includeBacterium: true,
       matchContext: ctx,
       biologicalSignals: b.biologicalSignals,
     }).matches.filter((m) => !m.unlikely);

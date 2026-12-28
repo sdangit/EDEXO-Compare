@@ -1,3 +1,6 @@
+import type { ExoFilter } from "../exoFilter.js";
+import type { LanLink } from "../lanLinks.js";
+import type { ExoBodyLineDTO } from "../exoBodyLine.js";
 import type { NspOutlookDTO } from "../nspOutlook.js";
 import type { ShipDamageState } from "../shipDamage.js";
 import type { StarPredictionMode } from "../starPredictions.js";
@@ -14,7 +17,7 @@ import type {
   SharedExomasteryDTO,
 } from "./app.js";
 import type { BodyComputed, OrganicPendingLineItem } from "./body.js";
-import type { FootScannedEntry } from "./footCatalog.js";
+import type { OwnFindEntry } from "./footCatalog.js";
 import type {
   DScanBodiesDTO,
   ExoMinimapDTO,
@@ -45,6 +48,8 @@ export interface AppSnapshot {
   journalPath: string | null;
   /** How many Journal.*.log files were merged (oldest → newest) */
   journalFileCount: number;
+  /** An update opened with the last version's figures; every log is being read again beside the app (journalRebuild.ts). */
+  journalRebuilding?: boolean;
   journalDir: string;
   /** False if the configured journal folder is missing or not a directory. */
   journalDirConfiguredOk: boolean;
@@ -65,7 +70,7 @@ export interface AppSnapshot {
   mode: "server" | "client";
   bindHost: string;
   port: number;
-  lanUrls: string[];
+  lanLinks: LanLink[];
   /** Journal `LoadGame.Commander`; null until a LoadGame line is merged. */
   commanderName: string | null;
   /** Whose data this is and who the game is playing (per-commander profiles, 1.3.1); absent from older servers. */
@@ -76,10 +81,8 @@ export interface AppSnapshot {
    * Which of the galaxy's 42 named regions the focused system sits in.
    *
    * Region is one of the strongest signals in exobiology — several species simply do not occur
-   * outside particular regions — and the app already shipped a 2 048-row region map that nothing
-   * read. It was reachable only by opening the galaxy map, which is the one place a commander does
-   * not need to be told where they are. Now it rides on every snapshot, so the header can say it and
-   * the matcher can eventually use it.
+   * outside particular regions — so it rides on every snapshot: the header says it and the matcher
+   * weighs it.
    *
    * Follows the *viewed* system, not the commander: browsing a system 5 kly away should name that
    * system's region, not the one under the ship. Null when the system has no recorded `StarPos`, or
@@ -134,8 +137,8 @@ export interface AppSnapshot {
   organicPendingLines: OrganicPendingLineItem[];
   /** When true, journal has `FSSAllBodiesFound` for the current system and no bodies match bio/hints/organics yet. */
   fssAllBodiesFoundNoBio: boolean;
-  /** When true, Bacterium genus is included in planet↔species matching. */
-  includeBacteriumInSearch: boolean;
+  /** The exobiology filter: what the body tabs, the candidate list, the HUD and the map leave out (shared/exoFilter.ts). */
+  exoFilter: ExoFilter;
   /**
    * The launcher's HUD settings, mirrored on the server so a phone (its own browser, its own
    * localStorage) renders the HUD in the same colours and order (owner, 2026-09-13, task 13).
@@ -146,13 +149,6 @@ export interface AppSnapshot {
   /** Tonight's play, from live journal lines since the app started (NEXT-TASKS 11). App channel only. */
   sessionLog: SessionLogDTO | null;
   /**
-   * EDSM auto-fetch on jump (§50): the toggle, plus enough about the stored credentials for the
-   * Options panel to tell the commander what state they are in.
-   *
-   * `keyHint` is the key's last four characters and nothing else — enough to recognise, useless to
-   * anyone who reads it. The key itself never leaves the server.
-   */
-  /**
    * Sending discoveries to Canonn Research.
    *
    * `sent` / `failed` are this session's tally, so the option can say what it has actually done
@@ -162,14 +158,13 @@ export interface AppSnapshot {
   /** Sending live events to EDDN. `sent` / `failed` are this session's tally. See `eddnUpload.ts`. */
   eddnUpload: { enabled: boolean; sent: number; failed: number };
   /**
-   * Sending the same live events to EDEXO-API (no CMDR name). `pending`: waiting for the service. `comingSoon`: the
-   * service can't be used now; the switch is shown greyed out and `enabled` is false. `live`: the service is released
-   * (so `comingSoon` means "not answering right now", asked again every 2 minutes), not "not online yet".
+   * Sending the same live events to EDEXO-API (no CMDR name). `pending`: waiting for the service. `down`: the
+   * service is not answering right now (asked again every 2 minutes); the switch is shown greyed out and `enabled` is
+   * false.
    */
   edexoApiUpload: {
     enabled: boolean;
-    comingSoon: boolean;
-    live?: boolean;
+    down: boolean;
     /** The stored switch, whatever the service's state (events wait while it is not answering). */
     switchOn?: boolean;
     sent: number;
@@ -178,20 +173,28 @@ export interface AppSnapshot {
   };
   /**
    * Where look-ups go now (owner 2026-12-10, lookupPolicy.ts): `primary` EDEXO-API while it is online, else Spansh;
-   * `backup` the Options switch (Spansh and EDSM behind EDEXO-API); `local` the owner's own service on this PC answers.
+   * `local` the owner's own service on this PC answers.
    * Optional: older test snapshots leave it out (read as Spansh).
    */
   lookups?: {
     primary: "edexo-api" | "spansh";
-    backup: boolean;
     local: boolean;
     /** Options' choice of three (review 2026-12-11 §1.5). */
     mode?: "api-then-others" | "api-only" | "others-only";
+    /** EDSM's own Receive box; missing reads as on. */
+    edsm?: boolean;
     /** How whole the service says each front is (whole, basic, thin, off), while it is online. */
     fronts?: Record<string, "whole" | "basic" | "thin" | "off">;
   };
   /** Ask once whether to share discoveries (neither EDDN nor EDEXO-API on, never answered). */
   contributePromptDue: boolean;
+  /**
+   * EDSM auto-fetch on jump (§50): the toggle, plus enough about the stored credentials for the
+   * Options panel to tell the commander what state they are in.
+   *
+   * `keyHint` is the key's last four characters and nothing else — enough to recognise, useless to
+   * anyone who reads it. The key itself never leaves the server.
+   */
   edsmAutoFetch: {
     enabled: boolean;
     commanderName: string | null;
@@ -221,17 +224,11 @@ export interface AppSnapshot {
       finishedAt: string | null;
     } | null;
     ledger: {
-      filesTracked: number;
       eventsAccepted: number;
-      eventsRejected: number;
       lastRunAt: string | null;
       lastError: string | null;
     };
   };
-  /**
-   * DSS fallback: extra slack (0–50%) on physical gates — temperature estimator band, codex pressure, codex gravity.
-   * 0 = strict codex matching for those fallbacks. See Options.
-   */
   /**
    * When true, “Data value” adds approximate UC exploration data (FSS/DSS) from merged journal scans.
    * Not first-discoverer bonuses; see Options.
@@ -275,8 +272,6 @@ export interface AppSnapshot {
   explorationDssScanCount: number;
   /** Sum of full mapped (DSS) estimates for those bodies. */
   explorationDssValueCredits: number;
-  /** @deprecated Use explorationDssScanCount — kept for older clients. */
-  dssMappedPlanetaryBodyCount: number;
 
   /**
    * High-value exploration targets in the focused system (from merged `Scan`):
@@ -341,8 +336,6 @@ export interface AppSnapshot {
    */
   liveShipFuelRange: LiveShipFuelRangeDTO | null;
 
-  /** User pref / launcher: HUD + Status.json polling for on-foot distance. */
-  footTravelOdometerEnabled: boolean;
   /**
    * What the panel snapshots stamp beside the EDEXO branding (owner, 2026-09-26). All off by
    * default; the EDEXO stamp itself has no option.
@@ -350,16 +343,12 @@ export interface AppSnapshot {
   photoStamp: PhotoStampPrefs;
   /** The header System card's chips, his order, two rows (shared/systemCardChips.ts, plan-1.4.6 §91). */
   systemCardChips?: SystemCardChipsPrefs;
-  /** True when the odometer is accumulating for the active `organic_sample_session` body (survives Embark). */
-  footTravelOdometerTracking: boolean;
-  /** Metres walked while tracking (great-circle on `PlanetRadius`); persisted in `data/organic_sample_session.json`. */
-  footTravelDistanceMeters: number;
 
   /**
-   * Completed on-foot analyses (`ScanOrganic` Analyse) persisted in `data/foot_scanned.json`, newest first. Not on the
+   * Every species found on a body, on foot or with the composition scanner, newest first (server/ownFinds.ts). Not on the
    * sockets of Compare and Colonize (server/wsChannels.ts APP_LAZY): fetched when shown, `lazyVersions` says when.
    */
-  footScannedEntries: FootScannedEntry[];
+  footScannedEntries: OwnFindEntry[];
   /** Added by the app and shell channels in place of the lists they leave out (server/wsChannels.ts APP_LAZY). */
   lazyVersions?: LazyFieldVersions;
   /**
@@ -380,12 +369,16 @@ export interface AppSnapshot {
    * The server clears the pending value after a single snapshot build.
    */
   uiAutoSelectBodyKey: string | null;
+  /** He asked for that body himself (targeted it, a notice's Show): opened even when his filter leaves it out. */
+  uiAutoSelectByHand?: boolean;
 
   /**
    * Web UI body tab focus (`systemAddress:bodyId`), mirrored from the client for HUD overlays.
    * May be null until the user opens the app or changes tabs.
    */
   uiSelectedBodyKey: string | null;
+  /** The body tabs in the app's order (POST /api/ui/body-order), for the HUD's body line. */
+  uiBodyOrder?: string[];
 
   /**
    * Resolved focus for the Exo-Candidates overlay: same body as foot-distance tracking when that session is
@@ -405,6 +398,10 @@ export interface AppSnapshot {
    * already be showing the next one's candidates. Null when nothing is targeted.
    */
   statusDestination?: { systemAddress: number; bodyId: number; name: string } | null;
+  /** False: he picked another body after targeting that one, so the HUD follows the pick. */
+  targetLeads?: boolean;
+  /** HUD channel only: the exobiology bodies of the system in one line (shared/exoBodyLine.ts). */
+  exoBodyLine?: ExoBodyLineDTO;
   /**
    * The Scan route's distance reader should read now (plan 1.3.8; owner 2026-11-05: only on triggers): the Scan route
    * tab showing, the ship in supercruise, a body of the current system targeted. The screen marker's page starts and
@@ -412,15 +409,19 @@ export interface AppSnapshot {
    */
   hudReadDistance?: boolean;
 
+  /** The boxel system last copied to the clipboard (boxel run / keys), and whether a run is on. */
+  boxelCopied?: { name: string; at: string; run: boolean; source?: "boxel" | "neutron" } | null;
+  /** Changes when the Boxels screen should read its lists again (a route, a target, a run, a copy). */
+  boxelsRevision?: number;
+  /** The owner's own build (server/ownerTools.ts): its developer tools can be switched on. A public build never sends it. */
+  ownerTools?: true;
+  /** With `ownerTools`: Options → Developer → Photo mode (off by default). */
+  photoMode?: boolean;
   /**
    * The last hyperspace jump target from `StartJump` (JumpType Hyperspace), for the HUD's next-jump
    * card: system name and the arrival star class, which decides whether the ship can scoop there.
    * `arrived` flips on the matching `FSDJump`. Null until the first jump this session.
    */
-  /** The boxel system last copied to the clipboard (boxel run / keys), and whether a run is on. */
-  boxelCopied?: { name: string; at: string; run: boolean; source?: "boxel" | "neutron" } | null;
-  /** Changes when the Boxels screen should read its lists again (a route, a target, a run, a copy). */
-  boxelsRevision?: number;
   jumpTarget?: {
     starSystem: string;
     systemAddress: number;
@@ -428,6 +429,8 @@ export interface AppSnapshot {
     /** ISO timestamp of the journal line that named it ("" for a NavRoute hop). */
     at: string;
     arrived: boolean;
+    /** Arrived at the plotted route's last stop, and nothing further is targeted or plotted. */
+    destination?: boolean;
     source: JumpTargetSource;
     /**
      * Would the commander probably be the first here? `null` while the lookup has not answered.

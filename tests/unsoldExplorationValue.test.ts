@@ -17,8 +17,8 @@ import {
 } from "../src/server/explorationDataEstimate.js";
 import type { JournalLine } from "../src/shared/types.js";
 
-const SYS = 6914570015099;
-const SYSNAME = "Eorgh Prou KN-A d14-201";
+const SYS = 38697563000099;
+const SYSNAME = "Dehau CG-V d3-1126";
 const j = (o: Record<string, unknown>) => o as unknown as JournalLine;
 
 const star = (ts: string, scanType = "AutoScan") =>
@@ -144,7 +144,7 @@ describe("unsold exploration value", () => {
     s.apply(star("2026-09-25T10:00:00Z"));
     s.apply(sell("2026-09-25T11:00:00Z"));
     const t = new GameStateStore();
-    t.hydrateJournalMergePayload(JSON.parse(JSON.stringify(s.serializeJournalMergePayload())));
+    t.hydrateJournalMergePayload(structuredClone(s.serializeJournalMergePayload()));
     t.apply(star("2026-09-26T09:00:00Z"));
     expect(both(t).pill).toBe(0);
   });

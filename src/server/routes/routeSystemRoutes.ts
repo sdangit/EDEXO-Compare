@@ -5,12 +5,15 @@
 import type express from "express";
 import { createRouteSystemValues } from "../routeSystemValues.js";
 import { journalScanRoute, journalSystemValues, spanshScanRoute } from "../scanRouteView.js";
+import { scanRouteBodyDetail } from "../scanRouteBody.js";
 import { explorationRecordsForSystem } from "../systemMap.js";
 import type { HttpServerOptions } from "../httpServerTypes.js";
 import { markScanRouteViewed, scanRouteShip } from "../shipInSystem.js";
 import { createNetlogPosition } from "../netlogPosition.js";
 import type { RouteSystemValuesDTO } from "../../shared/dto/routeSystem.js";
+import { skipsFor } from "../../shared/scanRoute.js";
 import { errorText } from "../errorText.js";
+import { scanDoneHere, scanWorkModel } from "../scanPace.js";
 
 /** Systems per batch request (POST /api/route/system-values). */
 const BATCH_MAX = 200;
@@ -106,8 +109,28 @@ export function registerRouteSystemRoutes(app: express.Express, opts: HttpServer
   });
 
   /**
-   * `/api/scan-route?addr=<id64>&name=<system>&min=<cr>` — the scan view of a system (plan 1.3.3 R-4): the current
-   * system without `addr`. From the journals when they have it, else Spansh (waits for the fetch).
+   * `/api/scan-route/body?addr=<id64>&name=<system>&body=<id>` — what the System map says of one body, for the side
+   * panel of the view below: `{ detail }`, null when nothing is known of it.
+   */
+  app.get("/api/scan-route/body", async (req, res) => {
+    const store = opts.getJournalStore?.() ?? null;
+    if (!store) return void res.status(503).json({ error: "The journals are not loaded yet." });
+    const addr = Number(req.query.addr);
+    const body = req.query.body != null && req.query.body !== "" ? Number(req.query.body) : NaN;
+    if (!Number.isSafeInteger(addr) || addr <= 0) return void res.status(400).json({ error: "addr: a system address" });
+    if (!Number.isSafeInteger(body)) return void res.status(400).json({ error: "body: a body id" });
+    try {
+      const sys = await values.system(addr, String(req.query.name ?? "").slice(0, 80)).catch(() => null);
+      res.json({ detail: scanRouteBodyDetail(store, addr, body, sys && "records" in sys ? sys : null) });
+    } catch (e) {
+      res.status(500).json({ error: errorText(e) });
+    }
+  });
+
+  /**
+   * `/api/scan-route?addr=<id64>&name=<system>&min=<cr>&skip=<id64>:<body ids>` — the scan view of a system: the current
+   * system without `addr`; `skip` leaves those bodies out of the route (shared/scanRoute.ts skipsFor). From the
+   * journals when they have it, else Spansh (waits for the fetch).
    */
   app.get("/api/scan-route", async (req, res) => {
     const store = opts.getJournalStore?.() ?? null;
@@ -117,7 +140,11 @@ export function registerRouteSystemRoutes(app: express.Express, opts: HttpServer
     if (addr == null || !Number.isSafeInteger(addr) || addr <= 0) return void res.status(400).json({ error: "addr: a system address" });
     const name = String(req.query.name ?? (asked == null ? (store.currentSystem ?? "") : "")).slice(0, 80);
     const min = Math.max(0, Number(req.query.min) || 0);
-    const settings = { minDssCr: min, bioMinCr: Math.max(0, Number(req.query.bioMin) || 0), codexOn: req.query.codex === "1" };
+    // The minutes: his work times from his journals (scanPace.ts), and what he did here since arriving (his pace).
+    const dir = opts.getJournalDir?.() ?? "";
+    const work = scanWorkModel(dir);
+    const done = addr === store.currentSystemAddress ? await scanDoneHere(dir, addr).catch(() => []) : undefined;
+    const settings = { minDssCr: min, bioMinCr: Math.max(0, Number(req.query.bioMin) || 0), codexOn: req.query.codex === "1", skip: skipsFor(addr, req.query.skip), work, done, giantColours: opts.giantColours };
     const now = Date.now();
     // The ship's body in the current system: the journal's, or the netlog's last near one when newer.
     const hereId = addr === store.currentSystemAddress ? scanRouteShip(store, netlog).atId : null;

@@ -1,16 +1,16 @@
 /**
  * What a scanned or predicted arrival star says beside its class (split out of shared/stellarClass.ts,
- * docs/plan-1.4.5.md §3): the mass code a "not scoopable" mark, whether a scanned star can be scooped, the scan as the
+ * plan-1.4.5 §3): the mass code a "not scoopable" mark, whether a scanned star can be scooped, the scan as the
  * predictor reads it, and the boxel's temperature factor read off his scans.
  */
 import { type MassCode } from "./boxelAdvice.js";
-import { systemRolls } from "./stellarPlacement.js";
-import { FACTOR_MAX, FACTOR_MIN, MAIN_SEQUENCE, STAR_CLASS_SHARE, starDice } from "./stellarClass.js";
+import { boxelFrame, systemRolls } from "./stellarPlacement.js";
+import { E_HEAVY_YOUNG_FROM, FACTOR_MAX, FACTOR_MIN, MAIN_SEQUENCE, starDice, windowKindAt } from "./stellarClass.js";
 
 /**
  * Mass code a's arrival star is a brown dwarf (L, T, Y) or a T Tauri star, and an M dwarf for only about one system
  * in twenty: none of them scoopable but the M. Which class it is the address does not tell: the boxel has a mass
- * budget, spent in system order, that cuts the birth mass of its later systems (docs/boxel-star-placement-23112026.md
+ * budget, spent in system order, that cuts the birth mass of its later systems (boxel-star-placement-23112026
  * §3n "W found"). But a star born under 41/256 solar masses is never cut to an M one, so the mark below says "not
  * scoopable" (owner, 2026-11-29: "only the not scoopable mark"). The shares: the lower of Spansh's 3.3 million mass
  * code a main stars and the EDDN year's 499,000 arrival stars (docs/perf/ggg-study-23112026/forge_bd14.py). Born
@@ -33,6 +33,12 @@ export function notScoopableShare(code: MassCode, address: bigint): number | nul
   return mass < NO_SCOOP_BELOW ? NO_SCOOP_SHARE.sure : mass < NO_SCOOP_LIKELY_BELOW ? NO_SCOOP_SHARE.likely : null;
 }
 
+/** Whether the boxel of the system at `address` lies past 1,024 ly from the galaxy's plane. */
+function highBoxel(address: bigint): boolean {
+  const f = boxelFrame(address);
+  return f != null && windowKindAt(f.origin[1] + f.cubeLy / 2) === "wide";
+}
+
 /** Whether a journal StarType can be scooped: O, B, A, F, G, K and M, their giants and super giants included. */
 export const scoopableStarType = (starType: string): boolean => /^[OBAFGKM](_|$)/.test(starType);
 
@@ -44,6 +50,9 @@ export interface ArrivalStarScan {
   /** The system's age, My, when the scan gave one. */
   age?: number;
 }
+
+/** The mass codes whose stars' class the boxel's factor sharpens; e's is as right without it. */
+export const SHARPENED_CODES: readonly MassCode[] = ["b", "c", "d"];
 
 /**
  * What a scanned arrival star says about its boxel's temperature factor: its real temperature over the predicted
@@ -59,12 +68,17 @@ export function temperatureWitness(
   /** Any code the temperature rule covers (the boxel's metallicity, b to e), not only the ones whose class it sharpens. */
   forMetal = false,
 ): { ratio: number; calm: boolean } | null {
-  if (!forMetal && STAR_CLASS_SHARE[code]?.sharpened == null) return null;
+  if (!forMetal && !SHARPENED_CODES.includes(code)) return null;
   if (!(MAIN_SEQUENCE as readonly string[]).includes(scan.starType)) return null;
-  const dice = starDice(address, code, after);
+  const dice = starDice(address, code, after, scan.age);
   if (!dice || Math.round(scan.stellarMass * 256) !== dice.birthMass) return null;
-  const ratio = scan.temperature / dice.temperature;
-  return ratio >= FACTOR_MIN && ratio <= FACTOR_MAX ? { ratio, calm: dice.calm } : null;
+  const ratios = [scan.temperature / dice.temperature];
+  // Which roll a heavy young mass code e star reads goes by its boxel being a living one, which height alone tells only
+  // near the galaxy's plane (stellarLiving.ts). Past that both are tried, and the star counts where only one fits.
+  if (code === "e" && !dice.calm && dice.birthMass >= E_HEAVY_YOUNG_FROM && highBoxel(address))
+    ratios.push(scan.temperature / starDice(address, code, after, scan.age, true)!.temperature);
+  const fits = ratios.filter((ratio) => ratio >= FACTOR_MIN && ratio <= FACTOR_MAX);
+  return fits.length === 1 ? { ratio: fits[0]!, calm: dice.calm } : null;
 }
 
 /**

@@ -11,6 +11,7 @@ import { act } from "react";
 import { boxelColumns } from "../src/client/boxel/boxelColumns";
 import { predictedStarKeys } from "../src/client/boxel/boxelLabels";
 import type { BoxelTableRowDTO } from "../src/shared/boxel";
+import { holdsWith } from "./helpers/holds";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -29,6 +30,7 @@ afterEach(() => {
 
 const main = boxelColumns({
   byId: new Map(),
+  orders: new Map(),
   order: new Map(),
   knownMax: new Map(),
   openRow: () => undefined,
@@ -44,7 +46,7 @@ const show = (r: BoxelTableRowDTO) => {
 
 describe("the Main star column", () => {
   it("puts the scoop mark after a predicted star: green from 90 %, rings for a likely answer, purple under 10 %", () => {
-    // docs/plan-01122026-queue.md item 2: shared/scoopShare.ts gives the share, the dot tells it at a glance.
+    // plan-01122026-queue item 2: shared/scoopShare.ts gives the share, the dot tells it at a glance.
     const dot = () => host.querySelector(".boxel-scoop-dot");
     const yes = row({ predictedStar: { cls: "K", right: 0.964, alive: 0.99, scoop: 0.99 } });
     expect(show(yes)).toBe("≈ K");
@@ -74,7 +76,7 @@ describe("the Main star column", () => {
     expect(main.value(likely)).toBe("≈ F");
     const title = host.querySelector("[title]")!.getAttribute("title")!;
     expect(title).toContain("Likely from the system's address, not seen by anyone: class F if the star is still on the main sequence.");
-    expect(title).toContain("Right for about 94 % of such stars.");
+    expect(title).toContain("F is right for about 94 % of such stars.");
     expect(title).toContain("Scan one arrival star of this boxel and the rest of it gets sharper.");
     expect(show(row({ predictedStar: { cls: "K", right: 0.964, alive: 0.99 } }))).toBe("≈ K");
     expect(host.querySelector("[title]")!.getAttribute("title")).toContain("Predicted from the system's address");
@@ -104,17 +106,32 @@ describe("the Main star column", () => {
     expect(show(row({ predictedStar: { cls: "A", right: 0.79, stage: "small", aged: "near", likely: true } }))).toBe("≈ small star?");
     expect(host.querySelector("[title]")!.getAttribute("title")).toContain("The boxels round this one replace stars this heavy by small ones, as scans there show (other commanders' or yours), and such boxels come in regions. Right for about 79 % of such answers.");
     // Still itself, and known to be: no "if it is still on the main sequence".
-    expect(show(row({ predictedStar: { cls: "F", right: 0.978, alive: 0.95, aged: "dice", sharpened: true } }))).toBe("≈ F");
+    expect(show(row({ predictedStar: { cls: "F", right: 0.978, alive: 0.95, aged: "dice", sharpened: "scans" } }))).toBe("≈ F");
     const itself = host.querySelector("[title]")!.getAttribute("title")!;
-    expect(itself).toContain("not seen by anyone: class F. Right for about 98 % of such stars, sharpened by an arrival star you scanned in this boxel.");
+    expect(itself).toContain("not seen by anyone: class F. F is right for about 98 % of such stars, read with this boxel's metallicity, from an arrival star you scanned in it.");
     expect(itself).toContain("The star should still be itself: its age is on the system's own dice (right for about 95 %).");
     expect(itself).not.toContain("something else by now");
+  });
+
+  it("names the digit where it is told, and whose stars told the metallicity and the age", () => {
+    const title = () => host.querySelector("[title]")!.getAttribute("title")!;
+    expect(show(row({ predictedStar: { cls: "G", digit: 2, digitRight: 0.963, right: 0.996, alive: 0.98, aged: "base", agedBy: "ages", sharpened: "others" } }))).toBe("≈ G2");
+    expect(title()).toContain("class G2. G is right for about 99.6 % of such stars, read with this boxel's metallicity, from ");
+    expect(title()).toContain("The 2 is how hot it is within its class (0 the hottest, 9 the coolest), right for about 96 %.");
+    expect(title()).toContain("its age follows from the ages of the systems commanders scanned in this boxel");
+    expect(title()).not.toContain("you scanned");
+    // 0 is a digit too, and a likely class keeps its mark.
+    expect(show(row({ predictedStar: { cls: "F", digit: 0, digitRight: 0.91, right: 0.93, likely: true } }))).toBe("≈ F0?");
+    expect(title()).toContain("Scan one arrival star of this boxel and the rest of it gets sharper.");
+    // What the star has become names no digit of the one it was.
+    expect(show(row({ predictedStar: { cls: "A", digit: 3, digitRight: 0.95, right: 0.97, stage: "neutron", aged: "base", agedBy: "types" } }))).toBe("≈ neutron star");
+    expect(title()).toContain("its age follows from what is known of this boxel's other stars");
   });
 
   it("says when the age comes from the boxel's height, how many of its windows agree, and calls e's young stars T Tauri (§3x)", () => {
     const title = () => host.querySelector("[title]")!.getAttribute("title")!;
     // In the plane: every age a system can have there leaves the star itself.
-    expect(show(row({ predictedStar: { cls: "F", right: 0.978, alive: 0.97, aged: "height", window: "disc", sharpened: true } }))).toBe("≈ F");
+    expect(show(row({ predictedStar: { cls: "F", right: 0.978, alive: 0.97, aged: "height", window: "disc", sharpened: "scans" } }))).toBe("≈ F");
     expect(title()).toContain(
       "The star should still be itself: its age is not known, but every age a system can have under 1,000 ly from the galaxy's plane gives this answer (right for about 97 %).",
     );
@@ -206,7 +223,7 @@ describe("the Main star column", () => {
     expect(show(row({ predictedStar: { cls: "B", right: 0.997, stage: "blackHole", odds: [{ key: "H", share: 0.997 }], ageSeen: "dead" } }))).toBe(
       "≈ black hole",
     );
-    expect(title()).toContain("holds a black hole or a neutron star, so its age window is an old one");
+    expect(title()).toContain("The boxel's age window is an old one, as its known systems show: its heavy stars are dead");
   });
 
   it("names a mass code d giant's likely type and an e Herbig star's own roll", () => {
@@ -225,8 +242,16 @@ describe("the Main star column", () => {
     });
     expect(show(herbig)).toBe("≈ Herbig Ae/Be? 83 %");
     expect(title()).toContain("a Herbig Ae/Be star, a young heavy star not yet on the main sequence (its own roll picks it)");
-    expect(title()).toContain("Its own roll picks it for a young star");
+    expect(title()).toContain("It is born heavy enough for one, and it stays one while its system is under 100 million years old");
     expect(title()).not.toContain("old enough");
+    // Picked, but for most of the ages it can have it is past that: its class first, the Herbig share beside it.
+    const past = row({
+      predictedStar: { cls: "B", right: 0.99, alive: 0.62, likely: true, odds: [{ key: "B", share: 0.62 }, { key: "AeBe", share: 0.33 }] },
+    });
+    expect(show(past)).toBe("≈ B? 62 % · Herbig Ae/Be 33 %");
+    const aged = row({ predictedStar: { ...past.predictedStar!, aged: "base", chance: 0.9 } });
+    expect(show(aged)).toBe("≈ B? 62 % · Herbig Ae/Be 33 %");
+    expect(title()).toContain("What stars like it are: B 62 %, Herbig Ae/Be 33 %.");
   });
 
   it("keeps a recorded star before a prediction, and says when Spansh has no record", () => {
@@ -291,6 +316,7 @@ describe("the Main star column's sort", () => {
 describe("the Biology column", () => {
   const bio = boxelColumns({
     byId: new Map(),
+    orders: new Map(),
     order: new Map(),
     knownMax: new Map(),
     openRow: () => undefined,
@@ -302,17 +328,20 @@ describe("the Biology column", () => {
     return host.textContent ?? "";
   };
 
-  it("gives a system with nothing recorded the chance its age path holds biology (owner 2026-11-28)", () => {
-    const young = row({ bio: null, bioOdds: { chance: 0.0594, path: "young", third: "light", average: 0.0325 } });
-    expect(shown(young)).toBe("≈ 5.9 %");
-    expect(bio.value(young)).toBe(0.0594);
+  it("gives a system with nothing recorded the chance such systems hold biology", () => {
+    const young = row({ bio: null, bioOdds: { chance: 0.42, path: "young", third: "light", average: 0.32 }, holds: holdsWith(0.4, { average: { ...holdsWith(0.32).average }, star: "K", predicted: true, metal: true }) });
+    expect(shown(young)).toBe("≈ 42 %");
+    expect(bio.value(young)).toBe(0.42);
     const cell = host.querySelector("[title]")!;
     expect(cell.className).toContain("boxel-bio-likelier");
     expect(cell.getAttribute("title")).toContain(
-      "By its address it is a young system, its arrival star born among the lightest third of its mass code: 5.9 % of such systems hold a body with biology",
+      "Body with biology 42 % (32 %)",
     );
-    expect(cell.getAttribute("title")).toContain("against 3.3 % for every system of this mass code");
-    // Path A in e is less likely than the average: not marked.
+    expect(cell.getAttribute("title")).toContain("Told by its main star (a K star, predicted), the boxel's metallicity, its dice.");
+    expect(cell.getAttribute("title")).toContain("Its dice: a young system, its star born among the lightest third of its mass code.");
+    // Stratum Tectonicas is named from one system in ten on.
+    expect(shown(row({ bio: null, bioOdds: { chance: 0.42, path: "young", average: 0.32 }, holds: holdsWith(0.4, { tectonicas: 0.18 }) }))).toBe("≈ 42 % Tec 18 %");
+    // Less likely than the average: not marked.
     shown(row({ bio: null, bioOdds: { chance: 0.0215, path: "A", average: 0.0325 } }));
     expect(host.querySelector("[title]")!.className).not.toContain("boxel-bio-likelier");
   });
@@ -329,9 +358,46 @@ describe("the Biology column", () => {
   });
 });
 
+describe("the Notable column", () => {
+  const notable = boxelColumns({
+    byId: new Map(),
+    orders: new Map(),
+    order: new Map(),
+    knownMax: new Map(),
+    openRow: () => undefined,
+    patch: async () => undefined,
+    setCutAsk: () => undefined,
+  }).find((c) => c.key === "notable")!;
+  const shown = (r: BoxelTableRowDTO) => {
+    act(() => root.render(<>{notable.render(r)}</>));
+    return host.textContent ?? "";
+  };
+
+  it("gives a system nobody has scanned the chance of a valuable world, marked where it is likelier", () => {
+    const likely = row({ notables: [], bodies: null, holds: holdsWith(0.3, { valuable: 0.24, star: "F" }) });
+    expect(shown(likely)).toBe("≈ 24 %");
+    expect(notable.value(likely)).toBe(0.24);
+    const cell = host.querySelector("[title]")!;
+    expect(cell.className).toContain("boxel-bio-likelier");
+    expect(cell.getAttribute("title")).toContain("Earth-like, water or ammonia world 24 % (10 %)");
+    expect(cell.getAttribute("title")).toContain("Told by its main star (an F star), its dice.");
+    shown(row({ notables: [], bodies: null, holds: holdsWith(0.3) }));
+    expect(host.querySelector("[title]")!.className).not.toContain("boxel-bio-likelier");
+  });
+
+  it("says nothing of the kind once its bodies are known", () => {
+    expect(shown(row({ notables: [], bodies: { scanned: null, total: 9 }, holds: holdsWith(0.3) }))).toBe("—");
+    expect(shown(row({ notables: [], bodies: null }))).toBe("—");
+    // What is recorded comes first.
+    const found = row({ bodies: null, notables: [{ kind: "water", n: 2 }], holds: holdsWith(0.3) } as Partial<BoxelTableRowDTO>);
+    expect(notable.value(found)).toBe(2);
+  });
+});
+
 describe("the Distance column (owner 2026-11-30)", () => {
   const cols = boxelColumns({
     byId: new Map(),
+    orders: new Map(),
     order: new Map(),
     knownMax: new Map(),
     openRow: () => undefined,

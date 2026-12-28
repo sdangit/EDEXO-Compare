@@ -18,6 +18,9 @@ import { gunzipSync, zstdDecompressSync } from "node:zlib";
 import { decodeJournalMergeCache } from "../src/server/journalMergeCacheEncoding.js";
 import { JOURNAL_MERGE_CACHE_FORMAT } from "../src/server/gameState.js";
 import type { JournalMergeCachePayload } from "../src/server/gameState.js";
+import { PackedBodies } from "../src/server/packedBodies.js";
+import { PackedSoldScans } from "../src/server/packedSoldScans.js";
+import { SoldScanLists } from "../src/server/soldScanLists.js";
 import { resolveJournalMergeCacheRoot } from "../src/server/paths.js";
 import { buildSpeciesMatchContextFromRecords } from "../src/server/speciesMatchContext.js";
 import type { BodyExoState, ExplorationScanRecord, SpeciesMatchContext } from "../src/shared/types.js";
@@ -65,8 +68,8 @@ function ageOf(file: string): string {
  */
 /**
  * The cache file's bytes as a payload, whatever it was packed with (zstd since 1.4.4, gzip, JSON), with the sold
- * archive read back into `soldExplorationScans`: encoding 6 keeps it only as a blob (`soldScansBlob`) that the app
- * reads after the first page, and a tool that reads `soldExplorationScans` would silently see no sold rows (review R22).
+ * archive unpacked into `soldExplorationScans` and the bodies into `bodies`: the file holds both packed by system
+ * (packedBySystem.ts), and a tool that reads those two would silently see no rows.
  * Null when the encoding is not the current one.
  */
 export function decodeJournalMergeCacheFileForTool(raw: Buffer): JournalMergeCachePayload | null {
@@ -77,8 +80,20 @@ export function decodeJournalMergeCacheFileForTool(raw: Buffer): JournalMergeCac
         ? v8.deserialize(gunzipSync(raw))
         : JSON.parse(raw.toString("utf8"));
   const payload = decodeJournalMergeCache(doc);
-  if (payload?.soldScansBlob && !payload.soldExplorationScans?.length)
-    payload.soldExplorationScans = v8.deserialize(payload.soldScansBlob.blob) as NonNullable<JournalMergeCachePayload["soldExplorationScans"]>;
+  if (payload?.soldScansPacked) {
+    const sold = new PackedSoldScans();
+    sold.holdPacked(payload.soldScansPacked);
+    payload.soldExplorationScans = [...sold.entries()];
+  }
+  if (payload) {
+    const rows = new Map([...(payload.soldExplorationScans ?? []), ...payload.explorationScans]);
+    const lists = new SoldScanLists((k) => rows.get(k));
+    if (payload.bodiesPacked) {
+      const bodies = new PackedBodies(lists);
+      bodies.holdPacked(payload.bodiesPacked);
+      payload.bodies = [...bodies.entries()];
+    } else lists.restore(payload.bodies.map(([, b]) => b));
+  }
   return payload;
 }
 
@@ -90,7 +105,16 @@ export function loadJournalMergeCacheForTool(quiet = false): JournalMergeCachePa
   }
   if (!quiet) console.log(`cache  ${payloadPath}  (${ageOf(payloadPath)})`);
 
-  const payload = decodeJournalMergeCacheFileForTool(readFileSync(payloadPath));
+  let payload: JournalMergeCachePayload | null;
+  try {
+    payload = decodeJournalMergeCacheFileForTool(readFileSync(payloadPath));
+  } catch (e) {
+    // The app's Electron can write a newer V8 format than this Node reads.
+    if (process.versions.electron) throw e;
+    console.error(`Cannot read ${payloadPath} in plain Node (${(e as Error).message}).
+` + `Run it with the app's own Node: node scripts/in-electron.mjs <script>`);
+    process.exit(1);
+  }
   if (!payload) {
     console.error(
       `Cache at ${payloadPath} is not in the current encoding; delete it and let the app rebuild.`,

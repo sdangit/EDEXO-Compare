@@ -23,6 +23,8 @@ const { hudPathFrom, hudWidthFrom, hudHeightFrom } = require("./hudWindows.cjs")
  * @property {ReturnType<typeof import("./quitFlow.cjs").createQuitFlow>} quitFlow
  * @property {{ closeToTray: () => boolean, setCloseToTray: (on: boolean) => void,
  *   trayAvailability: () => { available: boolean, reason?: string } }} tray
+ * @property {{ get: () => object, set: (patch: object) => object }} [cockpit]  the cockpit HUD's settings (hudCockpit.cjs:
+ *   the launcher's Overlay > d3d11 tab)
  * @property {{ get: () => string, set: (c: import("./closeAsk.cjs").CloseAppChoice) => void }} [closeApp]  closing the app
  *   window: ask, close both or keep the launcher (closeAsk.cjs, plan-1.4.5.md §4f)
  * @property {ReturnType<typeof gpuSafe.graphicsMode>} graphics  this start's graphics mode
@@ -37,7 +39,7 @@ const { hudPathFrom, hudWidthFrom, hudHeightFrom } = require("./hudWindows.cjs")
  * @param {import("electron").NativeImage | null} iconForChild  the app's icon for the windows it opens
  */
 function registerLauncherIpc(
-  { electron, huds, aim, appWindows, keybinds, trayControl, quitFlow, tray, closeApp, graphics, gpuSafeDir, hotkey, getRuntime, getMainWindow },
+  { electron, huds, aim, appWindows, keybinds, trayControl, quitFlow, tray, closeApp, cockpit, graphics, gpuSafeDir, hotkey, getRuntime, getMainWindow },
   iconForChild,
 ) {
   const { app, dialog, ipcMain, BrowserWindow } = electron;
@@ -53,15 +55,10 @@ function registerLauncherIpc(
     return !!win && !win.isDestroyed() && evt.sender === win.webContents;
   };
 
-  ipcMain.handle("edexo:foot-overlay-state", () => ({
-    opened: huds.paths().length > 0,
-    paths: huds.paths(),
-  }));
-
   ipcMain.handle("edexo:hud-overlay-state", () => ({ paths: huds.paths() }));
-  // The screen marker (aimWindow.cjs): the launcher's switch, off by default.
   // The screen marker's pitch reader: the game monitor's capture id, to the marker's own page only (aimWindow.cjs).
   ipcMain.handle("edexo:aim-capture-source", (evt) => (aim ? aim.captureSource(evt.sender) : null));
+  // The screen marker (aimWindow.cjs): the launcher's switch, off by default.
   ipcMain.handle("edexo:set-aim-overlay", (evt, opts) => {
     if (!fromLauncher(evt)) return { on: false, refused: true };
     return { on: aim ? aim.set(!!(opts && typeof opts === "object" && opts.on === true)) : false };
@@ -75,8 +72,21 @@ function registerLauncherIpc(
   ipcMain.handle("edexo:open-colonize-window", (evt) =>
     fromLauncher(evt) ? appWindows.openColonizeWindow(iconForChild) : refusedWindow,
   );
+  ipcMain.handle("edexo:open-trader-window", (evt) =>
+    fromLauncher(evt) ? appWindows.openTraderWindow(iconForChild) : refusedWindow,
+  );
 
   ipcMain.handle("edexo:get-tray-pref", () => ({ enabled: closeToTray(), ...trayAvailability() }));
+  /*
+    The cockpit HUD (hudCockpit.cjs): its settings, as the launcher's Overlay > d3d11 tab shows them. Any
+    page may read them; only the launcher changes them (a refused change answers with the settings as they are).
+  */
+  ipcMain.handle("edexo:get-cockpit-hud", () => (cockpit ? cockpit.get() : { unavailable: true }));
+  ipcMain.handle("edexo:set-cockpit-hud", (evt, patch) => {
+    if (!cockpit) return { ok: false, unavailable: true };
+    if (!fromLauncher(evt) || !patch || typeof patch !== "object") return { ok: false, settings: cockpit.get() };
+    return cockpit.set(patch);
+  });
   // Closing the app window (§4f): "ask", "both" or "app"; only the launcher changes it.
   ipcMain.handle("edexo:get-close-app-pref", () => ({ choice: closeApp?.get() ?? "ask" }));
   ipcMain.handle("edexo:set-close-app-pref", (evt, opts) => {
@@ -132,12 +142,6 @@ function registerLauncherIpc(
   });
 
   const refusedHuds = () => ({ opened: false, paths: huds.paths(), refused: true });
-  ipcMain.handle("edexo:open-hud-overlay", async (evt, opts) =>
-    fromLauncher(evt)
-      ? huds.request(hudPathFrom(opts), hudWidthFrom(opts), hudHeightFrom(opts), iconForChild, "open")
-      : refusedHuds(),
-  );
-
   ipcMain.handle("edexo:toggle-hud-overlay", async (evt, opts) =>
     fromLauncher(evt)
       ? huds.request(hudPathFrom(opts), hudWidthFrom(opts), hudHeightFrom(opts), iconForChild, "toggle")
@@ -280,16 +284,6 @@ function registerLauncherIpc(
     return huds.chainFromPage(BrowserWindow.fromWebContents(evt.sender), dir);
   });
   ipcMain.handle("edexo:hud-unchain", (evt) => huds.unchainFromPage(BrowserWindow.fromWebContents(evt.sender)));
-
-  ipcMain.handle("edexo:toggle-foot-overlay", async (evt) => {
-    if (!fromLauncher(evt)) return refusedHuds();
-    try {
-      return await huds.request("/distance-overlay.html", 404, 330, iconForChild, "toggle");
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      return { opened: false, paths: huds.paths(), error: msg };
-    }
-  });
 }
 
 module.exports = { registerLauncherIpc };

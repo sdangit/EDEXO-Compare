@@ -21,7 +21,7 @@
  *     before any of it reaches the UI (acceptance rule 3);
  *   - **a reliability table** — predicted probability against observed frequency, in bins.
  *
- *   npx tsx scripts/cooccurrence-probe.ts
+ *   node scripts/in-electron.mjs scripts/cooccurrence-probe.ts
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,7 +96,7 @@ function collectCases(): { cases: Case[]; skipped: Record<string, number> } {
       continue;
     }
 
-    const matches = matchDatabaseToScan(db, b.scan, null, null, { includeBacterium: true }).matches;
+    const matches = matchDatabaseToScan(db, b.scan, null, null, {}).matches;
     const candidates = [
       ...new Set(
         matches.filter((m) => !m.unlikely && !m.entry.predictionUnsupported).map((m) => m.entry.genusDataDir),
@@ -370,7 +370,7 @@ function reportExpectedValue(): void {
       .reduce((a, x) => a + x, 0);
     if (actual <= 0) continue;
 
-    const matches = matchDatabaseToScan(db, b.scan, null, null, { includeBacterium: true }).matches.filter(
+    const matches = matchDatabaseToScan(db, b.scan, null, null, {}).matches.filter(
       (m) => !m.unlikely && !m.entry.predictionUnsupported,
     );
     const candidates = [...new Set(matches.map((m) => m.entry.genusDataDir))];

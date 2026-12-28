@@ -14,6 +14,8 @@ const NOISE = [
    * readout directly and still reports the tilt as a fact about the planet.
    */
   /\baxial[_ -]?tilt\b/i,
+  // The same for where on its orbit a body is and how that orbit is turned: the ranking scored all three as full terms.
+  /argofperiapsis|ascendingnode|meananomaly/i,
   /\brings?\b/i,
   /\bsystemaddress\b/i,
   /\bsystem_address\b/i,
@@ -39,36 +41,22 @@ const NOISE = [
   /\bsystemname\b/i,
 ];
 
+/** Read once per path, as the habitat tiers are (exomasteryHabitatTiers.ts). */
+const omitByPath = new Map<string, boolean>();
+
 export function shouldOmitExomasterySciencePath(path: string): boolean {
+  let omit = omitByPath.get(path);
+  if (omit === undefined) omitByPath.set(path, (omit = isNoise(path)));
+  return omit;
+}
+
+function isNoise(path: string): boolean {
   const p = path.trim();
   if (!p) return true;
   const norm = p.toLowerCase().replace(/\\/g, "/");
   for (const re of NOISE) {
     if (re.test(norm)) return true;
   }
-  return false;
-}
-
-/** EDSM / Spansh-style spreadsheet headers — same intent as {@link shouldOmitExomasterySciencePath}. */
-export function shouldOmitDataColumnKey(key: string): boolean {
-  const k = key.trim();
-  if (!k) return true;
-  const norm = k.toLowerCase();
-  const compact = norm.replace(/\s+/g, "");
-  if (shouldOmitExomasterySciencePath(k)) return true;
-  if (/ring/.test(norm)) return true;
-  if (/systemaddress|id64|bodyid|parentbodyid|marketid|edsystemsaddress/.test(compact)) return true;
-  if (
-    norm === "body name" ||
-    norm === "body" ||
-    norm === "star system" ||
-    norm === "system" ||
-    norm === "system name"
-  )
-    return true;
-  if (/commander|\bcmdr\b/.test(norm)) return true;
-  if (/landable/.test(compact)) return true;
-  if (/updated|timestamp|recorded|utc/.test(compact)) return true;
   return false;
 }
 

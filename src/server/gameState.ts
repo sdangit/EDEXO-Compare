@@ -1,3 +1,4 @@
+import { parseExoFilter } from "../shared/exoFilter.js";
 import type {
   BodyExoState,
   ExplorationScanRecord,
@@ -8,7 +9,7 @@ import type {
   SystemKind,
   PhotoStampPrefs,
 } from "../shared/types.js";
-import { setLookupMode, type LookupMode } from "./lookupPolicy.js";
+import { setEdsmLookups, setLookupMode, type LookupMode } from "./lookupPolicy.js";
 import type { StarPredictionMode } from "../shared/starPredictions.js";
 import type { JournalHistoryPreset } from "../shared/journalHistoryPreset.js";
 import type { ObservationSource } from "../shared/observedFlag.js";
@@ -27,13 +28,12 @@ export type {
 // The fields, documented, in their original order: the journal record, then the session (1.4.4 class refactor).
 import { GameStateSessionFields } from "./gameStateFieldsSession.js";
 // The event handlers, data sales, scan merging (item 30, 1.3.1) and the cache payload (1.3.2) are functions over the
-// store in these modules, and so are the scan indexes, the foot odometer, the body views, the ship's side, footfall,
+// store in these modules, and so are the scan indexes, the body views, the ship's side, footfall,
 // the exobiology reads, the surface marks and screen focus, the clamped settings, the resets and the event dispatch
 // (1.4.4 class refactor); the members they read are not `private` for that reason.
 import * as explorationMerge from "./gameStateExploration.js";
 import * as journalPayload from "./gameStatePayload.js";
 import * as scanIndexFns from "./gameStateScanIndex.js";
-import * as footTravel from "./gameStateFootTravel.js";
 import * as bodyViews from "./gameStateBodyViews.js";
 import * as ship from "./gameStateShip.js";
 import * as footfall from "./gameStateFootfall.js";
@@ -43,9 +43,7 @@ import * as prefs from "./gameStatePrefs.js";
 import * as reset from "./gameStateReset.js";
 import * as journalApply from "./gameStateApply.js";
 // tests/genusProgress.test.ts imports upsertFootOrganicLock from here.
-export { signsOfLife, upsertFootOrganicLock } from "./gameStateHelpers.js";
-
-/** Recent journal lines (chronological) for foot-catalog naming: find body label on lines *before* each `ScanOrganic` Analyse. */
+export { upsertFootOrganicLock } from "./gameStateHelpers.js";
 
 export class GameStateStore extends GameStateSessionFields {
   /** Has the commander already been to this system, by name? (gameStateFootfall.ts says why the name form.) */
@@ -128,6 +126,7 @@ export class GameStateStore extends GameStateSessionFields {
 
   clearPendingUiAutoSelectBodyKey(): void {
     this.pendingUiAutoSelectBodyKey = null;
+    this.pendingUiAutoSelectByHand = false;
   }
 
   /** Take a fresh `Status.json` `Destination`, follow a newly targeted body to its tab; true when it changed. */
@@ -136,13 +135,13 @@ export class GameStateStore extends GameStateSessionFields {
   }
 
   /** Queue a one-shot tab focus when the body is already in the focused system's bio list. */
-  requestUiAutoSelectBody(systemAddress: number, bodyId: number): void {
-    surface.requestUiAutoSelectBody(this, systemAddress, bodyId);
+  requestUiAutoSelectBody(systemAddress: number, bodyId: number, byHand = false): void {
+    surface.requestUiAutoSelectBody(this, systemAddress, bodyId, byHand);
   }
 
   /** Returns whether the value changed, so callers can skip a pointless snapshot broadcast. */
-  setUiSelectedBodyKeyFromClient(key: string | null): boolean {
-    return surface.setUiSelectedBodyKeyFromClient(this, key);
+  setUiSelectedBodyKeyFromClient(key: string | null, auto = false): boolean {
+    return surface.setUiSelectedBodyKeyFromClient(this, key, auto);
   }
 
   setIncludeExplorationScanDataInDataValue(value: boolean): void {
@@ -157,7 +156,7 @@ export class GameStateStore extends GameStateSessionFields {
     this.sellAtFleetCarrier = value;
   }
 
-  /** Options → Star predictions (owner 2026-12-01, docs/plan-01122026-procgen-checks.md). */
+  /** Options → Star predictions (owner 2026-12-01, plan-01122026-procgen-checks). */
   setStarPredictions(value: StarPredictionMode): void {
     this.starPredictions = value;
   }
@@ -166,12 +165,17 @@ export class GameStateStore extends GameStateSessionFields {
     this.feederEnabled = value;
   }
 
+  setPhotoMode(value: boolean): void {
+    this.photoMode = value;
+  }
+
   setFleetCarrierIsOwn(value: boolean): void {
     this.fleetCarrierIsOwn = value;
   }
 
-  setIncludeBacteriumInSearch(value: boolean): void {
-    this.includeBacteriumInSearch = value;
+  /** The exobiology filter, read through its own bounds (shared/exoFilter.ts). */
+  setExoFilter(raw: unknown): void {
+    this.exoFilter = parseExoFilter(raw);
   }
 
   /** Set the radar radius, clamped. Returns whether it moved, so a no-op writes no file. */
@@ -212,7 +216,12 @@ export class GameStateStore extends GameStateSessionFields {
     setLookupMode(value);
   }
 
-  /** The old switch (settings files and the route from before the choice of three, review 2026-12-11 §1.5). */
+  setEdsmLookupsEnabled(value: boolean): void {
+    this.edsmLookupsEnabled = value;
+    setEdsmLookups(value);
+  }
+
+  /** The old switch, as settings files from before the choice of three have it. */
   setLookupBackupEnabled(value: boolean): void {
     this.setLookupMode(value ? "api-then-others" : "api-only");
   }
@@ -260,14 +269,9 @@ export class GameStateStore extends GameStateSessionFields {
   /** Patch the index after writes made while it was fresh, instead of rebuilding it (gameStateScanIndex.ts). */
   patchScanIndex(
     wasFresh: boolean,
-    ops: ReadonlyArray<{ kind: "live" | "sold"; rec: ExplorationScanRecord; drop?: boolean }>,
+    ops: ReadonlyArray<{ rec: ExplorationScanRecord; drop?: boolean }>,
   ): void {
     scanIndexFns.patchScanIndex(this, wasFresh, ops);
-  }
-
-  /** The sold archive was read after the index was built without it: the next read rebuilds (lazySoldScans.ts). */
-  dropScanIndex(): void {
-    this.scanIndexMemo = null;
   }
 
   orbitParentKey(): string {
@@ -289,9 +293,14 @@ export class GameStateStore extends GameStateSessionFields {
     return scanIndexFns.liveScansInSystem(this, systemAddress);
   }
 
-  /** This system's sold-archive scan records (physics kept after a sale). */
+  /** This system's sold-archive scan records (physics kept after a sale). Read-only. */
   soldScansInSystem(systemAddress: number): readonly ExplorationScanRecord[] {
-    return scanIndexFns.soldScansInSystem(this, systemAddress);
+    return this.soldExplorationScans.inSystem(systemAddress);
+  }
+
+  /** Something worked out from all of a system's scans, kept while they are all sold (packedSoldScans.ts `fact`). */
+  scanFact<T>(systemAddress: number, name: string, work: (rows: readonly ExplorationScanRecord[]) => T): T {
+    return scanIndexFns.scanFact(this, systemAddress, name, work);
   }
 
   /**
@@ -338,7 +347,7 @@ export class GameStateStore extends GameStateSessionFields {
     exobio.noteAchievementDone(this, key, ts);
   }
 
-  /** The third sample of a variant: it counts for the region it was taken in (gameStateExobio.ts). */
+  /** The third sample of a variant counts for the region it was taken in (gameStateExobio.ts). */
   noteSampledAchievement(line: JournalLine, systemAddress: number, ts: string): void {
     exobio.noteSampledAchievement(this, line, systemAddress, ts);
   }
@@ -355,37 +364,8 @@ export class GameStateStore extends GameStateSessionFields {
     prefs.setPhotoStamp(this, p);
   }
 
-  /** The odometer on or off; off resets the odometer only, never the saved run (gameStateFootTravel.ts). */
-  setFootTravelOdometerEnabled(value: boolean): void {
-    footTravel.setFootTravelOdometerEnabled(this, value);
-  }
-
-  /** Start or restart foot odometer for `data/organic_sample_session.json` (typically after a new Sample sequence). */
-  beginFootTravelOdometerSession(bodyKey: string, bodyNameNorm: string | null): void {
-    footTravel.beginFootTravelOdometerSession(this, bodyKey, bodyNameNorm);
-  }
-
-  /** Legacy no-op path — session persists across Embark; prefer explicit {@link wipeOrganicSampleSession}. */
-  endFootTravelOdometerSession(): void {
-    /* intentional: foot + organic HUD session survives boarding ship */
-  }
-
-  /** Integrate lat/lon from Status.json while tracking; a jump over 800 m between fixes is skipped. */
-  applyFootTravelSample(latDeg: number, lonDeg: number, planetRadiusM: number, statusBodyName?: string | null): void {
-    footTravel.applyFootTravelSample(this, latDeg, lonDeg, planetRadiusM, statusBodyName);
-  }
-
-  resetFootTravelRuntime(opts?: { clearPersistedFile?: boolean }): void {
-    footTravel.resetFootTravelRuntime(this, opts);
-  }
-
   setExoMapTierThresholds(plusMinCr: number, plusPlusMinCr: number): void {
     prefs.setExoMapTierThresholds(this, plusMinCr, plusPlusMinCr);
-  }
-
-  /** Clear journal-derived exobiology: scan progress, pending sell value, first-footfall flags. Does not re-read the journal. */
-  resetExobiologyTracking(): void {
-    reset.resetExobiologyTracking(this);
   }
 
   /**
@@ -420,6 +400,8 @@ export class GameStateStore extends GameStateSessionFields {
     if (!n) return;
     this.visitedSystems.set(systemAddress, n);
     this.visitedSystemNames = null;
+    const name = n.toLowerCase();
+    if (this.visitedAddressByName && !this.visitedAddressByName.has(name)) this.visitedAddressByName.set(name, systemAddress);
   }
 
   setViewingSystemAddress(systemAddress: number | null): void {
@@ -431,22 +413,12 @@ export class GameStateStore extends GameStateSessionFields {
     journalApply.setPositionFromLine(this, line);
   }
 
-  /** Commander location after FSD/carrier jump — does not delete other systems’ bodies. */
-  resetSystem(starSystem: string, systemAddress: number): void {
-    this.rememberVisitedSystem(starSystem, systemAddress);
-    this.currentSystem = starSystem;
-    this.currentSystemAddress = systemAddress;
-  }
-
   /** True when journal shows three organic analyses for this database row on this body. */
   isOrganicAnalysisCompleteForEntry(bodyStateKey: string, entry: SpeciesEntry): boolean {
     return exobio.isOrganicAnalysisCompleteForEntry(this, bodyStateKey, entry);
   }
 
-  bodyHasFirstFootfall(bodyStateKey: string): boolean {
-    return this.firstFootfallBodies.has(bodyStateKey);
-  }
-
+  /** The commander's system, after a jump or a `Location`: the other systems' bodies stay. */
   setLocation(starSystem: string, systemAddress: number): void {
     this.rememberVisitedSystem(starSystem, systemAddress);
     this.currentSystem = starSystem;
@@ -457,7 +429,7 @@ export class GameStateStore extends GameStateSessionFields {
    * Journal `ScanBaryCentre`: the orbit of the `{ Null: BodyID }` node in `Scan.Parents`.
    *
    * **These elements describe the barycentre's own orbit around *its* parent — not the mutual orbit
-   * of its children**, which is what this comment used to claim. Measured on Swoilz KI-E b4-9:
+   * of its children**, which is what this comment used to claim. Measured on one system:
    * `ScanBaryCentre` for barycentre 7 reports a semi-major axis of 56.6 ls, and its two children,
    * planets 3 and 4, sit at 56.6 ls from the star. Their orbits *around each other* are 0.097 and
    * 0.144 ls. The number is the distance to the star, unambiguously.
@@ -497,7 +469,7 @@ export class GameStateStore extends GameStateSessionFields {
   }
 
   /** Every body the store holds for a system (the procgen checks' signal counts, server/procgenChecks.ts). */
-  bodiesOfSystem(systemAddress: number): BodyExoState[] {
+  bodiesOfSystem(systemAddress: number): readonly BodyExoState[] {
     return bodyViews.bodiesOfSystem(this, systemAddress);
   }
 

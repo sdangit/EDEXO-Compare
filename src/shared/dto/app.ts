@@ -1,16 +1,10 @@
+import type { LanLink } from "../lanLinks.js";
 import type { JournalHistoryPreset } from "../journalHistoryPreset.js";
 import type { PollRatesDTO } from "../pollRates.js";
 import type { RadarRadiusDTO } from "../radarRadius.js";
 import type { ExoDataAlertDTO } from "./body.js";
 import type { JumpTargetSource } from "./scan.js";
 
-/**
- * Feeder state for the Options panel.
- *
- * The feeder is a maintainer tool: its 250 MB corpus of raw EDSM sample packs never ships, so on a
- * normal install `available` is false and the panel is not rendered at all. Where it is present, the
- * panel answers one question — is the data the app ranks with the data the corpus actually holds?
- */
 /** GET /api/app/update — the running version and the newest release on GitHub. */
 export interface UpdateInfoDTO {
   current: string;
@@ -54,6 +48,13 @@ export interface WhatsNewDTO {
   error: string | null;
 }
 
+/**
+ * Feeder state for the Options panel.
+ *
+ * The feeder is a maintainer tool: its 250 MB corpus of raw EDSM sample packs never ships, so on a
+ * normal install `available` is false and the panel is not rendered at all. Where it is present, the
+ * panel answers one question — is the data the app ranks with the data the corpus actually holds?
+ */
 export interface FeederStatusDTO {
   /** False when there is no corpus on this machine; the panel hides itself. */
   available: boolean;
@@ -136,8 +137,8 @@ export interface AppStatusDTO {
   mode: "server" | "client";
   bindHost: string;
   port: number;
-  /** LAN links already carrying `?k=` when {@link lanKeyRequired}; see server/lanAuth.ts. */
-  lanUrls: string[];
+  /** The links for other devices, the LAN's first, already carrying `?k=` when {@link lanKeyRequired}. */
+  lanLinks: LanLink[];
   /** True when non-loopback clients must present the access key. Only ever true in server mode. */
   lanKeyRequired: boolean;
   /**
@@ -195,11 +196,6 @@ export interface AppStatusDTO {
   radarRadius?: RadarRadiusDTO;
 }
 
-/**
- * Distances from where the ship is to each bio body of the viewed system (Discord batch O-F).
- * `arrival`: measured by the game, from the arrival star. `orbits`: estimated from the orbit tree
- * because the ship is at another body.
- */
 /** See AppSnapshot.sharedExomastery. */
 export interface SharedExomasteryDTO {
   folder: string;
@@ -274,7 +270,7 @@ export interface HudPrefsDTO {
   credit?: "off" | "top" | "bottom";
   /** "Next boxel" line under the Next jump HUD (plan 2.7). */
   nextBoxel?: boolean;
-  /** The next jump's dice grid under the Next jump HUD's route line (plan-1.4.6 §89; default off). */
+  /** "Info grid for next system" under the Next jump HUD's route line (default off). */
   nextDice?: boolean;
   /** The fuel bar at a neutron route's refuel stop: how much to scoop (2026-10-29; default on). */
   refuelBar?: boolean;
@@ -307,6 +303,8 @@ export interface HudPrefsDTO {
   tiltMode?: "turn" | "slant";
   /** Elite Style's slant, degrees, -15..15 (positive: rising to the right). */
   slant?: number;
+  /** The dark shadow behind the Elite Style, 0 (none) to 1. */
+  shadow?: number;
   /**
    * The HUD sections open in the app, in the launcher's stack order (owner, 2026-10-15: the phone shows what the app
    * has enabled, in its order). Absent when the launcher cannot tell (not in Electron).
@@ -316,7 +314,6 @@ export interface HudPrefsDTO {
 
 /** The session log: what happened since the app started, for the modal and the Markdown copy. */
 export interface SessionLogDTO {
-  startedIso: string;
   systems: { name: string; at: string; jumpLy: number | null }[];
   landings: { body: string; system: string; at: string; firstFootfall: boolean; key: string | null }[];
   samples: {
@@ -330,6 +327,4 @@ export interface SessionLogDTO {
   }[];
   sales: { at: string; items: number; credits: number }[];
   firstFootfalls: number;
-  creditsAnalysed: number;
-  creditsSold: number;
 }

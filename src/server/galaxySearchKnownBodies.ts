@@ -18,16 +18,18 @@
  */
 import type { GameStateStore } from "./gameState.js";
 import type { RemoteSystemRecord } from "../shared/types.js";
+import { bodyKey } from "../shared/bodyKey.js";
 import type { KnownBodiesDTO, KnownBodiesStatusDTO, KnownBodyDTO, KnownSystemDTO } from "../shared/dto/expedition.js";
 import { sharedEdexoApi, type EdexoApiClient } from "./edexoApiClient.js";
-import { edexoApiAvailable } from "./edexoApiUploader.js";
+import { edexoApiAvailable } from "./edexoApiAddress.js";
 import { galaxyFootfallSearch } from "./edexoApiFronts.js";
 import { edexoApiSystemDumps } from "./edexoApiRemoteSystem.js";
 import { lookupMode } from "./lookupPolicy.js";
-import { remoteBodyStates, remoteFromEdexoApiDump } from "./remoteSystems.js";
-import { computeBodyUncached } from "./bodyCompute.js";
+import { remoteBodyStates, remoteFromEdexoApiDump, withRemoteSystem } from "./remoteSystems.js";
+import { computeBodyUncached } from "./bodyComputeCore.js";
 import { getCachedPrices, getCachedSpeciesDatabase } from "./speciesDb.js";
 import { triageInputsFromBodies, triageRow } from "../shared/systemTriage.js";
+import { FIRST_FOOTFALL_FACTOR } from "../shared/gameLimits.js";
 
 type Xyz = { x: number; y: number; z: number };
 type Obj = Record<string, unknown>;
@@ -49,9 +51,6 @@ export const GALAXY_SEARCH_TIMEOUT_MS = 25_000;
 export const KNOWN_BODIES_FIRST_LY = 1000;
 /** The service's near search reaches this far (EDEXO-API NEAR_MAX_LY). */
 export const KNOWN_BODIES_MAX_RADIUS_LY = 5000;
-export const KNOWN_BODIES_RADII = [250, 500, 1000, 2000, 5000] as const;
-/** First footfall pays five times list price (expedition.ts FIRST_FOOTFALL_FACTOR). */
-const FOOTFALL_FACTOR = 5;
 /**
  * The share of "unknown" bodies (no Scan carried the flag) still unwalked, for their ranking only: landable bodies
  * with biology signals that somebody had already discovered, scanned by a commander on one day of EDDN (Scan joined
@@ -78,7 +77,7 @@ export interface KnownBodiesQuery {
  */
 export function knownBodiesStatus(): KnownBodiesStatusDTO {
   if (lookupMode() === "others-only")
-    return { offered: false, why: "Look-ups is set to Spansh and EDSM only (Options): only EDEXO-API knows who walked on a body." };
+    return { offered: false, why: "EDEXO-API is switched off in Options → Online data: only EDEXO-API knows who walked on a body." };
   if (!edexoApiAvailable()) return { offered: false, why: "EDEXO-API is not online right now: only it knows who walked on a body." };
   // The service says so on /v1/health (`galaxy.flags`): without a galaxy file with the flags every search would fail.
   if (!galaxyFootfallSearch()) return { offered: false, why: "EDEXO-API's galaxy search with first-footfall flags is not switched on yet." };
@@ -168,9 +167,7 @@ export interface BodyPrediction {
  */
 export function predictSystemBodies(store: GameStateStore, sys: RemoteSystemRecord): Map<number, BodyPrediction> {
   const out = new Map<number, BodyPrediction>();
-  const had = store.remoteSystems.get(sys.systemAddress);
-  store.remoteSystems.set(sys.systemAddress, sys);
-  try {
+  withRemoteSystem(store, sys, () => {
     const db = getCachedSpeciesDatabase();
     const prices = getCachedPrices();
     for (const state of remoteBodyStates(sys)) {
@@ -192,16 +189,13 @@ export function predictSystemBodies(store: GameStateStore, sys: RemoteSystemReco
         loggedByOthers: computed.matches.some((m) => m.loggedBy === "others"),
       });
     }
-  } finally {
-    if (had) store.remoteSystems.set(sys.systemAddress, had);
-    else store.remoteSystems.delete(sys.systemAddress);
-  }
+  });
   return out;
 }
 
 /** What a body is ranked by: ×5 open; "unknown" at the measured share still open (UNKNOWN_OPEN_SHARE). */
 export function rankedValue(baseCr: number, footfall: "open" | "unknown"): number {
-  return Math.round(baseCr * (footfall === "open" ? FOOTFALL_FACTOR : 1 + (FOOTFALL_FACTOR - 1) * UNKNOWN_OPEN_SHARE));
+  return Math.round(baseCr * (footfall === "open" ? FIRST_FOOTFALL_FACTOR : 1 + (FIRST_FOOTFALL_FACTOR - 1) * UNKNOWN_OPEN_SHARE));
 }
 
 /**
@@ -294,22 +288,38 @@ export async function knownBodies(q: KnownBodiesQuery, store: GameStateStore | n
 
   const api = deps.api ?? sharedEdexoApi();
   const answers: Obj[] = [];
+  let narrowedToLy: number | undefined;
   for (const filter of knownBodiesFilters({ ...q, radiusLy })) {
     // The smaller sphere first: full there ("more"), it already holds the nearest ones.
     const radii = radiusLy > KNOWN_BODIES_FIRST_LY ? [KNOWN_BODIES_FIRST_LY, radiusLy] : [radiusLy];
+    let smaller: Obj | null = null;
     for (const [i, r] of radii.entries()) {
       const near = filter.near as Obj;
       const ans = await api.postJsonAnswer<Obj>("/v1/galaxy/bodies", { filter: { ...filter, near: { ...near, r } } }, GALAXY_SEARCH_TIMEOUT_MS);
       // A 404: a service older than the galaxy search.
       if (ans.value === null) return { ok: false, status: 503, error: "EDEXO-API does not offer the galaxy search yet." };
-      if (!ans.value) return { ok: false, status: 503, error: `EDEXO-API: ${ans.error ?? "no answer"}` };
+      if (!ans.value) {
+        // The wider search failed after the smaller one answered: that answer stands, said so (review 2026-12-15 L2).
+        if (smaller) {
+          answers.push(smaller);
+          narrowedToLy = radii[i - 1];
+          break;
+        }
+        return { ok: false, status: 503, error: `EDEXO-API: ${ans.error ?? "no answer"}` };
+      }
       if (ans.value.more === true || i === radii.length - 1) {
         answers.push(ans.value);
         break;
       }
+      smaller = ans.value;
     }
   }
-  const hits = knownBodyHits(answers, q.from);
+  // A body his journals show walked on is not open, whatever the service's flag says: that flag is the newest Scan's,
+  // and Scans come before landings, so a walk seldom reaches it. Of the 82 bodies he walked on first that carry a
+  // flag, 79 still read "open" (docs/perf/1.4.8/galaxy_search_measures.py, 2026-12-16). A walk is for good (sticky).
+  const allHits = knownBodyHits(answers, q.from);
+  const hits = store ? allHits.filter((h) => store.bodyFootfallFlag.get(bodyKey(Number(h.id64), h.bodyId))?.value !== true) : allHits;
+  const walkedByYou = allHits.length - hits.length;
   const ids = [...new Set(hits.map((h) => Number(h.id64)))].filter((n) => Number.isSafeInteger(n) && n > 0);
   const dumps = ids.length ? await (deps.fetchSystems ?? ((list: number[]) => edexoApiSystemDumps(list, api)))(ids) : new Map<number, Obj | null>();
   if (!dumps) return { ok: false, status: 503, error: "EDEXO-API could not be asked for the systems' bodies." };
@@ -339,9 +349,12 @@ export async function knownBodies(q: KnownBodiesQuery, store: GameStateStore | n
     bodiesAsked: hits.length,
     more: answers.some((a) => a.more === true),
     missing,
+    ...(walkedByYou ? { walkedByYou } : {}),
+    ...(narrowedToLy ? { narrowedToLy } : {}),
     systems,
   };
-  cache.set(key, { at: now(), dto });
+  // A narrowed answer is not kept: the next ask tries the whole radius again.
+  if (!narrowedToLy) cache.set(key, { at: now(), dto });
   if (cache.size > 50) cache.delete(cache.keys().next().value!);
   return { ok: true, dto };
 }

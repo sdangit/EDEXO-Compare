@@ -1,6 +1,6 @@
 /**
  * The body count predictions checked against his scans (owner 2026-12-04: "a tracker about how system body count is
- * predicted by procgen vs reality"; docs/plan-1.4.5.md §1; src/shared/planetOdds.ts checkBoxelBodies): each system he
+ * predicted by procgen vs reality"; plan-1.4.5 §1; src/shared/planetOdds.ts checkBoxelBodies): each system he
  * scanned whole, by its dice alone and as the Boxels table shows it, never sharpened by itself.
  */
 import { describe, expect, it } from "vitest";
@@ -33,6 +33,16 @@ describe("the body count check", () => {
     const out = checkBoxelBodies("zz", [sys(1, 20), sys(2, 20, false)]);
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ n: 1, boxel: 1, shown: 11.1 });
+  });
+
+  it("takes the age its dice tell, for the system and its neighbours alike", () => {
+    const young = { cls: "veryYoung", age: 5 } as const;
+    const [plain] = checkBoxelBodies("e", [sys(1, 3)]);
+    const [aged] = checkBoxelBodies("e", [{ ...sys(1, 3), age: young }]);
+    expect(aged!.shown).toBeLessThan(plain!.shown);
+    // Neighbours as bare as their age has them move nothing.
+    const others = [2, 3, 4].map((n) => ({ ...sys(n, aged!.shown, false), age: young }));
+    expect(checkBoxelBodies("e", [{ ...sys(1, 3), age: young }, ...others])[0]!.shown).toBeCloseTo(aged!.shown, 1);
   });
 
   it("expects the mixture's count where there is one (planets or none)", () => {

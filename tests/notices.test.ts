@@ -70,33 +70,6 @@ describe("notices", () => {
     expect(item!.text).toContain(SYS);
   });
 
-  it("the owner's photo list: a gas giant worth a System map photo, only where the context offers it (his exe)", async () => {
-    const { photoNoticeOf } = await import("../src/shared/ownerPhotoTargets.js");
-    const n = createNoticesService({ filePath: null });
-    n.setPrefs({ records: false });
-    const gg = (id: number, t: number) =>
-      scan(id, {
-        PlanetClass: "Sudarsky class IV gas giant",
-        SurfaceTemperature: t,
-        DistanceFromArrivalLS: 1156.4,
-        AtmosphereComposition: [
-          { Name: "Hydrogen", Percent: 72.4 },
-          { Name: "Helium", Percent: 27.6 },
-        ],
-      });
-    // Not offered (every build but his): no notice.
-    expect(n.observe(gg(4, 1300), ctx())).toBe(false);
-    const c = { ...ctx(), photoTarget: photoNoticeOf };
-    expect(n.observe(gg(5, 1300), c)).toBe(true);
-    expect(n.list().find((x) => x.id.startsWith("photo:"))).toMatchObject({
-      kind: "notable",
-      title: "Photo ★: Class IV 1300 K",
-      text: expect.stringContaining("at 1300 K, 3 shots (one each side measures its weight; exactly 1300 K = GGG) · He 27.6 % · 1,156 ls"),
-    });
-    // Inside a known band: nothing.
-    expect(n.observe(gg(6, 1000), c)).toBe(false);
-  });
-
   it("a helium-rich boxel is named once per system, not once per gas giant (owner 2026-12-08)", () => {
     const n = createNoticesService({ filePath: null });
     n.setPrefs({ records: false, features: { heliumRich: true } });
@@ -117,27 +90,6 @@ describe("notices", () => {
     // Another system: its own notice.
     expect(n.observe(he(1, { StarSystem: "Other", SystemAddress: 42, BodyName: "Other 1" }), ctx())).toBe(true);
     expect(n.list().filter((x) => x.title === "Helium-rich boxel")).toHaveLength(2);
-  });
-
-  it("the owner's repeat shots: arriving in the system names the body once (his exe)", async () => {
-    // The shipped list is empty since T8 was done (2026-12-08); the mechanism is tested with a list of its own.
-    const repeatShotsIn = (sys: string | null | undefined) =>
-      sys === "Sifi VP-O d6-10" ? [{ body: "Sifi VP-O d6-10 AB 5", why: "repeat shot, same framing as shot 0689: same belts as before, or new ones?" }] : [];
-    const n = createNoticesService({ filePath: null });
-    n.setPrefs({ records: false });
-    const jump = (sys: string, ts: string) => ({ timestamp: ts, event: "FSDJump", StarSystem: sys, SystemAddress: 42 });
-    // Not offered (every build but his): nothing.
-    n.observe(jump("Sifi VP-O d6-10", "2026-12-07T10:00:00Z"), ctx());
-    expect(n.list().some((x) => x.id.startsWith("photo-repeat:"))).toBe(false);
-    const c = { ...ctx(), photoRepeats: repeatShotsIn };
-    expect(n.observe(jump("Sifi VP-O d6-10", "2026-12-07T10:05:00Z"), c)).toBe(true);
-    expect(n.list().find((x) => x.id.startsWith("photo-repeat:"))).toMatchObject({
-      kind: "notable",
-      title: "Photo ★: repeat shot of Sifi VP-O d6-10 AB 5",
-      text: expect.stringContaining("same framing as shot 0689"),
-    });
-    n.observe(jump("Sifi VP-O d6-10", "2026-12-07T11:00:00Z"), c);
-    expect(n.list().filter((x) => x.id.startsWith("photo-repeat:"))).toHaveLength(1);
   });
 
   it("announces a rare star class, each one switched on (owner 2026-12-05: \"add them to notable bodies\")", () => {
@@ -233,6 +185,86 @@ describe("notices", () => {
     ).toBe(true);
     expect(n.list().map((x) => x.title)).toEqual(["Proto-Lagrange Cloud — new codex entry"]);
     expect(n.list()[0]!.codexNew).toBe(true);
+  });
+
+  it("a green gas giant confirmed by the codex is kept, whichever line comes first", () => {
+    const codex = { timestamp: "2026-12-21T10:00:00Z", event: "CodexEntry", Name: "$Codex_Ent_Green_Sudarsky_Class_I_Name;", System: SYS, SystemAddress: ADDR, BodyID: 0 };
+    const giant = { ...scan(7, { PlanetClass: "Sudarsky class I gas giant" }), timestamp: "2026-12-21T10:00:01Z" };
+    for (const lines of [[codex, giant], [giant, codex]]) {
+      const filePath = join(mkdtempSync(join(tmpdir(), "edexo-notices-")), "notices.json");
+      const n = createNoticesService({ filePath });
+      n.observe(lines[0]!, ctx());
+      expect(n.observe(lines[1]!, ctx())).toBe(true);
+      const kept = createNoticesService({ filePath }).list();
+      expect(kept.map((x) => x.id)).toContain(`ggg-codex:${ADDR}:7`);
+    }
+  });
+
+  it("every phenomenon's codex entry is a notice with its type, without a drop first (owner 2026-12-21)", () => {
+    const n = createNoticesService({ filePath: null });
+    const c = ctx();
+    const k10 = {
+      timestamp: "2026-12-21T10:00:00Z",
+      event: "CodexEntry",
+      EntryID: 1400350,
+      Name: "$Codex_Ent_L_Phn_Part_Cld_011_Name;",
+      Name_Localised: "K10-Type Anomaly",
+      System: SYS,
+      SystemAddress: ADDR,
+      IsNewEntry: true,
+    };
+    expect(n.observe(k10, c)).toBe(true);
+    expect(n.observe(k10, c)).toBe(false);
+    const nsp = n.list().filter((x) => x.kind === "nsp");
+    expect(nsp.map((x) => x.title)).toEqual(["K10-Type Anomaly — new codex entry"]);
+    expect(nsp[0]!.text).toMatch(/green gas giant/);
+    // a later entry of another type in the same system is its own notice; a biology entry is none
+    n.observe({ ...k10, EntryID: 1400160, Name: "$Codex_Ent_Gas_Clds_Light_Name;", Name_Localised: "Lagrange Cloud", IsNewEntry: false }, c);
+    n.observe({ ...k10, EntryID: 2420101, Name: "$Codex_Ent_Bacterial_01_Name;", Name_Localised: "Bacterium Aurasus - Teal" }, c);
+    expect(n.list().filter((x) => x.kind === "nsp").map((x) => x.title)).toEqual(["Lagrange Cloud", "K10-Type Anomaly — new codex entry"]);
+  });
+
+  it("an NSP signal says whether it sits in a ring, and in the two K10 regions that it could be a K10", () => {
+    const jump = (z: number) => ({ timestamp: "2026-12-21T09:00:00Z", event: "FSDJump", StarSystem: SYS, SystemAddress: ADDR, StarPos: [0, 0, z] });
+    const signal = { timestamp: "2026-12-21T09:00:05Z", event: "FSSSignalDiscovered", SystemAddress: ADDR, SignalName: "$Fixed_Event_Life_Ring;", SignalType: "Codex" };
+    const regionAt = (o: { z: number }) => (o.z > 25000 ? "Galactic Centre" : "Izanami");
+    const core = createNoticesService({ filePath: null });
+    const c1 = { ...ctx(), regionAt };
+    core.observe(jump(25900), c1);
+    core.observe(signal, c1);
+    expect(core.list().find((x) => x.kind === "nsp")).toMatchObject({ title: "Notable stellar phenomenon — could be a K10" });
+    expect(core.list().find((x) => x.kind === "nsp")!.text).toMatch(/in a planet's ring .* gas giants with rings/);
+    const out = createNoticesService({ filePath: null });
+    const c2 = { ...ctx(), regionAt };
+    out.observe(jump(100), c2);
+    out.observe({ ...signal, SignalName: "$Fixed_Event_Life_Cloud;" }, c2);
+    expect(out.list().find((x) => x.kind === "nsp")).toMatchObject({ title: "Notable stellar phenomenon", text: `In ${SYS} — drop in at the signal to see which` });
+    // Whether it is in his Codex rides along where that can be said (server/nspOutlook.ts).
+    const told = createNoticesService({ filePath: null });
+    const c3 = { ...c2, nspCodexNote: (_addr: number, region: string) => `your Codex has none from ${region} yet` };
+    told.observe(jump(100), c3);
+    told.observe(signal, c3);
+    expect(told.list().find((x) => x.kind === "nsp")!.text).toMatch(/to see which\. Your Codex has none from Izanami yet\.$/);
+  });
+
+  it("a phenomenon signal written ahead of the jump line names the system jumped to, not the one left", () => {
+    const signal = { timestamp: "2026-12-23T09:00:05Z", event: "FSSSignalDiscovered", SystemAddress: 77, SignalName: "$Fixed_Event_Life_Cloud;", SignalType: "Codex" };
+    const arrive = { timestamp: "2026-12-23T09:00:05Z", StarSystem: "Next", SystemAddress: 77, StarPos: [0, 0, 0] };
+    const nsp = (n: ReturnType<typeof createNoticesService>) => n.list().filter((x) => x.kind === "nsp");
+    for (const event of ["FSDJump", "Location", "CarrierJump"]) {
+      const n = createNoticesService({ filePath: null });
+      n.observe(signal, ctx());
+      n.observe(signal, ctx());
+      expect(nsp(n)).toEqual([]);
+      n.observe({ ...arrive, event }, ctx());
+      expect(nsp(n)).toMatchObject([{ system: "Next", systemAddress: 77, text: "In Next — drop in at the signal to see which" }]);
+    }
+    // Arrived somewhere else after all: that signal is not told there, nor later.
+    const n = createNoticesService({ filePath: null });
+    n.observe(signal, ctx());
+    n.observe({ ...arrive, event: "FSDJump", StarSystem: "Elsewhere", SystemAddress: 78 }, ctx());
+    n.observe({ ...arrive, event: "FSDJump" }, ctx());
+    expect(nsp(n)).toEqual([]);
   });
 
   it("a phone's 'Mark all read' leaves the PC-only EDDN notices unread; EDDN repeats are known (review R14, R17)", () => {

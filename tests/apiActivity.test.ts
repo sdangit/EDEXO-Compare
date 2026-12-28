@@ -70,10 +70,10 @@ describe("the light", () => {
   const snap = (over: Partial<Record<string, unknown>> = {}) =>
     ({
       eddnUpload: { enabled: true, sent: 0, failed: 0 },
-      edexoApiUpload: { enabled: false, comingSoon: false, live: true, sent: 0, failed: 0, pending: 0 },
+      edexoApiUpload: { enabled: false, down: false, sent: 0, failed: 0, pending: 0 },
       edsmUpload: { enabled: false },
       canonnUpload: { enabled: false, sent: 0, failed: 0 },
-      lookups: { primary: "edexo-api", backup: true, local: false, mode: "api-then-others" },
+      lookups: { primary: "edexo-api", local: false, mode: "api-then-others" },
       ...over,
     }) as unknown as AppSnapshot;
 
@@ -97,15 +97,15 @@ describe("the light", () => {
     expect(apisLightTone(activity([]), snap(), servers(true, "Checking…"))).toBe("ok");
   });
 
-  it("red while EDEXO-API is live but not answering, unless look-ups leave it out", () => {
-    const down = snap({ edexoApiUpload: { enabled: false, comingSoon: true, live: true, sent: 0, failed: 0, pending: 0 } });
+  it("red while EDEXO-API is not answering, unless look-ups leave it out", () => {
+    const down = snap({ edexoApiUpload: { enabled: false, down: true, sent: 0, failed: 0, pending: 0 } });
     expect(apisLightTone(activity([]), down)).toBe("err");
     expect(
       apisLightTone(
         activity([]),
         snap({
-          edexoApiUpload: { enabled: false, comingSoon: true, live: true, sent: 0, failed: 0, pending: 0 },
-          lookups: { primary: "spansh", backup: true, local: false, mode: "others-only" },
+          edexoApiUpload: { enabled: false, down: true, sent: 0, failed: 0, pending: 0 },
+          lookups: { primary: "spansh", local: false, mode: "others-only" },
         }),
       ),
     ).toBe("ok"); // not asked, and its sending row is grey while it is down
@@ -121,9 +121,9 @@ describe("not found is an answer", () => {
     vi.resetModules();
     const fresh = await import("../src/server/apiActivity.js");
     fresh.installApiActivity();
-    await fetch("https://api.bahuckel.com/v1/system/629707460851");
-    await new Promise((res) => setTimeout(res, 10)); // EDEXO-API's 404 is counted once its body is read
-    expect(fresh.apiActivity().services.find((s) => s.id === "edexo-api")!.received).toMatchObject({ ok: 1, failed: 0 });
+    await fetch("https://api.bahuckel.com/v1/system/629170589939");
+    // EDEXO-API's 404 is counted once its body is read.
+    await vi.waitFor(() => expect(fresh.apiActivity().services.find((s) => s.id === "edexo-api")!.received).toMatchObject({ ok: 1, failed: 0 }));
     await fetch("https://api.bahuckel.com/v1/route");
     await fetch("https://spansh.co.uk/api/system/1");
     await fetch("https://www.edsm.net/api-v1/system");
@@ -143,19 +143,20 @@ describe("not found is an answer", () => {
     const r = await fetch("https://api.bahuckel.com/v1/system/1");
     expect(await r.json()).toEqual({ error: "unknown system" }); // the caller still reads the body
     await fetch("https://api.bahuckel.com/v1/nothing-here");
-    await new Promise((res) => setTimeout(res, 10));
-    expect(fresh.apiActivity().services.find((s) => s.id === "edexo-api")!.received).toMatchObject({
-      ok: 1,
-      failed: 1,
-      lastError: "HTTP 404 (no such endpoint)",
-    });
+    await vi.waitFor(() =>
+      expect(fresh.apiActivity().services.find((s) => s.id === "edexo-api")!.received).toMatchObject({
+        ok: 1,
+        failed: 1,
+        lastError: "HTTP 404 (no such endpoint)",
+      }),
+    );
   });
 });
 
 describe("the owner's local service", () => {
   it("its checks count only while it answers (a stopped one failing is not EDEXO-API failing)", async () => {
     const { apiServiceOfUrl } = await import("../src/server/apiActivity.js");
-    const { setOwnerLocalEdexoApi } = await import("../src/server/edexoApiUploader.js");
+    const { setOwnerLocalEdexoApi } = await import("../src/server/edexoApiAddress.js");
     setOwnerLocalEdexoApi(false);
     expect(apiServiceOfUrl(new URL("http://127.0.0.1:8790/v1/health"))).toBeNull();
     setOwnerLocalEdexoApi(true);

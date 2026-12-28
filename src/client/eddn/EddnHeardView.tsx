@@ -6,12 +6,18 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { CopySystemButton } from "../CopySystemButton";
-import { csvFileName, downloadCsv, toCsv } from "../csv";
+import { useCommanderPosition } from "../commanderPosition";
+import { ShowOnMapButton } from "../ShowOnMapButton";
 import { eddnTabStore, useEddnTab } from "./eddnTabStore";
+import { eddnAwayText } from "./eddnCollectClient";
 import { fetchEddnFeed, type EddnFeedPage, type EddnFeedRow } from "./eddnFeedClient";
+import { EddnCsvButton } from "./EddnCsvButton";
+import { useTabInFront } from "../tabs/TabHost";
 
 const KIND_TEXT: Record<EddnFeedRow["kind"], string> = { scan: "Scan", signals: "Signals", organic: "Organic", codex: "Codex" };
 const LIMIT = 500;
+/** More than the server holds: everything heard that the search leaves, for the CSV file. */
+const EVERY_ROW = 100_000;
 
 const CSV = [
   { label: "Time (UTC)", value: (r: EddnFeedRow) => r.at },
@@ -25,6 +31,8 @@ const CSV = [
 
 export function EddnHeardView({ on }: { on: boolean }) {
   const tab = useEddnTab();
+  const inFront = useTabInFront();
+  const here = useCommanderPosition(inFront);
   const [draft, setDraft] = useState(tab.query);
   const [page, setPage] = useState<EddnFeedPage | null>(null);
   const pageRef = useRef<EddnFeedPage | null>(null);
@@ -32,6 +40,7 @@ export function EddnHeardView({ on }: { on: boolean }) {
 
   // The search, from the start, and then what came since every 3 s (new rows on top, at most LIMIT kept here).
   useEffect(() => {
+    if (!inFront) return;
     let alive = true;
     let last = 0;
     const load = async (fresh: boolean) => {
@@ -52,7 +61,7 @@ export function EddnHeardView({ on }: { on: boolean }) {
       alive = false;
       clearInterval(t);
     };
-  }, [tab.query]);
+  }, [inFront, tab.query]);
 
   const search = () => eddnTabStore.set({ query: draft.trim() });
 
@@ -77,13 +86,11 @@ export function EddnHeardView({ on }: { on: boolean }) {
           <span>Alert me on the main screen while this tab is open</span>
         </label>
         {page && page.rows.length ? (
-          <button
-            type="button"
-            className="btn-top-neutral ui-btn ui-btn--secondary ui-btn--sm"
-            onClick={() => downloadCsv(csvFileName("EDDN watch"), toCsv(page.rows, CSV))}
-          >
-            Export CSV
-          </button>
+          <EddnCsvButton
+            name="EDDN watch"
+            columns={CSV}
+            rows={async () => (await fetchEddnFeed(tab.query, 0, EVERY_ROW))?.rows ?? null}
+          />
         ) : null}
       </div>
       <p className="dim tiny">
@@ -108,10 +115,11 @@ export function EddnHeardView({ on }: { on: boolean }) {
               <span role="cell">{r.text}</span>
               <span role="cell" className="eddn-tab__where">
                 {r.body ?? r.system ?? "—"}
-                {r.system ? <CopySystemButton system={r.system} /> : null}
+                <CopySystemButton system={r.system} />
+                <ShowOnMapButton system={r.system} {...r.pos} body={r.body} source="Heard on EDDN" />
               </span>
               <span className="dim tiny" role="cell">
-                {r.distanceLy != null ? `${Math.round(r.distanceLy).toLocaleString("en-US")} ly` : ""}
+                {eddnAwayText(here, r)}
               </span>
             </div>
           ))}

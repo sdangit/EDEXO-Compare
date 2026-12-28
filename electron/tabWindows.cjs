@@ -34,8 +34,7 @@ const DETACHED = { w: 1180, h: 780 };
  *   writeWindowStates: (all: Record<string, unknown>) => void,
  *   trackWindowState: (name: string, win: import("electron").BrowserWindow) => void,
  *   enableZoom: (win: import("electron").BrowserWindow) => void,
- *   onExternalLink: (url: string) => void,
- *   attachLinks?: (win: import("electron").BrowserWindow) => void,
+ *   attachLinks: (win: import("electron").BrowserWindow) => void,
  * }} d
  */
 function createTabWindows(d) {
@@ -57,6 +56,13 @@ function createTabWindows(d) {
   };
   /** The app window is closing (or the app quitting): the list of detached windows is kept as it is. */
   let frozen = false;
+  /*
+    The torn-off tab windows (openDetached) by key: only these are remembered and brought back at the next start. The
+    app windows (main, Colonize, Trader) are in `windows` too and were saved as torn-off ones, so a start made an
+    empty "EDEXO Compare" window keyed "trader" (review 2026-12-18).
+  */
+  const detached = new Set();
+  const APP_KEYS = new Set(["main", "colonize", "trader"]);
 
   /**
    * @param {import("electron").BrowserWindow | null | undefined} w
@@ -75,7 +81,7 @@ function createTabWindows(d) {
     if (frozen) return;
     try {
       const all = d.readWindowStates();
-      all.tabWindows = [...windows.keys()].filter((k) => k !== "main" && live(windows.get(k)));
+      all.tabWindows = [...detached].filter((k) => live(windows.get(k)));
       d.writeWindowStates(all);
     } catch {
       /* the next start opens the app window alone */
@@ -98,17 +104,20 @@ function createTabWindows(d) {
     });
   }
 
-  /** Colonize's window (`?screen=colonize`): a window with a home tab of its own, like the app window.
+  /**
+   * An app's own window with a home tab of its own, like the app window: Colonize (`?screen=colonize`) and Trader
+   * (`?screen=trader`, plan-1.4.8 item 21).
+   * @param {"colonize" | "trader"} key
    * @param {import("electron").BrowserWindow} win
    */
-  function attachColonize(win) {
-    windows.set("colonize", win);
-    win.on("focus", () => focused("colonize"));
+  function attachApp(key, win) {
+    windows.set(key, win);
+    win.on("focus", () => focused(key));
     win.on("closed", () => {
-      if (windows.get("colonize") !== win) return;
-      focusOrder = focusOrder.filter((k) => k !== "colonize");
-      windows.delete("colonize");
-      registry.delete("colonize");
+      if (windows.get(key) !== win) return;
+      focusOrder = focusOrder.filter((k) => k !== key);
+      windows.delete(key);
+      registry.delete(key);
       broadcast();
     });
   }
@@ -155,6 +164,7 @@ function createTabWindows(d) {
       },
     });
     windows.set(key, win);
+    detached.add(key);
     if (saved?.maximized && !opts.at) win.maximize();
     d.trackWindowState(`tab:${key}`, win);
     d.enableZoom(win);
@@ -163,16 +173,14 @@ function createTabWindows(d) {
       (Privacy, Terms, the classic map did nothing here), a link out goes to the browser, and the window never
       navigates to another site with the bridge.
     */
-    if (typeof d.attachLinks === "function") d.attachLinks(win);
-    else
-      win.webContents.setWindowOpenHandler(({ url }) => {
-        if (/^https?:\/\//i.test(url) && !url.startsWith(`${base}/`)) d.onExternalLink(url);
-        return { action: "deny" };
-      });
+    d.attachLinks(win);
     win.on("focus", () => focused(key));
     win.on("closed", () => {
+      // Another window may hold the key by now: leave its entries alone.
+      if (windows.get(key) !== win) return;
       focusOrder = focusOrder.filter((k) => k !== key);
       windows.delete(key);
+      detached.delete(key);
       registry.delete(key);
       broadcast();
       remember();
@@ -258,7 +266,10 @@ function createTabWindows(d) {
 
   return {
     attachMain,
-    attachColonize,
+    /** @param {import("electron").BrowserWindow} win */
+    attachColonize: (win) => attachApp("colonize", win),
+    /** @param {import("electron").BrowserWindow} win */
+    attachTrader: (win) => attachApp("trader", win),
     /**
      * A key bind's command for the app window's page (owner 2026-10-07), straight over IPC: through the
      * server and the socket it queued behind the game-state messages the page was still reading, 2-3 s.
@@ -280,8 +291,8 @@ function createTabWindows(d) {
     /** The window the screen-tab keys act on. */
     focusedKey() {
       const steps = (/** @type {string} */ k) => (k === "main" ? 1 : 0) + (registry.get(k)?.length ?? 0);
-      // Colonize takes its keys from the socket (useLiveSnapshot.ts), as before it joined the registry.
-      const open = [...windows.keys()].filter((k) => k !== "colonize" && live(windows.get(k)));
+      // Colonize and Trader take their keys from the socket (useLiveSnapshot.ts), as before Colonize joined the registry.
+      const open = [...windows.keys()].filter((k) => k !== "colonize" && k !== "trader" && live(windows.get(k)));
       const many = open.filter((k) => steps(k) >= 2);
       if (!many.length) return "main";
       return focusOrder.find((k) => many.includes(k)) ?? (many.includes("main") ? "main" : many[0]);
@@ -294,7 +305,8 @@ function createTabWindows(d) {
     restore() {
       const keys = d.readWindowStates().tabWindows;
       if (!Array.isArray(keys)) return;
-      for (const k of keys) if (typeof k === "string" && !windows.has(k)) openDetached(k);
+      // An app window's key saved by an older build is not a torn-off window.
+      for (const k of keys) if (typeof k === "string" && !APP_KEYS.has(k) && !windows.has(k)) openDetached(k);
     },
   };
 }

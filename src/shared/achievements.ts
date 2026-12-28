@@ -19,7 +19,7 @@ import type { RarityTier } from "./speciesRarity.js";
 const SAMPLED =
   /^codex_ent_(aleoids|bacterial|cactoid|clypeus|conchas|electricae|fonticulus|fumerolas|fungoids|ingensradices|osseus|recepta|shrubs|stratum|tubus|tussocks)_/;
 
-/** The legacy surface plants — logged by the composition scanner, never sampled three times. */
+/** The legacy surface plants, older than the sampler. */
 const LEGACY: [RegExp, string][] = [
   [/^codex_ent_sphere(abcd|efgh)?(_\d+)?$/, "Anemone"],
   [/^codex_ent_seed(abcd|efgh)?(_\d+)?$/, "Brain Tree"],
@@ -33,7 +33,6 @@ export interface PlantEntry {
   key: string;
   name: string;
   genus: string;
-  legacy: boolean;
 }
 
 /**
@@ -46,16 +45,16 @@ export function plantEntry(key: string, name: string): PlantEntry | null {
     // EDSM spells four of them "Bacteria Acies - Magenta"; the game and the rest say Bacterium.
     const full = name.trim().replace(/^Bacteria\s/, "Bacterium ");
     const genus = full.split(/\s+/)[0] ?? "";
-    return genus ? { key: k, name: full, genus, legacy: false } : null;
+    return genus ? { key: k, name: full, genus } : null;
   }
-  for (const [re, genus] of LEGACY) if (re.test(k)) return { key: k, name: name.trim(), genus, legacy: true };
+  for (const [re, genus] of LEGACY) if (re.test(k)) return { key: k, name: name.trim(), genus };
   return null;
 }
 
-/** Does a legacy entry key count on its codex line alone? (Sampled ones need the third sample.) */
-export function isLegacyPlantKey(key: string): boolean {
+/** Is this codex entry key a plant's? */
+export function isPlantKey(key: string): boolean {
   const k = key.trim().toLowerCase();
-  return LEGACY.some(([re]) => re.test(k));
+  return SAMPLED.test(k) || LEGACY.some(([re]) => re.test(k));
 }
 
 /** Bronze, silver and gold: 25 %, 50 % and all of the set, never below one entry. */
@@ -68,6 +67,32 @@ export function achievementStep(done: number, total: number): AchievementStep {
   if (total <= 0) return 0;
   const [b, s, g] = achievementThresholds(total);
   return done >= g ? 3 : done >= s ? 2 : done >= b ? 1 : 0;
+}
+
+type Counted = Pick<AchievementDTO, "done" | "total" | "step" | "thresholds">;
+
+/**
+ * The next medal of a set: which one, how many entries are missing, and how far along its count is (0 to 1). In a set
+ * of one or two entries the next one can bring more than the next step (two entries: one is Silver). Null at Gold.
+ */
+export function nextMedal(a: Counted): { step: AchievementStep; need: number; share: number } | null {
+  if (a.step >= 3 || a.total <= 0) return null;
+  const at = a.thresholds[a.step as 0 | 1 | 2];
+  return { step: achievementStep(at, a.total), need: at - a.done, share: a.done / at };
+}
+
+/**
+ * The sets closest to their next medal: fewest entries missing first, then the one furthest along its count. Only
+ * sets with something done: one entry short of a first medal is said of hundreds of sets nobody has begun.
+ */
+export function closestToMedal<T extends Counted & { name: string }>(sets: readonly T[]): T[] {
+  return sets
+    .flatMap((a) => {
+      const next = a.done > 0 ? nextMedal(a) : null;
+      return next ? [{ a, next }] : [];
+    })
+    .sort((x, y) => x.next.need - y.next.need || y.next.share - x.next.share || x.a.name.localeCompare(y.a.name))
+    .map((x) => x.a);
 }
 
 export function slug(s: string): string {
@@ -86,6 +111,12 @@ export interface AchievementInputs {
   galaxyTier: (entryKey: string) => RarityTier | null;
   /** Regional verdict for an entry's species: not found → left out; tier when known. */
   regionTier: (regionName: string, entryKey: string) => { found: boolean; tier?: RarityTier } | null;
+  /** An entry's colour ("Indigo"), null for a plant without colours (the legacy ones). Colour sets need it. */
+  colourOf?: (entryKey: string) => string | null;
+  /** An entry's own colour helix, galaxy-wide (shared/rareColour.ts `colourGemTier`), when known. */
+  colourTier?: (entryKey: string) => RarityTier | null;
+  /** An entry's colour helix in one region (the species' body share there × the colour's share there), when known. */
+  regionColourTier?: (regionName: string, entryKey: string) => RarityTier | null;
   /** `regionJoinKey|entryKey` → ISO time of first completion. */
   done: ReadonlyMap<string, string>;
   /** Names he chose, by achievement id ("galaxy" → "End Game"). */
@@ -118,6 +149,8 @@ export interface AchievementSet {
   region?: { name: string; key: string };
   genus?: string;
   tier?: RarityTier;
+  /** The colour of a colour set. */
+  colour?: string;
   /** Slots: plant variant keys, or group keys when {@link groups} is set. */
   entries: string[];
   /** Where progress comes from; plants when absent. */
@@ -163,6 +196,26 @@ export function buildAchievementSets(i: AchievementInputs): AchievementSet[] {
     if (!keys.length) continue;
     const id = `galaxy:tier:${t}`;
     out.push({ id, kind: "rarity", name: name(id, `${TIER_LABEL[t]} — Galaxy`), tier: t, entries: keys });
+  }
+  // Colour sets (1.4.8, owner 2026-12-17): by each variant's own colour helix, and one per colour.
+  if (i.colourTier) {
+    for (const t of TIERS) {
+      const keys = all.filter((k) => i.colourTier!(k) === t);
+      if (!keys.length) continue;
+      const id = `galaxy:colour-tier:${t}`;
+      out.push({ id, kind: "colourRarity", name: name(id, `${TIER_LABEL[t]} colours — Galaxy`), tier: t, entries: keys });
+    }
+  }
+  if (i.colourOf) {
+    const byColour = new Map<string, string[]>();
+    for (const k of all) {
+      const c = i.colourOf(k);
+      if (c) byColour.set(c, [...(byColour.get(c) ?? []), k]);
+    }
+    for (const [c, keys] of [...byColour].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const id = `galaxy:colour:${slug(c)}`;
+      out.push({ id, kind: "colour", name: name(id, `${c} — Galaxy`), colour: c, entries: keys });
+    }
   }
 
   for (const r of i.regions) {
@@ -287,6 +340,22 @@ export function buildAchievementSets(i: AchievementInputs): AchievementSet[] {
         entries: tk,
       });
     }
+    if (i.regionColourTier) {
+      const colourTiers = new Map(keys.map((k) => [k, i.regionColourTier!(r.name, k)] as const));
+      for (const t of TIERS) {
+        const tk = keys.filter((k) => colourTiers.get(k) === t);
+        if (!tk.length) continue;
+        const id = `${rid}:colour-tier:${t}`;
+        out.push({
+          id,
+          kind: "regionColourRarity",
+          name: name(id, `${TIER_LABEL[t]} colours — ${r.name}`),
+          region,
+          tier: t,
+          entries: tk,
+        });
+      }
+    }
   }
   return out;
 }
@@ -372,6 +441,7 @@ export function achievementDto(set: AchievementSet, p: AchievementProgress): Ach
     ...(set.region ? { region: set.region.name } : {}),
     ...(set.genus ? { genus: set.genus } : {}),
     ...(set.tier ? { tier: set.tier } : {}),
+    ...(set.colour ? { colour: set.colour } : {}),
     ...(set.needsPoi ? { needsPoi: true } : {}),
     done: n,
     total,
@@ -395,7 +465,6 @@ export function achievementEntries(
         key: k,
         name: g.label,
         genus: "",
-        legacy: false,
         done: at !== undefined,
         ...when,
         ...(g.hint ? { hint: g.hint } : {}),
@@ -407,7 +476,6 @@ export function achievementEntries(
       key: k,
       name: e.name,
       genus: e.genus,
-      legacy: e.legacy,
       done: at !== undefined,
       ...when,
       ...(!set.region && first ? { doneIn: regionName(first.region) } : {}),

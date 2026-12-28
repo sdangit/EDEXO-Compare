@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * EDDN watch, step 4 (docs/plan-01122026-eddn-watch.md; owner, 2026-12-01): the Options section (switch, status line,
+ * EDDN watch, step 4 (plan-01122026-eddn-watch; owner, 2026-12-01): the Options section (switch, status line,
  * ready-made rules, codex rules, range, hourly limit, last finds), the finds list kept across restarts, and the
  * reconnect delays that grow while the relay is down.
  */
@@ -48,7 +48,7 @@ const status = (over: Partial<EddnWatchStatusDTO> = {}): EddnWatchStatusDTO => (
   since: "2026-12-01T09:00:00Z",
   frames: 1000,
   perMinute: 1077,
-  kept: { scan: 861, signals: 118, organic: 4, codex: 15 },
+  kept: { scan: 861, signals: 118, organic: 4, codex: 15, nsp: 0 },
   bodies: 761,
   lastFrameAt: "2026-12-01T10:00:00Z",
   lastError: null,
@@ -59,9 +59,9 @@ describe("the status line and the folded summary", () => {
   it("says off plainly, and on, the connection's state, rate and what was kept", () => {
     expect(eddnStatusLine(undefined)).toBe("Off: nothing is opened.");
     expect(eddnStatusLine(status({ on: false, state: "off" }))).toBe("Off: nothing is opened.");
-    expect(eddnStatusLine(status())).toBe("EDDN connected · 1,077 messages a minute · 998 kept (861 scans, 118 signals, 4 organic, 15 codex)");
+    expect(eddnStatusLine(status())).toBe("EDDN connected · 1,077 messages a minute · 998 kept (861 scans, 118 signals, 4 organic, 15 codex, 0 NSP signals)");
     expect(eddnStatusLine(status({ state: "reconnecting", lastError: "ECONNRESET" }))).toBe(
-      "EDDN reconnecting… · 998 kept (861 scans, 118 signals, 4 organic, 15 codex) · last error: ECONNRESET",
+      "EDDN reconnecting… · 998 kept (861 scans, 118 signals, 4 organic, 15 codex, 0 NSP signals) · last error: ECONNRESET",
     );
     expect(eddnSummary(DEFAULT_EDDN_WATCH_PREFS)).toBe("off");
     expect(eddnSummary({ ...DEFAULT_EDDN_WATCH_PREFS, on: true })).toBe("on · 2 rules · anywhere");

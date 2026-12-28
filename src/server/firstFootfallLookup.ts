@@ -33,11 +33,13 @@
  *    parameters and answers them together. A forty-hop route is one call, not forty.
  *
  * Nothing here blocks the snapshot. A name with no answer yet reads `null`, the HUD leaves the arrow
- * in its default colour, and the next snapshot after the reply carries the verdict.
+ * in its default colour, and the reply asks for a new snapshot (`onAnswer`). Nothing else would: in
+ * the galaxy map, after plotting, the game writes no more until the jump starts. For the same reason a
+ * name that has to wait its turn is asked by a timer here, not by the next snapshot.
  */
 import { EDSM_USER_AGENT } from "./edsmSystemHydration.js";
 import { edexoApiKnownNames } from "./edexoApiReads.js";
-import { edexoApiFirst, otherLookupsAllowed } from "./lookupPolicy.js";
+import { edexoApiFirst, edsmAllowed } from "./lookupPolicy.js";
 
 const EDSM_SYSTEMS_URL = "https://www.edsm.net/api-v1/systems";
 
@@ -60,8 +62,13 @@ export const LOOKUP_HOPS_AHEAD = 40;
 /** Names per request. EDSM answers a list in one call; this is politeness, not a documented cap. */
 const MAX_NAMES_PER_REQUEST = 40;
 
-/** Least time between two requests, so a route being replotted cannot become a burst. */
+/** Least time between two requests to EDSM, so a route being replotted cannot become a burst. */
 const MIN_REQUEST_GAP_MS = 5_000;
+/** The same for EDEXO-API: plotting names the target first and the route a moment later, which should not wait long. */
+export const EDEXO_API_GAP_MS = 1_000;
+/** After a failure it asks again by itself this much later, twice as long after each one in a row, up to the most. */
+export const RETRY_MS = 30_000;
+const RETRY_MOST_MS = 300_000;
 
 /** After EDSM says HTTP 429, wait this long before asking again. */
 export const RATE_LIMIT_BACKOFF_MS = 60_000;
@@ -73,13 +80,14 @@ export const RATE_LIMIT_BACKOFF_MS = 60_000;
 export type FirstFootfallBy = "edexo-api" | "edsm" | "journal";
 
 /** Why a name has no verdict. The HUD shows the arrow grey for all of them (owner, 2026-09-24). */
-export type LookupFailure = "rate-limit" | "http" | "network" | "bad-response";
+export type LookupFailure = "rate-limit" | "http" | "network" | "bad-response" | "off";
 
 /** The service in the notes: EDEXO-API while it is online (owner 2026-12-10, lookupPolicy.ts), else EDSM. */
 const FAILURE_NOTE: Record<LookupFailure, (who: string) => string> = {
   "rate-limit": (who) => `${who} rate limit — will retry`,
   http: (who) => `${who} answered with an error — will retry`,
   network: (who) => `Could not reach ${who} — will retry`,
+  off: (who) => `${who} is switched off (Options › Online data)`,
   "bad-response": (who) => `${who} sent an unexpected reply — will retry`,
 };
 
@@ -89,6 +97,8 @@ export interface FirstFootfallDeps {
   /** Seam for tests. Defaults to `fetch`. */
   fetchImpl?: typeof fetch;
   now?: () => number;
+  /** Called when a reply, or a failure, changed what the HUD has to say. */
+  onAnswer?: () => void;
   /** Seam for tests: EDEXO-API's known names (edexoApiReads). */
   edexoApiKnown?: (names: string[]) => Promise<Map<string, boolean> | undefined>;
 }
@@ -109,11 +119,17 @@ export class FirstFootfallLookup {
    * grey through the jump the commander is actually about to make.
    */
   private lastRequestAt = -Infinity;
+  /** How long the next request waits after the last: short only where EDEXO-API answered it. */
+  private gapMs = MIN_REQUEST_GAP_MS;
   private inFlight = false;
   /** name → why the last request for it failed. Cleared when a later one answers. */
   private readonly failures = new Map<string, LookupFailure>();
   /** No request before this time — set by a 429. */
   private backoffUntil = -Infinity;
+  /** Failures in a row, and when it asks again by itself after them. */
+  private failedInARow = 0;
+  private retryAt = -Infinity;
+  private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: FirstFootfallDeps) {}
 
@@ -171,13 +187,42 @@ export class FirstFootfallLookup {
     return { cached: this.known.size, pending: this.pending.size };
   }
 
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  /** The earliest the next request may leave. */
+  private nextAt(): number {
+    return Math.max(this.lastRequestAt + this.gapMs, this.backoffUntil);
+  }
+
+  /** Ask for what is left as soon as that may be: a name not asked yet at its turn, one that failed at its retry. */
+  private wakeForTheRest(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    if (this.pending.size === 0) return;
+    const untried = [...this.pending].some((n) => !this.failures.has(n));
+    const at = untried ? this.nextAt() : Math.max(this.nextAt(), this.retryAt);
+    this.timer = setTimeout(() => void this.drain(), Math.max(0, at - this.now()));
+    this.timer.unref?.();
+  }
+
   private async drain(): Promise<void> {
     if (this.inFlight || this.pending.size === 0) return;
-    const now = (this.deps.now ?? Date.now)();
-    if (now - this.lastRequestAt < MIN_REQUEST_GAP_MS) return;
-    if (now < this.backoffUntil) return;
+    if (this.now() < this.nextAt()) return this.wakeForTheRest();
     this.inFlight = true;
-    this.lastRequestAt = now;
+    this.lastRequestAt = this.now();
+    const answered = await this.ask();
+    this.inFlight = false;
+    this.gapMs = answered === "edexo-api" ? EDEXO_API_GAP_MS : MIN_REQUEST_GAP_MS;
+    this.failedInARow = answered ? 0 : this.failedInARow + 1;
+    this.retryAt = answered ? -Infinity : this.now() + Math.min(RETRY_MOST_MS, RETRY_MS * 2 ** (this.failedInARow - 1));
+    this.wakeForTheRest();
+    this.deps.onAnswer?.();
+  }
+
+  /** One request for the names waiting: who answered it, null when nobody did. Never throws. */
+  private async ask(): Promise<"edexo-api" | "edsm" | null> {
     /*
       EDEXO-API first while it is online (owner 2026-12-10: "users can only send data and have other API services as
       backup, if enabled"): one request for every name waiting; EDSM only when it can't be asked and Options allows.
@@ -192,14 +237,12 @@ export class FirstFootfallLookup {
           this.pending.delete(key(n));
           this.failures.delete(key(n));
         }
-        this.inFlight = false;
-        return;
+        return "edexo-api";
       }
-      if (!otherLookupsAllowed("known")) {
-        for (const n of all) this.failures.set(key(n), "network");
-        this.inFlight = false;
-        return;
-      }
+    }
+    if (!edsmAllowed()) {
+      for (const n of this.pending) this.failures.set(key(n), edexoApiFirst("known") ? "network" : "off");
+      return null;
     }
     const batch = [...this.pending].slice(0, MAX_NAMES_PER_REQUEST);
     const fail = (why: LookupFailure) => {
@@ -220,10 +263,10 @@ export class FirstFootfallLookup {
         headers: { Accept: "application/json", "User-Agent": EDSM_USER_AGENT },
       });
       if (!res.ok) {
-        // Leave them pending; the next snapshot tries again — after a minute when EDSM said 429.
+        // Leave them pending and try again: after a minute when EDSM said 429.
         fail(res.status === 429 ? "rate-limit" : "http");
-        if (res.status === 429) this.backoffUntil = now + RATE_LIMIT_BACKOFF_MS;
-        return;
+        if (res.status === 429) this.backoffUntil = this.lastRequestAt + RATE_LIMIT_BACKOFF_MS;
+        return null;
       }
       const rows = (await res.json()) as unknown;
       /*
@@ -237,7 +280,7 @@ export class FirstFootfallLookup {
       */
       if (!Array.isArray(rows)) {
         fail("bad-response");
-        return;
+        return null;
       }
       const returned = new Set(
         rows.map((r) => key(String((r as { name?: unknown })?.name ?? ""))).filter(Boolean),
@@ -254,12 +297,12 @@ export class FirstFootfallLookup {
         this.pending.delete(key(n));
         this.failures.delete(key(n));
       }
+      return "edsm";
     } catch {
       // Offline, or EDSM down. The names stay pending and the arrows go grey — the honest rendering
       // of "we do not know" — with the reason in the tooltip.
       fail("network");
-    } finally {
-      this.inFlight = false;
+      return null;
     }
   }
 }

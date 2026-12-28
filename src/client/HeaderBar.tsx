@@ -5,36 +5,38 @@
  * 2026-10-22; the state they read (which screen is open, the tray switch, the menu) stays here.
  */
 import { HeaderArt } from "./HeaderArt";
-import { useConfirm, useToast } from "./ui/feedback";
+import { HeaderPhoto } from "./headerArt/HeaderPhoto";
+import { plantWish } from "./headerArt/looks";
+import { useToast } from "./ui/feedback";
 import { Tooltip } from "./ui/Tooltip";
 import { IconChevronDown } from "./ui/icons";
 import { useValueFlash } from "./ui/useValueFlash";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, ReactNode } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { EncyclopediaSpawnCompare } from "./EncyclopediaModal";
-import type { AppSnapshot, FootScannedEntry, NotableBodyInfo } from "@shared/types";
+import type { AppSnapshot, OwnFindEntry, NotableBodyInfo } from "@shared/types";
 import { useFeederStatus } from "./FeederStatusPanel";
 import { ExoDataAlertsHeaderHub } from "./ExoDataAlertsHub";
 import { NoticesBell } from "./NoticesBell";
 import { ApisPill } from "./ApisPill";
+import { DataUpdatesIcon } from "./DataUpdatesIcon";
 import { measurePopoverSide, type PopoverSide } from "./ui/popoverSide";
 import { useMediaQuery, useMenuButton } from "./ui/Menu";
 import { prefetchMenuModals } from "./SharedModals";
 import { EDEXO_HEADER_TRAY_LS, readLsBool, writeLsBool } from "./lsPrefs";
 import { CopySystemButton } from "./CopySystemButton";
 import { SystemCardRow } from "./SystemCard";
-import { OwnerPhotoBanner } from "./OwnerPhotoBanner";
 import { JournalSystemSearch } from "./JournalSystemSearch";
 import { useScreenOpen } from "./tabs/TabHost";
-import { useTabSelector } from "./tabs/tabStore";
+import { setPhotoMode, useTabSelector } from "./tabs/tabStore";
 import { LiveSnapshotFreshness } from "./header/LiveSnapshotFreshness";
 import { AppMenuEntries, type MenuOpeners } from "./header/AppMenuEntries";
-import { DUE_CLASS, useGalaxyIndexDue } from "./galaxyIndexDue";
 import { CompareTray } from "./header/CompareTray";
 import { HeaderScreens } from "./header/HeaderScreens";
 import { CommanderSwitch } from "./header/CommanderSwitch";
 import { closingAttr, usePresence } from "./ui/usePresence";
-import { sendJson } from "./http";
+import { sendOrToast } from "./options/postSetting";
+import { useOpenOptions } from "./options/sections";
 
 /** A notable body's quick facts, asked for from outside the header (the body strip's notable tabs). */
 export const NOTABLE_QUICK_EVENT = "edexo-notable-quick";
@@ -42,6 +44,9 @@ export const NOTABLE_QUICK_EVENT = "edexo-notable-quick";
 export const NOTABLE_HOVER_EVENT = "edexo-notable-hover";
 /** How long the pointer rests on a notable body before its quick facts show (ms): crossing the list flashes none. */
 const NOTABLE_HOVER_MS = 150;
+
+/** The app's name beside EDEXO in the bar. */
+const APP_NAMES = { compare: "Compare", colonize: "Colonize", trader: "Trader" } as const;
 
 /**
  * The app bar, its tray and every screen tab — shared by the two apps on this shell (1.3.0, owner 2026-10-22):
@@ -65,19 +70,18 @@ export const HeaderBar = memo(function HeaderBar({
   connected: boolean;
   /** Drawn from the last load's copy while the live state is on its way (headerCache.ts). */
   connecting?: boolean;
-  onFootCatalogNavigate?:(e: FootScannedEntry) => void;
+  onFootCatalogNavigate?:(e: OwnFindEntry) => void;
   onDiscoveriesNavigate?: (systemAddress: number, bodyKey?: string) => void;
   onGoToBioBody?: (bodyKey: string) => void;
   encyclopediaSpawnCompare: EncyclopediaSpawnCompare | null;
   onOpenSystemMap: () => void;
-  app?: "compare" | "colonize";
+  app?: "compare" | "colonize" | "trader";
   /** Colonize: what its tray shows (the hold, the next stop, sites building) instead of Compare's. */
   trayContent?: ReactNode;
   /** The tray toggle's words, e.g. "the hold, next stop and sites". */
   trayLabel?: string;
 }) {
   const compare = app === "compare";
-  const confirm = useConfirm();
   const toast = useToast();
   const scanDataOn = snap.includeExplorationScanDataInDataValue === true;
   const explorationCr = snap.explorationScanDataValueCredits ?? 0;
@@ -87,6 +91,7 @@ export const HeaderBar = memo(function HeaderBar({
   const pendingSamplesFlash = useValueFlash(snap.organicPendingSampleCount);
   const [dataBreakdownOpen, setDataBreakdownOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  useOpenOptions(useCallback(() => setOptionsOpen(true), []));
   const [sessionOpen, setSessionOpen] = useScreenOpen("session");
   const [eddnOpen, setEddnOpen] = useScreenOpen("eddn");
   const [engineeringOpen, setEngineeringOpen] = useScreenOpen("engineering");
@@ -108,6 +113,9 @@ export const HeaderBar = memo(function HeaderBar({
   const [boxelOpen, setBoxelOpen] = useScreenOpen("boxels");
   const [statsOpen, setStatsOpen] = useScreenOpen("stats");
   const [browserOpen] = useScreenOpen("browser");
+  const [photoPlantsOpen, setPhotoPlantsOpen] = useScreenOpen("photoPlants");
+  const photoMode = snap.ownerTools === true && snap.photoMode === true;
+  useEffect(() => setPhotoMode(photoMode), [photoMode]);
   const galaxyTab = useTabSelector((s) => s.on && s.tabs.includes("galaxy"));
   // The menu's panel openers, one object for the header's life (useState setters never change).
   const menuOpeners: MenuOpeners = useMemo(
@@ -126,6 +134,7 @@ export const HeaderBar = memo(function HeaderBar({
       setEngineeringOpen,
       setEddnOpen,
       setScanRouteOpen,
+      setPhotoPlantsOpen,
       setOptionsOpen,
     }),
     [
@@ -142,6 +151,7 @@ export const HeaderBar = memo(function HeaderBar({
       setEngineeringOpen,
       setEddnOpen,
       setScanRouteOpen,
+      setPhotoPlantsOpen,
     ],
   );
   const [notableQuick, setNotableQuick] = useState<{
@@ -164,6 +174,7 @@ export const HeaderBar = memo(function HeaderBar({
   const closeEddn = useCallback(() => setEddnOpen(false), [setEddnOpen]);
   const closeEngineering = useCallback(() => setEngineeringOpen(false), [setEngineeringOpen]);
   const closeScanRoute = useCallback(() => setScanRouteOpen(false), [setScanRouteOpen]);
+  const closePhotoPlants = useCallback(() => setPhotoPlantsOpen(false), [setPhotoPlantsOpen]);
   /*
     A notable body's quick facts (owner, 2026-10-31, plan 1.3.4 S-8): shown while it is hovered and gone when the
     pointer leaves it; a click keeps them (a second click on the same body puts them away) until a jump to another
@@ -231,8 +242,6 @@ export const HeaderBar = memo(function HeaderBar({
   const menuRef = useRef<HTMLDivElement | null>(null);
   // From 1,700 px the entries sit in the bar (cockpit.css); below, they are the dropdown.
   const menuInBar = useMediaQuery("(min-width: 1700px)");
-  // The Galaxy map entry pulses for a newer galaxy index; folded into the menu, the menu button pulses with it.
-  const indexDue = useGalaxyIndexDue();
   const menu = useMenuButton<HTMLButtonElement, HTMLDivElement>(menuOpen, setMenuOpen);
   useEffect(() => prefetchMenuModals(), []);
   /** Which way the menu opens; the rule is shared with the alerts popover. */
@@ -260,89 +269,35 @@ export const HeaderBar = memo(function HeaderBar({
     writeLsBool(EDEXO_HEADER_TRAY_LS, trayOpen);
   }, [trayOpen]);
 
-  const toggleExplorationScanData = () => {
-    void (async () => {
-      try {
-        const r = await sendJson("/api/settings/include-exploration-scan-data", { value: !scanDataOn });
-        const j = (await r.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        if (!r.ok) throw new Error(j?.error || r.statusText);
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Could not update setting.");
-      }
-    })();
-  };
-
-  /* The Data value window's "+30% Pranav Antal bonus" (owner, 2026-10-03): a saved setting. */
-  const togglePranavAntal = (on: boolean) => {
-    void (async () => {
-      try {
-        const r = await sendJson("/api/settings/pranav-antal-bonus", { value: on });
-        const j = (await r.json().catch(() => null)) as { error?: string } | null;
-        if (!r.ok) throw new Error(j?.error || r.statusText);
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Could not update setting.");
-      }
-    })();
-  };
-  /*
-    The Data value window's "Selling at a fleet carrier (−25 %)" (owner, 2026-10-03) and "My own
-    carrier (−15 %)" under it (2026-10-04): saved settings.
-  */
-  const postCarrierSetting = (route: string, on: boolean) => {
-    void (async () => {
-      try {
-        const r = await sendJson(route, { value: on });
-        const j = (await r.json().catch(() => null)) as { error?: string } | null;
-        if (!r.ok) throw new Error(j?.error || r.statusText);
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Could not update setting.");
-      }
-    })();
-  };
-
-  const resetExobiology = () => {
-    void (async () => {
-      const ok = await confirm({
-        title: "Reset exobiology tracking?",
-        message:
-          "This clears scan progress toward completed samples, the pending “Data value” total, and " +
-          "first-footfall / WasFootfalled flags held in memory.\n\n" +
-          "Your Elite journal files on disk are not modified — restarting the app and re-merging " +
-          "journals rebuilds this state from the logs.",
-        confirmLabel: "Reset tracking",
-        tone: "danger",
-      });
-      if (!ok) return;
-      try {
-        const r = await sendJson("/api/exobiology/reset", { confirm: true });
-        const j = (await r.json().catch(() => null)) as {
-          error?: string;
-        } | null;
-        if (!r.ok) throw new Error(j?.error || r.statusText);
-      } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Could not reset.");
-      }
-    })();
-  };
+  const saveSwitch = (route: string, value: boolean) => void sendOrToast(route, { value }, toast);
+  const toggleExplorationScanData = () => saveSwitch("/api/settings/include-exploration-scan-data", !scanDataOn);
 
   const cmdr = snap.commanderName?.trim();
   /*
-    What the header picture says about the body on show (HeaderArt.tsx): its kind of land, and the genera the app
-    shows for it (not the unlikely ones), likeliest first. Plain strings, so the picture rebuilds only when they change.
+    What the header picture says about the body on show (HeaderArt.tsx): its kind of land, its air, the star that
+    lights it, and the species the app shows for it (not the unlikely ones), likeliest first, each in the colour found
+    or expected there. Plain strings, so the picture rebuilds only when they change.
   */
   const artBody = useMemo(() => {
     const key = encyclopediaSpawnCompare?.bodyKey ?? null;
     const body = key ? snap.bodies.find((b) => b.state.key === key) : undefined;
-    const genera: string[] = [];
-    for (const m of body?.matches ?? []) if (!m.unlikely && !genera.includes(m.entry.genusDataDir)) genera.push(m.entry.genusDataDir);
-    return { key, planetClass: encyclopediaSpawnCompare?.scan?.PlanetClass ?? null, genera: genera.join(",") };
-  }, [encyclopediaSpawnCompare, snap.bodies]);
+    const scan = encyclopediaSpawnCompare?.scan;
+    const plants = (body?.matches ?? []).filter((m) => !m.unlikely).map((m) => plantWish(m.entry, m.confirmedColour ?? m.predictedColour));
+    return {
+      bodyKey: key,
+      planetClass: scan?.PlanetClass ?? null,
+      atmosphere: scan?.AtmosphereType ?? null,
+      starType: encyclopediaSpawnCompare?.speciesMatchContext?.parentStarType ?? snap.primaryStarsHeader?.stars[0]?.fullSpectralNotation?.match(/^[A-Za-z]+/)?.[0] ?? null,
+      plants: plants.slice(0, 10).join(","),
+    };
+  }, [encyclopediaSpawnCompare, snap.bodies, snap.primaryStarsHeader]);
+  const artPlace = { system: snap.viewingSystemName ?? snap.currentSystem, ...artBody };
+  const headerRef = useRef<HTMLElement | null>(null);
 
   return (
-    <header className="top">
-      <HeaderArt system={snap.viewingSystemName ?? snap.currentSystem} bodyKey={artBody.key} planetClass={artBody.planetClass} genera={artBody.genera} />
+    <header className="top" ref={headerRef}>
+      <HeaderArt {...artPlace} />
+      <HeaderPhoto {...artPlace} header={headerRef} />
       {/*
         Three zones, not one wrapping row.
 
@@ -359,9 +314,9 @@ export const HeaderBar = memo(function HeaderBar({
         <div className="appbar-left">
           {/* Two rows (plan-1.4.6 §92, owner 2026-12-10): the mark as tall as both, EDEXO over the app's name. */}
           <img src="/edexo-icon-124.webp" alt="" className="appbar-mark" width={36} height={36} />
-          <span className="appbar-wordmark logo" aria-label={compare ? "EDEXO Compare" : "EDEXO Colonize"}>
+          <span className="appbar-wordmark logo" aria-label={`EDEXO ${APP_NAMES[app]}`}>
             <span className="appbar-wordmark__brand">EDEXO</span>
-            <span className="appbar-wordmark__app">{compare ? "Compare" : "Colonize"}</span>
+            <span className="appbar-wordmark__app">{APP_NAMES[app]}</span>
           </span>
         </div>
 
@@ -399,6 +354,8 @@ export const HeaderBar = memo(function HeaderBar({
           {/* Online services EDEXO asks and sends to (owner 2026-12-12); a button: its list opens below. The game
               servers' status (the FDev pill until 2026-12-12) is its Frontier row. */}
           <ApisPill snap={snap} />
+          {/* Download / update data, always there: pulses with a count while downloads are due, the galaxy map's among them. */}
+          <DataUpdatesIcon />
 
           {/* Pinned to the right, on the same row as the wordmark and the system — the owner's ask. */}
           {cmdr ? (
@@ -417,12 +374,11 @@ export const HeaderBar = memo(function HeaderBar({
             <div className="appbar-menu-wrap" ref={menuRef}>
               <button
                 type="button"
-                className={`appbar-icon-btn appbar-menu-btn${menuOpen ? " appbar-menu-btn--open" : ""}${indexDue && !menuInBar && !menuOpen ? ` ${DUE_CLASS}` : ""}`}
+                className={`appbar-icon-btn appbar-menu-btn${menuOpen ? " appbar-menu-btn--open" : ""}`}
                 {...menu.buttonProps}
                 onClick={menu.toggle}
                 aria-label="Menu"
-                // Same names and order as the entries (UI review F2).
-                title="Menu: My discoveries, Unfinished business, Carriers, Points of interest, Statistics, Data feeder, Galaxy map, Encyclopedia, Achievements, Session log, Options"
+                title="Menu"
               >
                 <span className="appbar-menu-glyph" aria-hidden="true" />
               </button>
@@ -431,7 +387,7 @@ export const HeaderBar = memo(function HeaderBar({
                 {...(menuInBar ? { role: "group", "aria-label": "Screens" } : menu.menuProps)}
                 onClick={() => setMenuOpen(false)}
               >
-                <AppMenuEntries feederAvailable={feeder.available} open={menuOpeners} asMenu={!menuInBar} />
+                <AppMenuEntries feederAvailable={feeder.available} photoMode={photoMode} open={menuOpeners} asMenu={!menuInBar} />
               </div>
             </div>
             <Tooltip
@@ -475,7 +431,6 @@ export const HeaderBar = memo(function HeaderBar({
         />
       ) : null}
       {/* The owner's photo targets in this system (his exe only: nothing renders elsewhere). */}
-      {compare ? <OwnerPhotoBanner systemAddress={snap.currentSystemAddress} scans={snap.dScanBodies?.found ?? 0} /> : null}
 
       {compare && tray.mounted ? (
         <CompareTray
@@ -535,14 +490,15 @@ export const HeaderBar = memo(function HeaderBar({
         closeEngineering={closeEngineering}
         scanRouteOpen={scanRouteOpen}
         closeScanRoute={closeScanRoute}
+        photoPlantsOpen={photoPlantsOpen}
+        closePhotoPlants={closePhotoPlants}
         dataBreakdownOpen={dataBreakdownOpen}
         setDataBreakdownOpen={setDataBreakdownOpen}
         scanDataOn={scanDataOn}
-        togglePranavAntal={togglePranavAntal}
-        postCarrierSetting={postCarrierSetting}
+        togglePranavAntal={(on) => saveSwitch("/api/settings/pranav-antal-bonus", on)}
+        postCarrierSetting={saveSwitch}
         optionsOpen={optionsOpen}
         setOptionsOpen={setOptionsOpen}
-        resetExobiology={resetExobiology}
         feederOpen={feederOpen}
         setFeederOpen={setFeederOpen}
         feeder={feeder}

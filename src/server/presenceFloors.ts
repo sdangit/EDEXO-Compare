@@ -9,7 +9,6 @@ import type {
   PlanetScan,
   SpeciesDatabase,
   SpeciesMatch,
-  SpeciesMatchContext,
 } from "../shared/types.js";
 import type { GameStateStore } from "./gameState.js";
 import { collectOwnOrganicLockSpeciesIds } from "./organicLocks.js";
@@ -17,8 +16,6 @@ import { filterByGenusHints } from "./genusMatchUtils.js";
 import { regionIndexForSystem } from "./regionMapData.js";
 import { REGION_PRIOR_WEIGHT, rankSpeciesOnBody } from "./speciesLikelihood.js";
 import { applyMeasuredOdds } from "./measuredOdds.js";
-
-/* The region-prior weight now lives with the other model constants; see REGION_PRIOR_WEIGHT. */
 
 /**
  * klightspeed region index for the body's own system, or null when its position is not known.
@@ -84,15 +81,12 @@ export function attachPresenceProbability(
   store: GameStateStore,
   /** The system's main star (the match context's), for a measured rate that rests on it (measuredOdds.ts). */
   mainStarClass: string | null = null,
-  /** The body's match context, so each species is scored on its predicted colour's profile (colourProfiles.ts). */
-  matchContext: SpeciesMatchContext | null = null,
 ): void {
   if (!scan) return;
   const shown = matches.filter((m) => !m.unlikely);
   if (shown.length === 0) return;
   const { ranked } = rankSpeciesOnBody(shown, scan, rec, journalHost, {
     root,
-    matchContext,
     regionPrior: true,
     regionIndex: regionIndexForBody(store, b, root),
     regionPriorWeight: REGION_PRIOR_WEIGHT,
@@ -246,26 +240,6 @@ export function floorKeptReason(m: SpeciesMatch): { why: FloorKept; pct: number 
 }
 
 /**
- * Push the long shots behind "show unlikely".
- *
- * Reported from the field twice: an icy moon offering Fonticulua upupam at 2.6 % and a Fungoida at
- * 1.5 %, on a body where other candidates were well clear of the floor. Nothing was wrong with the
- * numbers — the panel was simply showing rows its own model had already judged.
- *
- * Three things it will not do:
- *
- *  - **Show fewer genera than the body has signals.** One signal is one genus with one species of it
- *    (owner, 2026-11-11; review 2026-11-10 A7), Brain Trees aside, several of which can grow on one body:
- *    four candidate genera for four signals are all four there, whatever the model makes of one. The best row
- *    of each genus the floor would empty comes back, likeliest first, until the count is met (signalSlots).
- *    This replaces the one-row rule of 2026-09 (a 4.7 % row beside a 100 % one was the complaint): with one
- *    signal the list still keeps one row.
- *  - **Touch an unmeasured row.** `presenceProbabilityPercent` is null when the model has no opinion
- *    — no profile, too few observed bodies. Null is "unmeasured", never "unlikely".
- *  - **Argue with the commander's own boots.** A species he has sampled on this body stays, whatever
- *    the model thinks of it.
- */
-/**
  * The likeliest shown row of each genus a similar twin moon's DSS named (`siblingGenusHints`, review 2026-11-10 A3),
  * before this body has a DSS of its own: the twin's genus is the hint, not its species (twins differ by up to 120 K).
  * These rows keep their place: the presence floor and the genus veto pass them over.
@@ -288,6 +262,26 @@ export function twinGenusRows<M extends Pick<SpeciesMatch, "entry" | "unlikely" 
   return out;
 }
 
+/**
+ * Push the long shots behind "show unlikely".
+ *
+ * Reported from the field twice: an icy moon offering Fonticulua upupam at 2.6 % and a Fungoida at
+ * 1.5 %, on a body where other candidates were well clear of the floor. Nothing was wrong with the
+ * numbers — the panel was simply showing rows its own model had already judged.
+ *
+ * Three things it will not do:
+ *
+ *  - **Show fewer genera than the body has signals.** One signal is one genus with one species of it
+ *    (owner, 2026-11-11; review 2026-11-10 A7), Brain Trees aside, several of which can grow on one body:
+ *    four candidate genera for four signals are all four there, whatever the model makes of one. The best row
+ *    of each genus the floor would empty comes back, likeliest first, until the count is met (signalSlots).
+ *    This replaces the one-row rule of 2026-09 (a 4.7 % row beside a 100 % one was the complaint): with one
+ *    signal the list still keeps one row.
+ *  - **Touch an unmeasured row.** `presenceProbabilityPercent` is null when the model has no opinion
+ *    — no profile, too few observed bodies. Null is "unmeasured", never "unlikely".
+ *  - **Argue with the commander's own boots.** A species he has sampled on this body stays, whatever
+ *    the model thinks of it.
+ */
 export function demoteBelowPresenceFloor(
   matches: SpeciesMatch[],
   b: BodyExoState,
@@ -481,9 +475,8 @@ function demoteBelowGenusShareFloor(matches: SpeciesMatch[], confirmed: Set<stri
 /**
  * A species the commander has sampled on this body belongs in the list, banner and all.
  *
- * The owner, on Bacterium omentum at `Synookooe WW-F b55-0 A 2 a`: *"keep the [unlikely] banner
- * after the name. But do not continue to hide it in the unlikely list if the user scans it, it
- * should go into candidate species with the [unlikely] banner."*
+ * It keeps the [unlikely] banner after its name, but once scanned it is not hidden in the unlikely list any
+ * more: it stands among the candidate species (found with Bacterium omentum).
  *
  * He is right, and the reason is that the two facts are not in competition. "Unlikely" is the app's
  * opinion about a body it has never stood on; a sample is the commander's own boots. Collapsing the
@@ -505,13 +498,28 @@ export function markSampledDespiteUnlikely(
   b: BodyExoState,
   db: SpeciesDatabase,
 ): void {
+  for (const m of sampledRows(matches, b, db)) if (m.unlikely) m.sampledHere = true;
+}
+
+/**
+ * The rows of species sampled on this body. A Log already resolves the species, so `organicAnalysisComplete` is too
+ * strict a test: one sample is proof the plant is on the body, whatever the remaining two would add.
+ */
+function sampledRows(matches: SpeciesMatch[], b: BodyExoState, db: SpeciesDatabase): SpeciesMatch[] {
   const sampled = new Set(collectOwnOrganicLockSpeciesIds(b.organicGenusLocks, db));
-  if (sampled.size === 0) return;
-  for (const m of matches) {
-    // A Log already resolves the species, so `organicAnalysisComplete` is too strict a test here:
-    // one sample is proof the plant is on the body, whatever the remaining two would add.
-    if (m.unlikely && (sampled.has(m.entry.id) || m.organicAnalysisComplete === true)) {
-      m.sampledHere = true;
-    }
+  if (sampled.size === 0) return [];
+  return matches.filter((m) => sampled.has(m.entry.id) || m.organicAnalysisComplete === true);
+}
+
+/** A plant sampled here is there: 100 %, whatever the app gave it (kept on the row). After every pass that reads chances. */
+export function settleSampledChances(matches: SpeciesMatch[], b: BodyExoState, db: SpeciesDatabase): void {
+  for (const m of sampledRows(matches, b, db)) {
+    m.chanceBeforeSample = m.presenceProbabilityPercent ?? null;
+    m.presenceProbabilityPercent = 100;
   }
+}
+
+/** The app's own chance for a row, also when a sample has settled it: what a judge of the predictions reads. */
+export function predictedChance(m: Pick<SpeciesMatch, "presenceProbabilityPercent" | "chanceBeforeSample">): number | null {
+  return (m.chanceBeforeSample !== undefined ? m.chanceBeforeSample : m.presenceProbabilityPercent) ?? null;
 }

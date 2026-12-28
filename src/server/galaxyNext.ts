@@ -1,5 +1,5 @@
 /**
- * "Next target" (G5, docs/galaxy-plan-28092026.md — the reason the map was rebuilt): the nearest
+ * "Next target" (G5, galaxy-plan-28092026 — the reason the map was rebuilt): the nearest
  * system to the ship worth at least X that the commander has not already done.
  *
  * - Worth: the recorded species at 1× (his answer, 2026-09-28: the index is other commanders'
@@ -33,7 +33,7 @@ export function doneAddresses(store: GameStateStore): { analysed: Set<number>; v
     const addr = Number(key.slice(0, key.indexOf(":")));
     if (Number.isFinite(addr)) analysed.add(addr);
   }
-  for (const b of store.bodies.values()) if (footOrganicLocks(b.organicGenusLocks).length) analysed.add(b.systemAddress);
+  for (const b of store.bodies.withLife()) if (footOrganicLocks(b.organicGenusLocks).length) analysed.add(b.systemAddress);
   return { analysed, visited: new Set(store.visitedSystems.keys()) };
 }
 

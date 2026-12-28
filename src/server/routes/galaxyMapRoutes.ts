@@ -9,9 +9,11 @@ import { encodeTile, parseCellParam, sectorNames, tileIndex } from "../galaxyTil
 import { galaxyCellsAsync } from "../galaxyMapCache.js";
 import { loadBioIndexAsync, TIER_BODIES_KNOWN, TIER_CODEX, TIER_DSS, TIER_FSS } from "../bioIndex.js";
 import { galaxySystemSpecies, galaxySystemValues } from "../galaxyValueSearch.js";
-import { findPlottedSystems } from "../navRouteLog.js";
+import { findPlottedSystems, plottedSystems } from "../navRouteLog.js";
 import { systemFromName } from "../systemFromName.js";
-import { H_WITHIN_LY, nearestWolfRayets } from "../wolfRayetList.js";
+import { systemLogged } from "../systemLogged.js";
+import { checkWolfRayets, nearestWolfRayets, prepareWolfRayets, type SeenStar } from "../wolfRayetList.js";
+import type { WolfRayetListDTO } from "../../shared/dto/wolfRayets.js";
 import { plottedTag } from "../../shared/plottedTag.js";
 import { loadRegionMap } from "../regionMapData.js";
 import { galaxyFind, galaxySector } from "../galaxyFind.js";
@@ -19,19 +21,19 @@ import { doneAddresses, MAX_PLAN_STOPS, nextTarget, ordinalsOf } from "../galaxy
 import type { GalaxyFindDTO, GalaxySystemDTO } from "../../shared/dto/galaxy.js";
 import { loadSystemTraits } from "../galaxyTraits.js";
 import { loadMainGiants, mainGiantOf } from "../mainGiants.js";
-import { mainStarRecord } from "../../shared/mainStar.js";
 import { isGiantStarType } from "../../shared/starTypeNames.js";
 import { STAR_CLASSES } from "../../shared/galaxyTraits.js";
 import { loadStationsIndex, stationsStatus } from "../stationsFile.js";
+import { mainStarTypeIn } from "../systemScanFacts.js";
 import { noIndex, sendBinary } from "./galaxyHttp.js";
 
 
-/** His own scan of a system's main star, when it is a giant (a system Spansh does not have, Dryi Aoc AI-H d11-235). */
+/** His own scan of a system's main star, when it is a giant (for a system Spansh does not have). */
 function ownGiant(opts: HttpServerOptions, id64: bigint): string | null {
   const store = opts.getJournalStore?.();
   if (!store) return null;
   const addr = Number(id64);
-  const t = mainStarRecord([...store.liveScansInSystem(addr), ...store.soldScansInSystem(addr)])?.starType;
+  const t = mainStarTypeIn(store, addr);
   return t && isGiantStarType(t) ? t : null;
 }
 
@@ -62,6 +64,7 @@ export function registerGalaxyMapRoutes(app: express.Express, opts: HttpServerOp
       .filter((i) => Number.isInteger(i) && i >= 0 && i < index.systemCount);
     const out: Record<number, string> = {};
     for (const i of ids) out[i] = index.nameOf(i);
+    res.setHeader("X-Galaxy-Systems", String(index.systemCount)); // a map drawn from another index draws itself again
     res.json(out);
   });
 
@@ -147,11 +150,15 @@ export function registerGalaxyMapRoutes(app: express.Express, opts: HttpServerOp
   // (split out, discuss item 30, 1.3.1); registered in the same order, from httpServer.ts.
 
   /*
-    Predicted first-discovery Wolf-Rayet stars (owner 2026-12-01, queue item 7; server/wolfRayetList.ts): the nearest
-    sectors to `x,y,z` (else where he is) with systems of a share of `min` or more (default 0.5), `limit` sectors
-    (default 8, at most 50) with their likeliest few, and how many such systems the galaxy holds.
+    Predicted first-discovery Wolf-Rayet stars (server/wolfRayetList.ts): the nearest sectors to `x,y,z` (else where he
+    is) with systems of a share of `min` or more (default 0.25), `limit` sectors (default 8, at most 50) with their
+    nearest few, how many such systems the galaxy holds, and the predictions the game has answered since: every star
+    he targeted, plotted a route through or visited. Of those listed, and of the ones on his route now, EDSM and Spansh
+    are asked whether they have them; the answers are in the next reply.
   */
-  app.get("/api/galaxy/wolf-rayets", (req, res) => {
+  // The first question makes the list, in slices; a throw goes to Express either way.
+  const listReady: express.RequestHandler = (_req, _res, next) => void prepareWolfRayets(getProjectRoot()).then(() => next(), next);
+  app.get("/api/galaxy/wolf-rayets", listReady, (req, res) => {
     const num = (v: unknown) => (v != null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
     const here = opts.getJournalStore?.()?.commanderPos ?? opts.getCommanderPosition?.() ?? null;
     const x = num(req.query.x);
@@ -160,11 +167,27 @@ export function registerGalaxyMapRoutes(app: express.Express, opts: HttpServerOp
     const from: [number, number, number] | null =
       x != null && y != null && z != null ? [x, y, z] : here ? [here.x, here.y, here.z] : null;
     if (!from) return void res.json({ ok: false, error: "No position to measure from." });
-    const min = Math.max(0.1, Math.min(0.99, num(req.query.min) ?? 0.5));
+    const min = Math.max(0.1, Math.min(0.99, num(req.query.min) ?? 0.25));
     const limit = Math.max(1, Math.min(50, Math.floor(num(req.query.limit) ?? 8)));
-    const found = nearestWolfRayets(getProjectRoot(), from, min, limit);
+    const store = opts.getJournalStore?.() ?? null;
+    const seen: SeenStar[] = [...plottedSystems(), ...(store?.targetedSystems.values() ?? [])];
+    for (const [address, starClass] of store?.systemStarClass ?? []) {
+      const name = store!.visitedSystems.get(address);
+      if (name) seen.push({ name, starClass });
+    }
+    const plotted = new Set((store?.liveNavRoute ?? []).map((w) => w.systemAddress));
+    if (store?.fsdTarget) plotted.add(store.fsdTarget.systemAddress);
+    const visited = (a: number) => !!store?.visitedSystems.has(a);
+    const logged = (a: string) => systemLogged.answer(a);
+    const found = nearestWolfRayets(getProjectRoot(), from, min, limit, { seen, visited, logged, plotted: (a) => plotted.has(a) });
     if (!found) return void res.json({ ok: false, error: "The Wolf-Rayet table is not in this build." });
-    res.json({ ok: true, min, withinLy: H_WITHIN_LY, ...found });
+    const checked = checkWolfRayets(getProjectRoot(), seen);
+    const listed = found.sectors.flatMap((g) => g.systems).filter((s) => s.seen);
+    const onRoute = checked.filter((c) => c.right && plotted.has(Number(c.address)) && !visited(Number(c.address)));
+    void systemLogged.request([...onRoute, ...listed]);
+    for (const s of [...listed, ...checked]) s.logged = logged(s.address);
+    const list: WolfRayetListDTO = { min, ...found, checked };
+    res.json({ ok: true, ...list });
   });
 
   /** Regions are the client's; this finds sectors and systems by name: `?q=`. */

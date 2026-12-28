@@ -3,13 +3,13 @@
  * to get system info"). Asked first where its data is whole; Spansh / EDSM stay the fallback, so a service that is
  * down, not live yet or slow costs one short timeout and then nothing for a while (the breaker).
  *
- * What it serves today: systems (name, place, main star, body count), bodies with type / terraforming / signals /
- * genera, and a boxel's systems in one key range. Not yet: the gas shares, materials, orbits and the rest a body's
- * full hydration needs, so Spansh keeps that (plan-1.4.6 §7).
+ * What it serves: systems (name, place, main star, body count), bodies with type / terraforming / signals / genera,
+ * where a Scan reached it also orbits, gas shares and materials (edexoApiRemoteSystem.ts `deepFieldsOf`), and a
+ * boxel's systems in one key range.
  */
 import { gunzipSync } from "node:zlib";
 import { APP_USER_AGENT } from "./appVersion.js";
-import { edexoApiAvailable, edexoApiUrl } from "./edexoApiUploader.js";
+import { edexoApiAvailable, edexoApiUrl } from "./edexoApiAddress.js";
 import { lookupMode } from "./lookupPolicy.js";
 
 export interface EdexoApiReply {
@@ -142,7 +142,19 @@ export class EdexoApiClient {
    */
   async postJsonAnswer<T>(path: string, body: unknown, timeoutMs = this.timeoutMs): Promise<{ status: number; value?: T | null; error?: string }> {
     if (!this.usable || this.paused(path)) return { status: 0, error: "EDEXO-API can't be asked right now." };
-    const r = await this.post(`${this.base()}${path}`, JSON.stringify(body), this.headers(), timeoutMs);
+    return this.answerOf<T>(await this.post(`${this.base()}${path}`, JSON.stringify(body), this.headers(), timeoutMs), path);
+  }
+
+  /**
+   * GET a part of the service it may not have switched on, as postJsonAnswer (review 2026-12-18: the Trader's search
+   * read through getJson, so a 503 "not available here" or a slow first search opened the breaker every look-up shares).
+   */
+  async getJsonAnswer<T>(path: string, timeoutMs = this.timeoutMs): Promise<{ status: number; value?: T | null; error?: string }> {
+    if (!this.usable || this.paused(path)) return { status: 0, error: "EDEXO-API can't be asked right now." };
+    return this.answerOf<T>(await this.get(`${this.base()}${path}`, this.headers(), timeoutMs), path);
+  }
+
+  private answerOf<T>(r: EdexoApiReply, path: string): { status: number; value?: T | null; error?: string } {
     const said = (): string | undefined => {
       try {
         const e = (JSON.parse(r.body) as { error?: unknown }).error;
@@ -251,6 +263,8 @@ export function edexoApiSystemAsSpansh(s: EdexoApiBoxelSystem): Record<string, u
     y: s.y,
     z: s.z,
     body_count: Math.max(s.fssBodies ?? 0, real.length),
+    // Not Spansh's: whether that number is the game's own (Spansh never says).
+    ...(s.fssBodies != null && s.fssBodies > 0 ? { fss_count: s.fssBodies } : {}),
     bodies: real.map((b) => ({
       name: b.name ? `${s.name} ${b.name}` : s.name,
       type: KIND[b.kind ?? 0] || null,

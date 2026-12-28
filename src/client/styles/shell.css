@@ -109,6 +109,11 @@ html.custom-title-bar:not([data-streamer]) .app-shell {
   gap: 0.35rem 0.65rem;
 }
 
+/* A link in plain text: the browser's own blue cannot be read on the dark page. `:where`, so any class of its own wins. */
+:where(a:any-link) {
+  color: var(--accent-bright);
+}
+
 .app-legal-footer a {
   color: var(--accent-bright);
   text-decoration: none;
@@ -174,7 +179,7 @@ html.custom-title-bar:not([data-streamer]) .app-shell {
 }
 
 /* The header artwork (HeaderArt.tsx): over the gradient, under everything else in the card. Drawn on
-   canvases from the scheme's accent (headerArt/scene.ts), so no colour of it is set here. */
+   canvases in the place's colours or the scheme's (headerArt/looks.ts), so no colour of it is set here. */
 .top > .header-art.header-art {
   position: absolute;
   inset: 0;
@@ -184,8 +189,9 @@ html.custom-title-bar:not([data-streamer]) .app-shell {
   pointer-events: none;
   overflow: hidden;
   border-radius: inherit;
+  isolation: isolate; /* two pictures add up while one gives way to the other (headerArt/stage.ts) */
 }
-/* Its layers (headerArt/scene.ts): canvases stacked over the whole card; the light layer sets its own band. */
+/* Its layers (headerArt/groundScene.ts, scene.ts): canvases stacked over the whole card, which set their own size. */
 .header-art > div {
   position: absolute;
   inset: 0;
@@ -245,23 +251,6 @@ html.custom-title-bar:not([data-streamer]) .app-shell {
   color: var(--accent-bright);
   background: var(--accent-a12);
   box-shadow: 0 0 10px var(--accent-glow);
-}
-
-.btn-top-danger {
-  font: inherit;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  padding: 0.38rem 0.72rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(232, 96, 80, 0.65);
-  background: rgba(40, 18, 14, 0.92);
-  color: #f7a898;
-  cursor: pointer;
-}
-
-.btn-top-danger:hover {
-  border-color: #e86050;
-  color: #ffc8be;
 }
 
 .btn-top-neutral {
@@ -398,7 +387,7 @@ html.custom-title-bar:not([data-streamer]) .app-shell {
   top: calc(100% + 6px);
   z-index: var(--z-popover);
   min-width: min(380px, calc(100vw - 24px));
-  max-width: 440px;
+  max-width: min(440px, calc(100vw - 16px));
   max-height: min(72vh, 560px);
   overflow: auto;
   padding: 0.55rem 0.65rem;
@@ -406,51 +395,6 @@ html.custom-title-bar:not([data-streamer]) .app-shell {
   border: 1px solid var(--accent-a38);
   border-radius: var(--radius-md);
   box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55);
-}
-
-.exo-data-alerts-popover__detect {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem;
-  margin-bottom: 0.5rem;
-  padding-bottom: 0.45rem;
-  border-bottom: 1px solid rgba(120, 120, 130, 0.38);
-}
-
-.exo-data-alerts-popover__detect-label {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-  margin-right: 0.1rem;
-}
-
-.exo-data-alerts-source-toggle {
-  font-size: var(--fs-sm) !important;
-  padding: 0.26rem 0.52rem !important;
-}
-
-.exo-data-alerts-scan-btn {
-  font: inherit;
-  font-size: var(--fs-sm) !important;
-  font-weight: 700;
-  padding: 0.3rem 0.65rem !important;
-  margin-left: auto;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(52, 211, 153, 0.55);
-  background: rgba(22, 101, 70, 0.45);
-  color: #d1fae5;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.exo-data-alerts-scan-btn:hover:not(:disabled) {
-  background: rgba(34, 148, 105, 0.55);
-  border-color: rgba(110, 231, 183, 0.65);
-}
-
-.exo-data-alerts-scan-btn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .exo-data-alerts--in-popover {
@@ -462,28 +406,6 @@ html.custom-title-bar:not([data-streamer]) .app-shell {
   color: var(--accent-bright);
   opacity: 0.92;
   margin-bottom: 0.1rem;
-}
-
-.options-modal .options-tier-field {
-  margin-bottom: 1.25rem;
-}
-
-.options-modal .options-tier-field label {
-  display: block;
-  font-size: var(--fs-md);
-  font-weight: 600;
-  margin-bottom: 0.35rem;
-}
-
-.options-modal .options-tier-field input[type="range"] {
-  width: 100%;
-  max-width: 420px;
-}
-
-.options-modal .options-tier-value {
-  font-size: var(--fs-md);
-  color: var(--muted);
-  margin-top: 0.25rem;
 }
 
 .data-value-pill {

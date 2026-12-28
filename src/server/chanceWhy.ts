@@ -3,8 +3,9 @@
  * 2026-10-11).
  *
  * The number comes from a chain (the ranking model, the genus prior, the measured odds, the fitted
- * which-of-the-genus tables for eight genera), and a raw term of it — a log-probability — means
- * nothing to a reader. What does: how often this genus grows on bodies like this one, how this species
+ * which-of-the-genus tables for eight genera, the genus model), and a raw term of it — a log-probability — means
+ * nothing to a reader. What does: how often this genus grows on bodies like this one, what about this body
+ * speaks for or against the genus (genusModel.ts: against the usual value on such bodies), how this species
  * compares with the others of its genus on this body field by field, a measured rate where one applies,
  * and how often it has been logged in the region. Each line carries the nudge it gives where there is
  * one (log-odds, + for and − against).
@@ -22,11 +23,14 @@ import {
   genusPriorKey,
 } from "./genusPrior.js";
 import { calibrationLine } from "./chanceCalibration.js";
+import { DSS_MIN_PCT } from "./chanceRecalibration.js";
 import { measuredOddsNote } from "./measuredOdds.js";
 import { regionalSpeciesCount } from "./regionSpeciesData.js";
 import { REGION_PRIOR_WEIGHT, speciesLogScore, TERM_DAMPING } from "./speciesLikelihood.js";
 import { valueForNumericPath, valueForCategoricalPath } from "./exomasteryBodyValues.js";
 import { splitColumnLabel, splitContributions, splitFacts, type SplitInputs } from "./speciesSplit.js";
+import { genusModelReasons } from "./genusModel.js";
+import { takeoverNote, type TakeoverNote } from "./takeoverPower.js";
 
 export type ChanceWhyLine = NonNullable<SpeciesMatch["chanceWhy"]>[number];
 
@@ -77,7 +81,6 @@ function fieldLabel(path: string, scan: PlanetScan, rec: ExplorationScanRecord |
   return null;
 }
 
-/** One genus's cell of the genus prior, as words: "HMC · 1 signal · carbon dioxide · 180–199 K · K star". */
 /** "0.005–0.01 atm" for a band index of {@link GENUS_PRIOR_PRESSURE_BANDS_ATM} (and the gravity bands, in g). */
 function bandWords(b: string | undefined, edges: readonly number[], unit: string): string | null {
   const i = Number(b);
@@ -87,12 +90,15 @@ function bandWords(b: string | undefined, edges: readonly number[], unit: string
   return `${edges[i - 1]}–${edges[i]} ${unit}`;
 }
 
+/** One genus's cell of the genus prior, as words: "HMC · 1 signal · carbon dioxide · 180–199 K · K star". */
 function cellWords(cell: string): string {
   const all = cell.split("|");
-  // The pressure / gravity cells carry two more fields after the temperature band (genusPriorCells).
-  const pg = all[0] === "P0" || all[0] === "P1";
+  // The pressure / gravity cells carry two more fields after the temperature band (genusPriorCells); P0v and L0v
+  // keep the volcanism without the star (1.4.8).
+  const pg = all[0] === "P0" || all[0] === "P1" || all[0] === "P0v";
   const [level, type, n, atmo, temp] = all;
-  const [star, volc] = pg ? [all[7], all[8]] : [all[5], all[6]];
+  const [star, volc] =
+    all[0] === "P0v" ? [undefined, all[7]] : all[0] === "L0v" ? [undefined, all[5]] : pg ? [all[7], all[8]] : [all[5], all[6]];
   const parts: string[] = [];
   if (level === "L5") return `bodies with ${type} signal${type === "1" ? "" : "s"}`;
   if (type) parts.push(type === "hmc" ? "HMC" : type);
@@ -139,7 +145,6 @@ function withinGenus(
       const terms = new Map<string, number>();
       speciesLogScore(m.entry, inputs.scan, inputs.rec, inputs.journalHost, {
         root,
-        matchContext: inputs.ctx,
         onTerm: (path, lp) => terms.set(path, (terms.get(path) ?? 0) + TERM_DAMPING * lp),
       });
       per.set(m.entry.id, terms);
@@ -179,12 +184,11 @@ function regionNudges(rows: SpeciesMatch[], inputs: CandidateInputs & { scan: Pl
   for (const m of rows) {
     const withRegion = speciesLogScore(m.entry, inputs.scan, inputs.rec, inputs.journalHost, {
       root,
-      matchContext: inputs.ctx,
       regionPrior: true,
       regionIndex,
       regionPriorWeight: REGION_PRIOR_WEIGHT,
     });
-    const without = speciesLogScore(m.entry, inputs.scan, inputs.rec, inputs.journalHost, { root, matchContext: inputs.ctx });
+    const without = speciesLogScore(m.entry, inputs.scan, inputs.rec, inputs.journalHost, { root });
     if (withRegion && without) moved.set(m.entry.id, withRegion.logPrior - without.logPrior);
   }
   if (moved.size < 2) return out;
@@ -195,12 +199,30 @@ function regionNudges(rows: SpeciesMatch[], inputs: CandidateInputs & { scan: Pl
   return out;
 }
 
+const shortPct = (p: number) => `${p.toFixed(p < 10 ? 1 : 0)} %`;
+
+/** How often the genus gets a signal here against its rivals, and its own chance before they were counted. */
+function takeoverLine(genus: string, t: TakeoverNote): string {
+  if (t.candidates <= t.signals) {
+    return `${t.candidates} ${t.candidates === 1 ? "genus" : "genera"} for ${t.signals} signal${t.signals === 1 ? "" : "s"}: with a signal for every candidate, each one is here`;
+  }
+  return (
+    `${t.candidates} genera compete for ${t.signals} signal${t.signals === 1 ? "" : "s"}: against these rivals ` +
+    `${genus} gets one ${shortPct(t.now)} of the time, ${shortPct(t.before)} without counting them (DSS lists, Spansh dump)`
+  );
+}
+
 export function explainChances(
   matches: SpeciesMatch[],
   b: BodyExoState,
   inputs: CandidateInputs,
   root: string,
-  opts: { splitGenera: ReadonlySet<string>; splitInputs: SplitInputs | null },
+  opts: {
+    splitGenera: ReadonlySet<string>;
+    splitInputs: SplitInputs | null;
+    /** What the genus model read (candidatePipeline.ts genusFactsFor); absent where it had no say. */
+    genusFacts?: Readonly<Record<string, number>> | null;
+  },
 ): void {
   const scan = inputs.scan;
   if (!scan) return;
@@ -219,6 +241,9 @@ export function explainChances(
     const split = opts.splitGenera.has(genus) ? opts.splitInputs : null;
     const fields = withinGenus(rows, genus, withScan, split, root);
     const byRegion = regionNudges(rows, withScan, root);
+    const race = rows.map((m) => takeoverNote(m)).find((t) => t != null);
+    // Certain with a signal for every candidate: nothing about the body decided it.
+    const reasons = opts.genusFacts && race && race.candidates > race.signals ? genusModelReasons(root, genus, opts.genusFacts) : [];
     for (const m of rows) {
       const lines: ChanceWhyLine[] = [];
       if (prior) {
@@ -232,6 +257,7 @@ export function explainChances(
           kind: "genus",
         });
       }
+      lines.push(...reasons.map((r) => ({ ...r, kind: "genus" as const })));
       const measured = measuredOddsNote(m, scan, inputs.ctx.systemMainStarClass ?? null);
       if (measured) lines.push({ label: measured, weight: null, kind: "measured" });
       lines.push(...(fields.get(m.entry.id) ?? []));
@@ -246,9 +272,30 @@ export function explainChances(
       // How often rows at this chance came true (1.2.19, F3): the trust in the number, not a reason for it.
       // Judged on the chance as shown: the table was built on the corrected chances (chanceCalibration.ts); a corrected
       // row says what it was (chanceRecalibration.ts, 2026-11-02).
+      if (m.chanceBeforeSample !== undefined) {
+        const before = m.chanceBeforeSample;
+        const said = before == null ? "" : `; without that the app gives it ${shortPct(before)}`;
+        lines.push({ label: `you sampled it on this body${said}`, weight: null, kind: "calibration" });
+        m.chanceWhy = lines;
+        continue;
+      }
+      const takeover = takeoverNote(m);
+      if (takeover) {
+        // The bands below were measured on the chances without the rivals: they say nothing about this one.
+        lines.push({ label: takeoverLine(genus, takeover), weight: null, kind: "calibration" });
+        m.chanceWhy = lines;
+        continue;
+      }
       const before = m.chanceBeforeRecal;
       const calibration = calibrationLine(root, genus, m.presenceProbabilityPercent, !!b.genusHints?.length);
-      if (before != null && m.presenceProbabilityPercent != null) {
+      if (before != null && b.genusHints?.length && m.presenceProbabilityPercent === DSS_MIN_PCT && before < DSS_MIN_PCT) {
+        // The floor after a DSS (chanceRecalibration.ts floorAfterDss, owner 2026-12-15): its own measure, not a band's.
+        lines.push({
+          label: `raised from ${before.toFixed(1)} % to ${DSS_MIN_PCT} %: after a DSS, rows under 1 % came true 0.3 % of the time (10 of 3,216, EDDN year)`,
+          weight: null,
+          kind: "calibration",
+        });
+      } else if (before != null && m.presenceProbabilityPercent != null) {
         const said = `corrected from ${before.toFixed(before < 10 ? 1 : 0)} % to ${m.presenceProbabilityPercent.toFixed(m.presenceProbabilityPercent < 10 ? 1 : 0)} %`;
         lines.push({ label: calibration ? `${said}: ${calibration}` : `${said}, to how often such ${genus} rows came true (EDDN year)`, weight: null, kind: "calibration" });
       } else if (calibration) lines.push({ label: calibration, weight: null, kind: "calibration" });

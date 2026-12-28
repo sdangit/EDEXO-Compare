@@ -44,16 +44,16 @@ describe("the chips' order and rows", () => {
   it("a saved order made whole: unknown and repeated names dropped, a missing chip put back where the default has it", () => {
     const p = sanitizeSystemCardChips({ order: ["honk", "honk", "nonsense", "kind", "row2", "region"], off: ["kind", "bogus"] });
     // Each missing one goes after the nearest slot the default has before it.
-    expect(p.order).toEqual(["honk", "first", "nebula", "kind", "row2", "age", "bodies", "birthMass", "region", "metal"]);
+    expect(p.order).toEqual(["honk", "first", "nebula", "kind", "row2", "age", "bodies", "birthMass", "biology", "worlds", "region", "metal"]);
     // Missing chips the default shows come back on; the default-off ones come back off.
-    expect(p.off).toEqual(["kind", "age", "bodies", "birthMass"]);
+    expect(p.off).toEqual(["kind", "age", "bodies", "birthMass", "biology", "worlds"]);
     expect(sanitizeSystemCardChips(null)).toEqual(DEFAULT_SYSTEM_CARD_CHIPS);
     expect(sanitizeSystemCardChips({ order: [] })).toEqual(DEFAULT_SYSTEM_CARD_CHIPS);
   });
 
   it("kept in the user settings file", () => {
     const s = new GameStateStore();
-    const order = ["first", "kind", "row2", "region", "metal", "honk", "nebula", "age", "bodies", "birthMass"];
+    const order = ["first", "kind", "row2", "region", "metal", "honk", "nebula", "age", "bodies", "birthMass", "biology", "worlds"];
     applyPersistedUserPrefs(s, { systemCardChips: { order, off: ["bodies"] } });
     expect(s.systemCardChips).toEqual({ order, off: ["bodies"] });
   });
@@ -62,25 +62,25 @@ describe("the chips' order and rows", () => {
 describe("age and bodies: his scans, then other commanders' data, then the dice", () => {
   it("a looked-up system's Spansh copy fills in before the dice", () => {
     const s = new GameStateStore();
-    // A real procedural pair (tests/nextJumpDice.test.tsx): the name rebuilds this address.
-    const addr = 6914570015099;
+    // A procedural pair (tests/nextJumpDice.test.tsx): the name rebuilds this address.
+    const addr = 38697563000099;
     s.remoteSystems.set(addr, {
       systemAddress: addr,
-      starSystem: "Eorgh Prou KN-A d14-201",
+      starSystem: "Dehau CG-V d3-1126",
       coords: null,
       fetchedAt: "2026-12-01T00:00:00Z",
       sourceUpdatedAt: null,
-      records: [{ bodyId: 0, bodyName: "Eorgh Prou KN-A d14-201", starType: "M", ageMy: 8420, stellarMass: 0.3, surfaceTemperature: 3000, distanceFromArrivalLs: 0 } as never],
+      records: [{ bodyId: 0, bodyName: "Dehau CG-V d3-1126", starType: "M", ageMy: 8420, stellarMass: 0.3, surfaceTemperature: 3000, distanceFromArrivalLs: 0 } as never],
       bio: [],
       bodyCount: 14,
     });
-    const f = nextJumpDice(s, process.cwd(), "Eorgh Prou KN-A d14-201", addr, null);
+    const f = nextJumpDice(s, process.cwd(), "Dehau CG-V d3-1126", addr, null);
     expect(f.age).toMatchObject({ text: "8,420 My", from: "others" });
     expect(f.age!.title).toContain("Spansh");
     expect(f.bodies).toMatchObject({ text: "14", from: "others" });
     // Birth mass is the dice's only.
     expect(f.birthMass?.from).toBe("dice");
-    const none = nextJumpDice(new GameStateStore(), process.cwd(), "Eorgh Prou KN-A d14-201", addr, null);
+    const none = nextJumpDice(new GameStateStore(), process.cwd(), "Dehau CG-V d3-1126", addr, null);
     expect(none.age?.from).toBe("dice");
     expect(none.bodies?.from).toBe("dice");
   });
@@ -147,14 +147,14 @@ describe("the card", () => {
     await show(undefined);
     await act(async () => host.querySelector<HTMLButtonElement>(".sys-card__gear")!.click());
     const pop = document.querySelector(".sys-chooser")!;
-    expect(pop.querySelectorAll(".sys-chooser__row")).toHaveLength(10);
+    expect(pop.querySelectorAll(".sys-chooser__row")).toHaveLength(12);
     expect(pop.textContent).toContain("Second row from here");
     const age = [...pop.querySelectorAll("label")].find((l) => l.textContent?.includes("Age"))!.querySelector("input")!;
     await act(async () => age.click());
     const post = fetchMock.mock.calls.find(([u]) => u === "/api/settings/system-card-chips");
     expect(post).toBeDefined();
     const body = JSON.parse(String(post![1]?.body)) as { off: string[] };
-    expect(body.off).toEqual(["bodies", "birthMass"]);
+    expect(body.off).toEqual(["bodies", "birthMass", "biology", "worlds"]);
     // Shown at once, before the snapshot follows.
     expect(rowTexts()[1]).toEqual(["Age young"]);
     // Each arrow says what it moves.

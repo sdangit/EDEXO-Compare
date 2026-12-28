@@ -4,12 +4,13 @@
  *
  * A render function, not a component: see tabContext.ts.
  */
-import { greenGiantLabel, greenGiantScoreText } from "@shared/greenGasGiant";
+import { greenGiantLabel, greenGiantScoreText, greenGiantSourceText } from "@shared/greenGasGiant";
 import type { DiscoveryBodyRow } from "@shared/types";
 import { isTerraformableState } from "@shared/terraformState";
 import { readableAtmosphereType } from "@shared/atmosphereLabel";
 import { fuzzyRankAny } from "../fuzzyMatch";
 import { CopySystemButton } from "../CopySystemButton";
+import { ShowOnMapButton } from "../ShowOnMapButton";
 import { Table, type Column } from "../ui/DataTable";
 import { ChipRow, featureOptions, hasPickedFeature, lastAnswer, Search, topValues } from "./filters";
 import { cr, crRange, date, num, worthFloor, worthOptions } from "./format";
@@ -39,8 +40,9 @@ export function renderBodiesTab({
   toggleFeature,
   greenOf,
   markGreen,
+  closePopup,
 }: DiscoveriesTabContext) {
-  const columns = columnsFor([onNavigateSystem, greenOf, markGreen], () => [
+  const columns = columnsFor([onNavigateSystem, greenOf, markGreen, closePopup], () => [
     {
       key: "name",
       label: "Body",
@@ -60,6 +62,7 @@ export function renderBodiesTab({
             r.bodyName
           )}
           <CopySystemButton system={r.system} />
+          <ShowOnMapButton system={r.system} addr={r.systemAddress} body={r.bodyName} source="From your discoveries" closePopup={closePopup} />
         </>
       ),
     },
@@ -71,17 +74,17 @@ export function renderBodiesTab({
         <>
           {r.planetClass}
           {(() => {
-            const g = greenOf(r);
-            return g.verdict ? (
-              <span
-                className={`disc-ggg disc-ggg--${g.verdict.level}`}
-                title={`${greenGiantLabel(g.verdict)}: ${g.verdict.why}`}
-              >
-                {g.verdict.gggNumber
-                  ? `green #${g.verdict.gggNumber}`
-                  : `green · ${g.verdict.score != null ? greenGiantScoreText(g.verdict.score) : g.verdict.level}`}
+            const v = greenOf(r).verdict;
+            if (!v) return null;
+            const by = greenGiantSourceText(v);
+            const says = [v.gggNumber ? `green #${v.gggNumber}` : "green"];
+            if (v.score != null) says.push(greenGiantScoreText(v.score));
+            else if (by || !v.gggNumber) says.push(by || v.level);
+            return (
+              <span className={`disc-ggg disc-ggg--${v.level}`} title={`${greenGiantLabel(v)}: ${v.why}`}>
+                {says.join(" · ")}
               </span>
-            ) : null;
+            );
           })()}
           {r.greenMark !== undefined ? <GreenMarkControl row={r} state={greenOf(r)} onMark={markGreen} /> : null}
         </>

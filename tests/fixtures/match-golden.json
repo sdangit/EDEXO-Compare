@@ -147,7 +147,7 @@
       ]
     },
     {
-      "bodyName": "Bleae Thua IN-V b43-2 1 h",
+      "bodyName": "Bleae Thaa IN-V b43-2 1 h",
       "scan": {
         "PlanetClass": "Icy body",
         "AtmosphereType": "Argon",
@@ -317,7 +317,7 @@
       ]
     },
     {
-      "bodyName": "Dryo Aowsy EI-Z b56-0 6 a",
+      "bodyName": "Dryeae Aowsy EI-Z b56-0 6 a",
       "scan": {
         "PlanetClass": "Icy body",
         "AtmosphereType": "ArgonRich",
@@ -497,7 +497,7 @@
       ]
     },
     {
-      "bodyName": "Plio Aip NM-U d3-13 4 c",
+      "bodyName": "Preae Aihm NM-U d3-13 4 c",
       "scan": {
         "PlanetClass": "Rocky body",
         "AtmosphereType": "CarbonDioxide",
@@ -530,7 +530,6 @@
       "candidates": [
         "anemone_prasinum_bioluminescent",
         "bacterium_bacterium_aurasus",
-        "cactoida_cactoida_vermis",
         "concha_concha_labiata",
         "frutexa_frutexa_acus",
         "frutexa_frutexa_fera",
@@ -554,6 +553,7 @@
         "bacterium_bacterium_volu",
         "cactoida_cactoida_lapis",
         "cactoida_cactoida_peperatis",
+        "cactoida_cactoida_vermis",
         "concha_concha_aureolas",
         "concha_concha_biconcavis",
         "electricae_electricae_pluma",
@@ -852,7 +852,7 @@
       ]
     },
     {
-      "bodyName": "Sifi FG-D c13-4 5 b",
+      "bodyName": "Wredgaei FG-D c13-4 5 b",
       "scan": {
         "PlanetClass": "Icy body",
         "AtmosphereType": "Methane",

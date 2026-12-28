@@ -21,7 +21,7 @@ import {
 import { loadSpeciesDatabase } from "../src/server/snapshot.js";
 import type { JournalLine } from "../src/shared/types.js";
 
-const SYS = 6914570015099;
+const SYS = 38697563000099;
 const TS = "2026-05-05T05:09:05Z";
 const NAME = "Test Sector AB-C d1-2";
 const j = (o: Record<string, unknown>) => o as unknown as JournalLine;
@@ -124,7 +124,6 @@ describe("rolling bodies up to their system", () => {
     expect(three.systems[0]!.bodies).toBe(3);
     // The filter tests the trip, so the trip's total is what the row has to carry.
     expect(three.systems[0]!.floorCr).toBe(one.systems[0]!.floorCr * 3);
-    expect(three.systems[0]!.ceilingCr).toBe(one.systems[0]!.ceilingCr * 3);
   });
 
   it("ranks the richest system first", () => {

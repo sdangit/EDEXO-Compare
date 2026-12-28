@@ -11,11 +11,9 @@ import {
   boxelEVForSpecies,
   boxelKey,
   boxelKeyAt,
-  boxelPassesSpatialGate,
   boxelSpatialFactor,
   boxelsWithin,
-  candidateSystems,
-  countRecorded,
+  RecordedCounter,
   evPerJump,
   genusKey,
   genusValues,
@@ -27,8 +25,8 @@ import {
 import { loadSpatialCatalogue } from "../src/server/spatialCatalogue.js";
 
 const root = path.resolve(__dirname, "..");
-/** Swoilz KI-E b4-9, the owner's home system (Spansh dump: boxel position 73226). */
-const SWOILZ = { x: 137, y: -88.84375, z: 298.09375 };
+/** Synuefue KI-E b4-9, a system of the boxel at position 73226. */
+const SYNUEFUE = { x: -2423, y: -88.84375, z: -981.90625 };
 
 const table: EvTable = {
   builtAt: "test",
@@ -45,62 +43,64 @@ const table: EvTable = {
   },
 };
 const box = (over: Partial<ExpeditionBoxel> = {}): ExpeditionBoxel => ({
-  code: "d", cell: [39, 31, 19], position: 0, name: "Swoilz AA-A d0", mixed: false, center: SWOILZ, cubeLy: 80, distanceLy: 0, ...over,
+  code: "d", cell: [37, 31, 18], position: 0, name: "Synuefue AA-A d0", mixed: false, center: SYNUEFUE, cubeLy: 80, distanceLy: 0, ...over,
 });
 
 describe("expedition: the boxels around a point", () => {
   it("finds and names the boxel a known system is in, nearest first", () => {
     const names = loadSectorNames(root);
-    const { boxels, skipped } = boxelsWithin(SWOILZ, 30, ["b"], names);
+    const { boxels, skipped } = boxelsWithin(SYNUEFUE, 30, ["b"], names);
     expect(skipped).toEqual([]);
-    expect(boxels[0]!.name).toBe("Swoilz KI-E b4");
+    expect(boxels[0]!.name).toBe("Synuefue KI-E b4");
     expect(boxels[0]!.position).toBe(73226);
     expect(boxels[0]!.distanceLy).toBeLessThan(20);
     for (let i = 1; i < boxels.length; i++) expect(boxels[i]!.distanceLy).toBeGreaterThanOrEqual(boxels[i - 1]!.distanceLy);
     // The point's own boxel key is the enumerated one's.
-    expect(boxelKeyAt("b", SWOILZ)).toBe(boxelKey(boxels[0]!));
+    expect(boxelKeyAt("b", SYNUEFUE)).toBe(boxelKey(boxels[0]!));
   });
 
   it("keeps the boxel the ship is in past the radius: an h hunt at 500 ly is never empty (owner 2026-12-05, §4g)", () => {
     const names = loadSectorNames(root);
-    // Swoilz sits in the h boxel of its sector; its centre is hundreds of ly off.
-    const { boxels } = boxelsWithin(SWOILZ, 100, ["h"], names);
+    // Synuefue sits in the h boxel of its sector; its centre is hundreds of ly off.
+    const { boxels } = boxelsWithin(SYNUEFUE, 100, ["h"], names);
     expect(boxels).toHaveLength(1);
     expect(boxels[0]!.here).toBe(true);
     expect(boxels[0]!.distanceLy).toBeGreaterThan(100);
-    expect(boxels[0]!.name).toBe("Swoilz AA-A h");
-    expect(boxelKeyAt("h", SWOILZ)).toBe(boxelKey(boxels[0]!));
+    expect(boxels[0]!.name).toBe("Synuefue AA-A h");
+    expect(boxelKeyAt("h", SYNUEFUE)).toBe(boxelKey(boxels[0]!));
     // Small boxels: only the one it is in carries the mark.
-    const b = boxelsWithin(SWOILZ, 30, ["b"], names).boxels;
-    expect(b.filter((x) => x.here).map((x) => x.name)).toEqual(["Swoilz KI-E b4"]);
+    const b = boxelsWithin(SYNUEFUE, 30, ["b"], names).boxels;
+    expect(b.filter((x) => x.here).map((x) => x.name)).toEqual(["Synuefue KI-E b4"]);
   });
 
   it("skips a mass code that would enumerate too many boxels", () => {
     expect(boxelCountWithin("a", 500)).toBeGreaterThan(100_000);
-    const { skipped, boxels } = boxelsWithin(SWOILZ, 500, ["a", "h"], null);
+    const { skipped, boxels } = boxelsWithin(SYNUEFUE, 500, ["a", "h"], null);
     expect(skipped).toEqual(["a"]);
     expect(boxels.every((b) => b.code === "h" && b.name === null)).toBe(true);
   });
 
   it("buckets recorded systems into the boxels near the field only", () => {
-    const pts = [SWOILZ, { ...SWOILZ, x: SWOILZ.x + 1 }, { x: 9000, y: 0, z: 9000 }];
-    const m = countRecorded(pts, SWOILZ, 50, ["b", "d"]);
-    const own = boxelsWithin(SWOILZ, 80, ["b", "d"], null).boxels;
-    const b = own.find((x) => x.code === "b" && boxelKey(x) === boxelKeyAt("b", SWOILZ))!;
+    const pts = [SYNUEFUE, { ...SYNUEFUE, x: SYNUEFUE.x + 1 }, { x: 9000, y: 0, z: 9000 }];
+    const m = new RecordedCounter(SYNUEFUE, 50, ["b", "d"]);
+    for (const p of pts) m.add(p.x, p.y, p.z, null);
+    const own = boxelsWithin(SYNUEFUE, 80, ["b", "d"], null).boxels;
+    const b = own.find((x) => x.code === "b" && boxelKey(x) === boxelKeyAt("b", SYNUEFUE))!;
     expect(m.countIn(b)).toBe(2);
-    const d = own.find((x) => x.code === "d" && boxelKey(x) === boxelKeyAt("d", SWOILZ))!;
+    const d = own.find((x) => x.code === "d" && boxelKey(x) === boxelKeyAt("d", SYNUEFUE))!;
     expect(m.countIn(d)).toBe(2);
     // The far point counts nowhere near the field.
     expect(m.countIn({ code: "b", center: { x: 9000, y: 0, z: 9000 } })).toBe(0);
   });
 
   it("counts a system with a known mass code only in its own code's boxel", () => {
-    // Swoilz KI-E b4-9 is a b system: it is no d system of the d boxel round it (2026-10-13: counting every
+    // Synuefue KI-E b4-9 is a b system: it is no d system of the d boxel round it (2026-10-13: counting every
     // system in every code's cube made bubble boxels look 20 times as recorded as they are).
-    const m = countRecorded([{ ...SWOILZ, code: "b" }, { ...SWOILZ, code: "d" }, SWOILZ], SWOILZ, 50, ["b", "d"]);
-    const own = boxelsWithin(SWOILZ, 80, ["b", "d"], null).boxels;
-    expect(m.countIn(own.find((x) => x.code === "b" && boxelKey(x) === boxelKeyAt("b", SWOILZ))!)).toBe(2);
-    expect(m.countIn(own.find((x) => x.code === "d" && boxelKey(x) === boxelKeyAt("d", SWOILZ))!)).toBe(2);
+    const m = new RecordedCounter(SYNUEFUE, 50, ["b", "d"]);
+    for (const code of ["b", "d", null] as const) m.add(SYNUEFUE.x, SYNUEFUE.y, SYNUEFUE.z, code);
+    const own = boxelsWithin(SYNUEFUE, 80, ["b", "d"], null).boxels;
+    expect(m.countIn(own.find((x) => x.code === "b" && boxelKey(x) === boxelKeyAt("b", SYNUEFUE))!)).toBe(2);
+    expect(m.countIn(own.find((x) => x.code === "d" && boxelKey(x) === boxelKeyAt("d", SYNUEFUE))!)).toBe(2);
   });
 });
 
@@ -187,14 +187,15 @@ describe("expedition: what a boxel is worth", () => {
 describe("expedition: target species", () => {
   const cat = loadSpatialCatalogue(root);
   it("lights radialem only where its nebula rule can be met, with the boxel's half-diagonal as slack", () => {
-    // Inside the Coalsack: passes. The owner's home, 175 ly from R CrA: a 20 ly b boxel cannot reach 150 ly, only the
+    // Inside the Coalsack: passes. 175 ly from a nebula: a 20 ly b boxel cannot reach 150 ly, only the
     // 200 ly band at a tenth of the chance; an 80 ly d boxel (half-diagonal 69 ly) can.
-    expect(boxelPassesSpatialGate("electricae_electricae_radialem", box({ center: { x: 340, y: 10, z: 210 } }), cat)).toBe(true);
-    expect(boxelSpatialFactor("electricae_electricae_radialem", box({ code: "b", cubeLy: 20 }), cat)).toBe(0.1);
-    expect(boxelSpatialFactor("electricae_electricae_radialem", box({ cubeLy: 80 }), cat)).toBe(1);
-    expect(boxelPassesSpatialGate("electricae_electricae_radialem", box({ cubeLy: 80 }), cat)).toBe(true);
+    const center = { x: 645.625, y: -586.3125, z: -1172.0625 };
+    expect(boxelSpatialFactor("electricae_electricae_radialem", box({ center: { x: 340, y: 10, z: 210 } }), cat)).toBeGreaterThan(0);
+    expect(boxelSpatialFactor("electricae_electricae_radialem", box({ center, code: "b", cubeLy: 20 }), cat)).toBe(0.1);
+    expect(boxelSpatialFactor("electricae_electricae_radialem", box({ center, cubeLy: 80 }), cat)).toBe(1);
+    expect(boxelSpatialFactor("electricae_electricae_radialem", box({ center, cubeLy: 80 }), cat)).toBeGreaterThan(0);
     // No position rule: always.
-    expect(boxelPassesSpatialGate("stratum_stratum_paleas", box({ code: "b", cubeLy: 20 }), cat)).toBe(true);
+    expect(boxelSpatialFactor("stratum_stratum_paleas", box({ code: "b", cubeLy: 20 }), cat)).toBeGreaterThan(0);
   });
 
   it("gives the planetary nebula rule the same slack (2026-10-14)", () => {
@@ -203,8 +204,8 @@ describe("expedition: target species", () => {
     const pn = cat!.planetary!.find((p) => cat!.nebulae.every((n) => Math.hypot(n.x - p.x, n.y - p.y, n.z - p.z) > 1000))!;
     const only = { ...cat!, planetary: [pn], records: { radialem: [] } };
     const center = { x: pn.x + 130, y: pn.y, z: pn.z };
-    expect(boxelPassesSpatialGate("electricae_electricae_radialem", box({ center, cubeLy: 40 }), only)).toBe(true);
-    expect(boxelPassesSpatialGate("electricae_electricae_radialem", box({ center, code: "b", cubeLy: 20 }), only)).toBe(false);
+    expect(boxelSpatialFactor("electricae_electricae_radialem", box({ center, cubeLy: 40 }), only)).toBeGreaterThan(0);
+    expect(boxelSpatialFactor("electricae_electricae_radialem", box({ center, code: "b", cubeLy: 20 }), only)).toBe(0);
   });
 
   it("keeps a gate's soft band at its factor, as the body matcher does (Brain Trees, 2026-11-02)", () => {
@@ -214,7 +215,7 @@ describe("expedition: target species", () => {
     expect(at(500)).toBe(1);
     expect(at(850)).toBe(0.5);
     expect(at(1100)).toBe(0);
-    expect(boxelPassesSpatialGate("brain_tree_roseum", box({ center: { x: 850, y: 0, z: 0 }, code: "b", cubeLy: 20 }), only)).toBe(true);
+    expect(boxelSpatialFactor("brain_tree_roseum", box({ center: { x: 850, y: 0, z: 0 }, code: "b", cubeLy: 20 }), only)).toBeGreaterThan(0);
   });
 
   it("expects species bodies from the genus rate and its share in the genus", () => {
@@ -230,19 +231,15 @@ describe("expedition: target species", () => {
     });
     expect(none).toEqual({ bodies: 0, passesGate: false });
   });
+
+  it("sizes a species hunt's boxel by its looked-up numbers and leaves out the systems he has flown, as every hunt does", () => {
+    const ctx = { table, region: "Inner Orion Spur", genus: "Stratum", speciesId: "stratum_stratum_paleas", shareInGenus: 0.25, catalogue: cat };
+    expect(boxelEVForSpecies(box(), { ...ctx, systems: 40 }).bodies).toBeCloseTo(0.5, 6);
+    expect(boxelEVForSpecies(box(), { ...ctx, visited: 100 }).bodies).toBeCloseTo(1.25, 6);
+  });
 });
 
 describe("expedition: candidate systems", () => {
-  it("lists the boxel's procedural names without the recorded ones", () => {
-    const names = candidateSystems(box({ name: "Swoilz KI-E b4" }), 12, new Set(["swoilz ki-e b4-9", "swoilz ki-e b4-0"]));
-    expect(names).toHaveLength(10);
-    expect(names[0]).toBe("Swoilz KI-E b4-1");
-    expect(names).not.toContain("Swoilz KI-E b4-9");
-    expect(candidateSystems(box({ name: null }), 12, new Set())).toEqual([]);
-    // Boxel 0: the game leaves its number out, and the systems follow the mass code directly.
-    expect(candidateSystems(box({ name: "Swoilz AA-A d" }), 3, new Set())).toEqual(["Swoilz AA-A d0", "Swoilz AA-A d1", "Swoilz AA-A d2"]);
-  });
-
   it("loads the shipped table", () => {
     const t = loadEvTable(root);
     expect(Object.keys(t.byMass)).toHaveLength(8);

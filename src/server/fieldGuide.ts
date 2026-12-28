@@ -12,6 +12,8 @@ import { buildGuideGenus, guideBands, type FieldGuideDTO, type GuideBands } from
 import type { SpeciesDatabase } from "../shared/types.js";
 import { loadExomasteryProfile } from "./exomasteryProfile.js";
 import { speciesTablePath } from "./speciesTables.js";
+import { colourVariantRuleFor } from "./eddsnColourVariants.js";
+import { colourCountsSource, speciesColourCountsFor } from "./codexVariantCounts.js";
 
 let cache: { db: SpeciesDatabase; guide: FieldGuideDTO } | null = null;
 
@@ -48,13 +50,28 @@ export function buildFieldGuide(projectRoot: string, db: SpeciesDatabase): Field
       continue;
     }
     genera.push(
-      buildGuideGenus(dir, json, (id) => {
-        const entry = byId.get(id);
-        return entry ? loadExomasteryProfile(projectRoot, entry) : null;
-      }, bandsFor),
+      buildGuideGenus(
+        dir,
+        json,
+        (id) => {
+          const entry = byId.get(id);
+          return entry ? loadExomasteryProfile(projectRoot, entry) : null;
+        },
+        bandsFor,
+        // The colours the candidate list shows (the predictor's per-species table), not the genus file's own.
+        (name) => colourVariantRuleFor(projectRoot, dir, name),
+      ),
     );
   }
-  const guide = { genera };
+  // Each colour's systems, share and helix on the species' rarity scale (1.4.8): the Encyclopedia's colour list and
+  // its Rarity filter.
+  for (const g of genera)
+    for (const s of g.species) {
+      const counts = speciesColourCountsFor(projectRoot, s.name, byId.get(s.id)?.rarity?.share ?? null);
+      if (counts.length) s.colourCounts = counts;
+    }
+  const source = colourCountsSource(projectRoot);
+  const guide: FieldGuideDTO = { genera, ...(source ? { colourCounts: source } : {}) };
   cache = { db, guide };
   return guide;
 }

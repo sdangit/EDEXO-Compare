@@ -1,17 +1,17 @@
 /*
   The start's notice services (edexoBootstrap.ts startEdexo, 1.4.4 refactor; moved unchanged, same order): the session
   log, the unknown exobiology log, achievement notices, the bell, the EDDN watch with its feed and timer, the procgen
-  checks and the nudge research log.
+  checks.
 */
 import path from "node:path";
 import { plottedRevision, plottedSystems } from "./navRouteLog.js";
 import { achievementsList } from "./achievements.js";
 import { createAchievementWatch } from "./achievementNotices.js";
-import { getCachedSpeciesDatabase, setCodexFirstLowChanceKept } from "./snapshot.js";
+import { setCodexFirstLowChanceKept } from "./bodyDecorations.js";
+import { getCachedSpeciesDatabase } from "./speciesDb.js";
 import { getProjectRoot, resolveCommanderDataDir, resolveUserSettingsJsonPath, resolveStarChecksPath } from "./paths.js";
 import { SessionLog } from "./sessionLog.js";
 import { createUnknownExobioLog } from "./exobioUnknown.js";
-import { createGggResearch } from "./gggResearch.js";
 import { createNoticesService } from "./notices.js";
 import { createEddnWatch } from "./eddn/eddnWatch.js";
 import { createEddnWatchNotices } from "./eddn/eddnWatchNotices.js";
@@ -22,10 +22,11 @@ import { createEddnCollector } from "./eddn/collector.js";
 import { loadBubble } from "./eddn/collectScoreboard.js";
 import { developerPopulatedSystemsPath } from "./developerPopulatedSystems.js";
 import { genusNameForCodexToken } from "../shared/codexGenusNames.js";
-import { getCachedPriceIndex } from "./speciesDb.js";
+import { getCachedPrices } from "./speciesDb.js";
 import { lookupPriceStrict } from "./priceList.js";
 import { regionName } from "./galaxyBodyScanRows.js";
-import { edastroBioRegionIds } from "./edastroNsp.js";
+import { edastroBioRegionIds, nspSystemAddresses } from "./edastroNsp.js";
+import { regionForSystem } from "./regionMapData.js";
 import type { BootContext } from "./edexoBootContext.js";
 
 export function createNoticeServices(ctx: BootContext): void {
@@ -53,12 +54,14 @@ export function createNoticeServices(ctx: BootContext): void {
   });
   ctx.notices = notices;
   setCodexFirstLowChanceKept(() => notices.prefs().codexFirstLowChance ?? true);
-  // EDDN watch (docs/plan-01122026-eddn-watch.md): connected only while he has it switched on; finds his rules want
+  // EDDN watch (plan-01122026-eddn-watch): connected only while he has it switched on; finds his rules want
   // go to the bell, at most so many an hour per rule.
   const eddnNotices = createEddnWatchNotices({
     notices,
     here: () => store.commanderPos ?? null,
     codexName: (token) => codexEntryName(projectRoot, token),
+    regionAt: (p) => regionForSystem(projectRoot, p.x, p.y, p.z),
+    nspKnown: (systemId64) => nspSystemAddresses().has(Number(systemId64)),
     push: () => ctx.push(),
     filePath: path.join(resolveCommanderDataDir(), "edexo-eddn-finds.json"),
   });
@@ -68,7 +71,7 @@ export function createNoticeServices(ctx: BootContext): void {
   ctx.eddnFeed = eddnFeed;
   /*
     Star predictions outside the Boxels screen and the procgen checks (owner 2026-12-01,
-    docs/plan-01122026-procgen-checks.md): every system he leaves is checked against the predictor, and once after the
+    plan-01122026-procgen-checks): every system he leaves is checked against the predictor, and once after the
     journal boot every system in his journals; nothing while Options → Star predictions is "None".
   */
   const knownStars = knownStarsIndex(
@@ -80,7 +83,8 @@ export function createNoticeServices(ctx: BootContext): void {
     store: () => store,
     filePath: resolveStarChecksPath(),
     mode: () => store.starPredictions,
-    booted: () => ctx.journal.bootProgress() == null,
+    // Nor over the last version's copy: it may lack what the lines hold (the honks), and they are written once.
+    booted: () => ctx.journal.bootProgress() == null && !ctx.journal.rebuilding(),
     knownOf: knownStars,
     // Only systems of the boxels he flies (his saved ones); the boxels are made after the notices (ctx read late).
     flownBoxels: () => ctx.savedBoxels?.prefixes() ?? [],
@@ -93,7 +97,7 @@ export function createNoticeServices(ctx: BootContext): void {
   const eddnCollector = createEddnCollector({
     speciesName: (token) => codexSpeciesName(projectRoot, token),
     genusName: (token) => genusNameForCodexToken(token),
-    priceOf: (species) => lookupPriceStrict(getCachedPriceIndex(), species, species),
+    priceOf: (species) => lookupPriceStrict(getCachedPrices(), species, species),
     codexName: eddnCodexName,
     regionName: (token) => {
       const n = /RegionName_(\d+)/i.exec(token)?.[1];
@@ -138,6 +142,7 @@ export function createNoticeServices(ctx: BootContext): void {
       eddnNotices.onCodex(e);
       eddnCollector.onCodex(e);
     },
+    onNsp: (e) => eddnNotices.onNsp(e),
     onEnvelope: (envelope) => eddnCollector.onEnvelope(envelope),
   });
   ctx.eddnWatch = eddnWatch;
@@ -149,9 +154,4 @@ export function createNoticeServices(ctx: BootContext): void {
   }, 60_000);
   eddnTick.unref?.();
   ctx.eddnTick = eddnTick;
-  /* The nudge research log: the developer's PC only, where `ggg-research.on` is (server/gggResearch.ts). */
-  ctx.gggResearch = createGggResearch({
-    dir: path.dirname(resolveUserSettingsJsonPath()),
-    notify: (n, at) => notices.announceGggResearch(n, at),
-  });
 }

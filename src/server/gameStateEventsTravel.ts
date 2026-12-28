@@ -16,16 +16,27 @@ import { noteShipLine } from "./eyeHeight.js";
 
 const FOOT_JOURNAL_BUFFER_MAX = 600;
 
-/** Append after each `apply` (in `finally`) so the buffer contains only lines **before** the next event. */
+/**
+ * Append after each `apply` (in `finally`) so the buffer contains only lines **before** the next event. It is cut back
+ * once it holds twice as many as count: moving them all up at every line took a tenth of a whole history's reading.
+ */
 export function appendFootJournalContext(store: GameStateStore, line: JournalLine): void {
-  store.footJournalContextBuffer.push(line);
-  const over = store.footJournalContextBuffer.length - FOOT_JOURNAL_BUFFER_MAX;
-  if (over > 0) store.footJournalContextBuffer.splice(0, over);
+  const b = store.footJournalContextBuffer;
+  b.push(line);
+  if (b.length >= 2 * FOOT_JOURNAL_BUFFER_MAX) b.splice(0, b.length - FOOT_JOURNAL_BUFFER_MAX);
 }
+
+/** The lines that count: the last {@link FOOT_JOURNAL_BUFFER_MAX}. */
+export function footJournalContext(store: GameStateStore): JournalLine[] {
+  return store.footJournalContextBuffer.slice(-FOOT_JOURNAL_BUFFER_MAX);
+}
+
+const oldestThatCounts = (store: GameStateStore): number =>
+  Math.max(0, store.footJournalContextBuffer.length - FOOT_JOURNAL_BUFFER_MAX);
 
 /** Nearest prior journal line (same system + body id) that carries a `Body` or `BodyName` string. */
 export function findRecentJournalBodyName(store: GameStateStore, systemAddress: number, bodyId: number): string | null {
-  for (let i = store.footJournalContextBuffer.length - 1; i >= 0; i--) {
+  for (let i = store.footJournalContextBuffer.length - 1, oldest = oldestThatCounts(store); i >= oldest; i--) {
     const jl = store.footJournalContextBuffer[i]!;
     if (!journalLineMatchesBodyIds(jl, systemAddress, bodyId)) continue;
     const nm = journalLineBodyDisplayName(jl);
@@ -36,7 +47,7 @@ export function findRecentJournalBodyName(store: GameStateStore, systemAddress: 
 
 /** Nearest prior line in the same system with a non-empty `StarSystem` string. */
 export function findRecentJournalStarSystem(store: GameStateStore, systemAddress: number): string | null {
-  for (let i = store.footJournalContextBuffer.length - 1; i >= 0; i--) {
+  for (let i = store.footJournalContextBuffer.length - 1, oldest = oldestThatCounts(store); i >= oldest; i--) {
     const jl = store.footJournalContextBuffer[i]!;
     if (typeof jl.SystemAddress !== "number" || jl.SystemAddress !== systemAddress) continue;
     const ss = jl.StarSystem;
@@ -84,6 +95,13 @@ export function onLoadout(store: GameStateStore, line: JournalLine): void {
   if (typeof mjr === "number" && Number.isFinite(mjr) && mjr > 0) {
     store.loadoutMaxJumpRangeLy = mjr;
   }
+  // EDEXO Trader (plan-1.4.8 item 21): the ship and its hold, found by themselves.
+  const l = line as Record<string, unknown>;
+  if (typeof l.Ship === "string" && l.Ship.trim()) {
+    store.loadoutShipType = l.Ship.trim().toLowerCase();
+    store.loadoutShipName = typeof l.ShipName === "string" && l.ShipName.trim() ? l.ShipName.trim() : null;
+    store.loadoutCargoCapacityT = typeof l.CargoCapacity === "number" && Number.isFinite(l.CargoCapacity) && l.CargoCapacity >= 0 ? l.CargoCapacity : null;
+  }
   const fc = (line as Record<string, unknown>).FuelCapacity;
   if (fc && typeof fc === "object") {
     const o = fc as Record<string, unknown>;
@@ -126,7 +144,16 @@ export function onFSDJumpEtc(store: GameStateStore, line: JournalLine, ts: strin
       store.lastJumpTarget &&
       (store.lastJumpTarget.systemAddress === addr || !store.lastJumpTarget.systemAddress)
     ) {
-      store.lastJumpTarget = { ...store.lastJumpTarget, arrived: true };
+      /*
+        The route's last stop: the game locks the next system during each jump on the way, so on arrival its last
+        FSDTarget is still this system only when nothing follows, and that line counted one jump left.
+      */
+      const lock = store.fsdTarget?.systemAddress === addr ? store.fsdTarget : null;
+      store.lastJumpTarget = {
+        ...store.lastJumpTarget,
+        arrived: true,
+        ...(lock?.remaining != null && lock.remaining <= 1 ? { destination: true } : {}),
+      };
     }
     if (store.fsdTarget && store.fsdTarget.systemAddress === addr) {
       store.fsdTarget = null;
@@ -139,7 +166,7 @@ export function onFSDJumpEtc(store: GameStateStore, line: JournalLine, ts: strin
     store.viewingSystemAddress = null;
     store.setPositionFromLine(line);
     store.notePopulation(line, ts);
-    store.resetSystem(sys, addr);
+    store.setLocation(sys, addr);
   }
   return;
 }
@@ -185,7 +212,7 @@ export function onLocation(store: GameStateStore, line: JournalLine, ts: string)
     */
     if (store.currentSystemAddress !== null && store.currentSystemAddress !== addr) {
       store.viewingSystemAddress = null;
-      store.resetSystem(sys, addr);
+      store.setLocation(sys, addr);
     } else {
       store.setLocation(sys, addr);
     }

@@ -27,10 +27,12 @@ import { emptyJumpRange } from "../shared/jumpRange.js";
 import { createGreenCodexMatcher } from "../shared/greenCodexMatch.js";
 import { mergeNotifyPrefs, noticeIsPcOnly, type NoticeDTO } from "../shared/notices.js";
 // The service's state is one object (noticesCore.ts) and each kind of line has its own module (1.4.4 split).
-import { add, load, save, withdrawStale, str, type NoticesCore } from "./noticesCore.js";
+import { add, load, save, starPosOf, withdrawStale, str, type NoticesCore } from "./noticesCore.js";
 import { onScan } from "./noticesScan.js";
 import { jumpLy, onJump } from "./noticesNearby.js";
-import { NSP_SIGNAL, greenCodexConfirmed, onCodex, onGreenCodex, onNspSignal } from "./noticesCodex.js";
+import { greenCodexConfirmed, onCodex, onGreenCodex, onNspArrival, onNspSignal } from "./noticesCodex.js";
+import { NSP_SIGNAL } from "../shared/greenGasGiant.js";
+import { greenPictureNotice } from "./noticesGiants.js";
 import { recordRows } from "./noticesRecords.js";
 import type { CodexFirstFind, NoticesService, RareColourFind } from "./noticesTypes.js";
 
@@ -43,6 +45,7 @@ export type {
   NearbyPoi,
   NearbyCarrier,
   NoticesService,
+  OwnerExtraNotice,
 } from "./noticesTypes.js";
 export { shortBodyName } from "./noticesCore.js";
 export { versusGalactic } from "./noticesRecords.js";
@@ -68,6 +71,8 @@ export function createNoticesService(opts: {
     seen: new Set(state.seen),
     bests: null,
     nspDrop: null,
+    nspAhead: null,
+    pos: null,
     voidInside: null,
     jumps: emptyJumpRange(),
     greenCodex: createGreenCodexMatcher(),
@@ -245,8 +250,16 @@ export function createNoticesService(opts: {
       if (added) save(c);
       return added;
     },
-    announceGggResearch(n, at) {
-      const added = add(c, { ...n, id: `ggg-research:${n.bodyKey}`, at, kind: "notable" });
+    announceGreenPicture(g) {
+      if (!state.prefs.notable.green) return false;
+      const added = add(c, greenPictureNotice(g));
+      if (added) save(c);
+      return added;
+    },
+    announceOwnerExtra(n, at) {
+      // Ids of its own: never one that could stand on a journal notice ("ggg:...").
+      if (!n.id.startsWith("ggg-")) return false;
+      const added = add(c, { ...n, at, kind: "notable" });
       if (added) save(c);
       return added;
     },
@@ -276,10 +289,10 @@ export function createNoticesService(opts: {
       let changed = greenCodexConfirmed(c, line, ctx);
       switch (line.event) {
         case "Scan":
-          changed = onScan(c, line, ctx);
+          changed = onScan(c, line, ctx) || changed;
           break;
         case "FSSSignalDiscovered":
-          changed = onNspSignal(c, line, ctx);
+          changed = onNspSignal(c, line, ctx.currentSystem(), ctx) || changed;
           break;
         case "SupercruiseDestinationDrop":
           if (NSP_SIGNAL.test(str(line.Type))) {
@@ -290,32 +303,19 @@ export function createNoticesService(opts: {
           break;
         case "CodexEntry": {
           const green = onGreenCodex(c, line, ctx);
-          changed = onCodex(c, line) || green;
+          changed = onCodex(c, line) || green || changed;
           break;
         }
+        case "Location":
+          c.pos = starPosOf(line);
+          changed = onNspArrival(c, line, ctx) || changed;
+          break;
         case "FSDJump":
         case "CarrierJump":
           c.nspDrop = null;
-          changed = onJump(c, line, ctx);
-          // The owner's repeat shots (his exe only): the bodies are scanned already, so arrival is the cue.
-          if (ctx.photoRepeats) {
-            const sys = str(line.StarSystem);
-            const at = str(line.timestamp) || new Date(c.now()).toISOString();
-            for (const r of ctx.photoRepeats(sys)) {
-              changed =
-                add(c, {
-                  id: `photo-repeat:${r.body.toLowerCase()}`,
-                  at,
-                  kind: "notable",
-                  title: `Photo ★: repeat shot of ${r.body}`,
-                  text: `${r.body} — ${r.why}`,
-                  system: sys,
-                  systemAddress: typeof line.SystemAddress === "number" ? line.SystemAddress : null,
-                  body: null,
-                  bodyKey: null,
-                }) || changed;
-            }
-          }
+          c.pos = starPosOf(line);
+          changed = onNspArrival(c, line, ctx) || changed;
+          changed = onJump(c, line, ctx) || changed;
           break;
       }
       if (changed) save(c);

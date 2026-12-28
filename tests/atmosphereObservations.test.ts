@@ -122,11 +122,49 @@ describe("observedUnderAtmosphere", () => {
   });
 });
 
+/**
+ * Owner 2026-12-17 (1.4.8, n+1 candidates): Cactoida vermis' profile holds 134 thin carbon dioxide bodies, a year of
+ * EDDN finds none of its 6,677, and 1,445 shown rows on fully identified carbon dioxide bodies never came true.
+ */
+describe("a rescue a year of EDDN finds contradicts", () => {
+  const VERMIS = { "Thin Water": 18329, "Thin Carbon dioxide": 134, "Thin Sulphur dioxide": 48 };
+  const veto = () => {
+    mkdirSync(path.join(root, "data", "exomastery"), { recursive: true });
+    writeFileSync(
+      path.join(root, "data", "exomastery", "atmosphere-rescue-veto.json"),
+      JSON.stringify({ formatVersion: 1, pairs: [{ species: "vermis", atmosphere: "Thin Carbon dioxide", eddnYearTotal: 6677 }] }),
+      "utf8",
+    );
+  };
+
+  it("marks the observation as contradicted", () => {
+    veto();
+    const o = observedUnderAtmosphere(species("vermis", "cactoida", VERMIS, ["Water", "Sulphur Dioxide"]), "CarbonDioxide")!;
+    expect(o.observations).toBe(134);
+    expect(o.eddnYearTotal).toBe(6677);
+  });
+
+  it("demotes the species instead of rescuing it, and leaves the listed atmospheres alone", () => {
+    veto();
+    const db = { species: [species("vermis", "cactoida", VERMIS, ["Water", "Sulphur Dioxide"])] } as SpeciesDatabase;
+    const co2 = matchDatabaseToScan(db, scanWith("Thin Carbon dioxide"), null, null, {}).matches;
+    expect(co2[0]!.unlikely).toBe(true);
+    expect(co2[0]!.reasons.some((r) => /EDDN/.test(r.detail ?? ""))).toBe(true);
+    const water = matchDatabaseToScan(db, scanWith("Thin Water"), null, null, {}).matches;
+    expect(water[0]!.unlikely).toBeUndefined();
+  });
+
+  it("rescues as before without the file", () => {
+    const db = { species: [species("vermis", "cactoida", VERMIS, ["Water"])] } as SpeciesDatabase;
+    const co2 = matchDatabaseToScan(db, scanWith("Thin Carbon dioxide"), null, null, {}).matches;
+    expect(co2[0]!.unlikely).toBeUndefined();
+  });
+});
+
 describe("the atmosphere gate in the matcher", () => {
   it("keeps a species under an atmosphere the corpus has watched it grow in", () => {
     const db = { species: [species("discus", "osseus", DISCUS, ["Water"])] } as SpeciesDatabase;
     const { matches } = matchDatabaseToScan(db, scanWith("Thin Methane"), null, null, {
-      includeBacterium: true,
     });
     expect(shownSpeciesMatches(matches)).toHaveLength(1);
     expect(matches[0]!.unlikely).toBeUndefined();
@@ -141,7 +179,6 @@ describe("the atmosphere gate in the matcher", () => {
       species: [species("picky", "osseus", { "Thin Water": 640 }, ["Water"])],
     } as SpeciesDatabase;
     const { matches } = matchDatabaseToScan(db, scanWith("Thin Methane"), null, null, {
-      includeBacterium: true,
     });
     expect(matches).toHaveLength(1);
     expect(matches[0]!.unlikely).toBe(true);
@@ -151,7 +188,6 @@ describe("the atmosphere gate in the matcher", () => {
   it("leaves an atmosphere the codex already allows alone", () => {
     const db = { species: [species("discus", "osseus", DISCUS, ["Water"])] } as SpeciesDatabase;
     const { matches } = matchDatabaseToScan(db, scanWith("Thin Water"), null, null, {
-      includeBacterium: true,
     });
     expect(shownSpeciesMatches(matches)).toHaveLength(1);
   });

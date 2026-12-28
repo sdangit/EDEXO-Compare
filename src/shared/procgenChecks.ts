@@ -1,5 +1,5 @@
 /**
- * The procgen check file (owner, 2026-12-01, docs/plan-01122026-procgen-checks.md): every visited system, what the
+ * The procgen check file (owner, 2026-12-01, plan-01122026-procgen-checks): every visited system, what the
  * star predictor would have shown before he arrived, why, what the star was, and the planets he saw there — the file
  * the predictor is corrected from, as the exobiology predictions are from theirs. Written by server/procgenChecks.ts
  * to `edexo-star-checks.jsonl` beside the user settings; one line per system per departure, the last line for a
@@ -102,7 +102,7 @@ export interface ProcgenCheckRecord {
     richness: number;
   } | null;
   /**
-   * The body count judged (docs/plan-1.4.5.md §1; shared/planetOdds.ts checkBoxelBodies): its dice alone and what the
+   * The body count judged (plan-1.4.5 §1; shared/planetOdds.ts checkBoxelBodies): its dice alone and what the
    * Boxels table shows for it unscanned (planets or none by its main star, sharpened by the boxel's other systems he
    * scanned whole, never by itself), against its honk. Null when he did not scan it whole, or it has no odds. Present
    * (null or not) on every line since format 3: a line without it is checked again once.
@@ -119,7 +119,7 @@ const AGE_KNOWN = new Set(["dice", "base", "kind", "near", "place"]);
 export const AGE_GUESS_BELOW = 0.95;
 
 /**
- * Whether a prediction guessed at the system's age (docs/plan-1.4.5.md §2): no stage told, its age from nothing but
+ * Whether a prediction guessed at the system's age (plan-1.4.5 §2): no stage told, its age from nothing but
  * the height's windows or from nothing at all, and the star often no longer itself at such ages (alive under
  * {@link AGE_GUESS_BELOW}). A plain main-sequence class that is nearly always still itself is not a guess. Read off a
  * file line without parsing it (the fields are only in `predicted`).
@@ -132,7 +132,26 @@ export function predictionAgeUnknown(line: string): boolean {
   return alive != null && Number(alive) < AGE_GUESS_BELOW;
 }
 
-/** The Options line (GET /api/procgen/checks). */
+/** How the predictions of one kind of star did: the likeliest type the app named, against the star he found. */
+export interface ProcgenKindScore {
+  /** The prediction's stage ("blackHole", "tTauri" …) or, for a star on the main sequence, its class ("K"). */
+  kind: string;
+  judged: number;
+  right: number;
+  /** The chance the app gave them, on average (0 to 1). */
+  said: number;
+}
+
+/** The kind and chance a line of the check file predicted, read without parsing it; null with no prediction. */
+export function predictedKindOf(line: string): { kind: string; said: number } | null {
+  const at = line.indexOf('"predicted":{');
+  const m = at < 0 ? null : /^"predicted":\{"cls":"([^"]+)"[^[{}]*?"right":([\d.]+)/.exec(line.slice(at, at + 400));
+  if (!m) return null;
+  const stage = /^[^[{}]*"stage":"(\w+)"/.exec(line.slice(at + 13, at + 900))?.[1];
+  return { kind: stage ?? m[1]!, said: Number(m[2]) };
+}
+
+/** The Options line and Statistics → Predictions (GET /api/procgen/checks). */
 export interface ProcgenChecksStatusDTO {
   mode: StarPredictionMode;
   /** Systems in the file (each once). */
@@ -141,11 +160,13 @@ export interface ProcgenChecksStatusDTO {
   judged: number;
   right: number;
   /**
-   * Of the judged, those whose age the prediction guessed at (docs/plan-1.4.5.md §2; predictionAgeUnknown): no window
+   * Of the judged, those whose age the prediction guessed at (plan-1.4.5 §2; predictionAgeUnknown): no window
    * from his scans, its own dice or the boxel's kind, and a star often dead by such ages ("A?"). The score tells them
    * apart.
    */
   ageUnknown?: { judged: number; right: number };
+  /** The judged by the kind of star predicted, most often predicted first. */
+  kinds?: ProcgenKindScore[];
   /** The pass over his journals: null before it starts. */
   pass: { state: "running" | "done" | "stopped"; done: number; total: number } | null;
 }

@@ -26,8 +26,8 @@
  */
 import { inflateSync } from "node:zlib";
 import { parseJsonPreservingIds, toId64String } from "../../feeder/bigIntJson.js";
+import { bool, readCoords, readGenuses, readSignals, str } from "./eddnFields.js";
 
-export const BIOLOGICAL_SIGNAL = "$SAA_SignalType_Biological;";
 
 export interface EddnEnvelope {
   $schemaRef?: string;
@@ -43,15 +43,14 @@ const SCHEMA_REF = /"\$schemaRef"\s*:\s*"([^"]*)"/;
 /**
  * Inflate and parse one EDDN frame. Returns null for anything unreadable — a firehose has noise.
  * With `schemas`, a frame whose `$schemaRef` contains none of them is dropped before the (costly) parse: the EDDN
- * watch wants four schemas and the relay is mostly commodity, outfitting and shipyard listings.
+ * watch wants four schemas and the relay is mostly commodity, outfitting and shipyard listings. A tool trying out its
+ * sending (a schema ending in "/test") is dropped for every reader.
  */
 export function decodeEddnFrame(raw: Buffer, schemas?: readonly string[]): EddnEnvelope | null {
   try {
     const text = inflateSync(raw, { maxOutputLength: EDDN_MAX_INFLATED_BYTES }).toString("utf8");
-    if (schemas) {
-      const ref = SCHEMA_REF.exec(text)?.[1] ?? "";
-      if (!schemas.some((s) => ref.includes(s))) return null;
-    }
+    const ref = SCHEMA_REF.exec(text)?.[1] ?? "";
+    if (ref.endsWith("/test") || (schemas && !schemas.some((s) => ref.includes(s)))) return null;
     return parseJsonPreservingIds<EddnEnvelope>(text);
   } catch {
     return null;
@@ -81,41 +80,6 @@ export interface BodyObservation {
   /** Whether this message may create a row, or may only update one. */
   createsRow: boolean;
 }
-
-function readSignals(message: Record<string, unknown>): { bio: number | null } {
-  const signals = message.Signals;
-  if (!Array.isArray(signals)) return { bio: null };
-  for (const s of signals) {
-    if (!s || typeof s !== "object") continue;
-    const row = s as { Type?: unknown; Count?: unknown };
-    if (row.Type === BIOLOGICAL_SIGNAL && typeof row.Count === "number") return { bio: row.Count };
-  }
-  return { bio: null };
-}
-
-function readGenuses(message: Record<string, unknown>): string[] | null {
-  const g = message.Genuses;
-  if (!Array.isArray(g)) return null;
-  const out: string[] = [];
-  for (const item of g) {
-    if (item && typeof item === "object") {
-      const genus = (item as { Genus?: unknown }).Genus;
-      if (typeof genus === "string" && genus.trim()) out.push(genus.trim());
-    }
-  }
-  return out.length > 0 ? out : null;
-}
-
-function readCoords(message: Record<string, unknown>): { x: number; y: number; z: number } | null {
-  const p = message.StarPos;
-  if (!Array.isArray(p) || p.length < 3) return null;
-  const [x, y, z] = p;
-  if (typeof x !== "number" || typeof y !== "number" || typeof z !== "number") return null;
-  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, y, z } : null;
-}
-
-const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
-const bool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
 
 /**
  * Extract what one envelope says about one body, or null when it says nothing we store.
@@ -154,7 +118,8 @@ export function extractBodyObservation(env: EddnEnvelope): BodyObservation | nul
   if (!seenAt) return null;
 
   const { bio } = readSignals(message);
-  const genuses = readGenuses(message);
+  const named = readGenuses(message);
+  const genuses = named.length ? named : null;
 
   // A `Scan` is emitted for every body in the galaxy; most will never grow anything. It may enrich a
   // body we already care about, never introduce one.

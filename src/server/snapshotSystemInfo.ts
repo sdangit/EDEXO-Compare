@@ -33,9 +33,8 @@ import { isGiantStarType, starTypeLabel } from "../shared/starTypeNames.js";
 import { rareFamilyOfStarType } from "../shared/rareStars.js";
 import { BODY_TRAITS, planetClassIndex, STAR_CLASSES, starClassIndex } from "../shared/galaxyTraits.js";
 import { confirmedOn } from "./discoveries.js";
-import { remoteFillingIn } from "./remoteDeepFill.js";
+import { remoteFillFailed, remoteFillingIn } from "./remoteDeepFill.js";
 import type { JournalSystemFacts } from "./boxel.js";
-import type { ArrivalStarScan } from "../shared/stellarClass.js";
 
 /**
  * One lookup for the life of the process, bound to whichever store is building the snapshot.
@@ -46,6 +45,12 @@ import type { ArrivalStarScan } from "../shared/stellarClass.js";
  */
 let firstFootfallLookup: FirstFootfallLookup | null = null;
 let firstFootfallStore: { hasVisitedSystemNamed: (name: string) => boolean } | null = null;
+let onFirstFootfall: () => void = () => {};
+
+/** What to do when the look-up has an answer: the app pushes a snapshot, so the HUD shows it at once. */
+export function onFirstFootfallAnswer(then: () => void): void {
+  onFirstFootfall = then;
+}
 
 export function firstFootfallLookupFor(store: {
   hasVisitedSystemNamed: (name: string) => boolean;
@@ -53,6 +58,7 @@ export function firstFootfallLookupFor(store: {
   firstFootfallStore = store;
   firstFootfallLookup ??= new FirstFootfallLookup({
     hasVisited: (name) => firstFootfallStore?.hasVisitedSystemNamed(name) ?? false,
+    onAnswer: () => onFirstFootfall(),
   });
   return firstFootfallLookup;
 }
@@ -74,6 +80,7 @@ const systemNameCollator = new Intl.Collator(undefined, { sensitivity: "base" })
 
 function journalSystemsSignature(store: GameStateStore): string {
   return [
+    store.historyRevision,
     store.visitedSystems.size,
     store.bodies.size,
     store.explorationScans.size,
@@ -95,15 +102,19 @@ export function buildJournalSystems(store: GameStateStore): JournalSystemInfo[] 
   return value;
 }
 
+/** The system's name as its bodies carry it. */
+const nameFromBodies = (store: GameStateStore, addr: number): string | undefined =>
+  store.bodies.peek(addr).find((b) => b.starSystem?.trim())?.starSystem.trim();
+
 function buildJournalSystemsUncached(store: GameStateStore): JournalSystemInfo[] {
   const byAddr = new Map<number, string>();
   for (const [addr, name] of store.visitedSystems) {
     byAddr.set(addr, name);
   }
-  for (const b of store.bodies.values()) {
-    const prev = byAddr.get(b.systemAddress);
-    const fromBody = b.starSystem?.trim();
-    if (!prev && fromBody) byAddr.set(b.systemAddress, fromBody);
+  for (const addr of store.bodies.systemAddresses()) {
+    if (byAddr.get(addr)) continue;
+    const fromBody = nameFromBodies(store, addr);
+    if (fromBody) byAddr.set(addr, fromBody);
   }
   const ensureAddrName = (addr: number, name: string | null | undefined) => {
     const n = name?.trim();
@@ -143,11 +154,9 @@ export function resolveViewingSystemName(store: GameStateStore, viewingAddr: num
   if (viewingAddr == null) return null;
   const fromVisit = store.visitedSystems.get(viewingAddr);
   if (fromVisit?.trim()) return fromVisit.trim();
-  for (const b of store.bodies.values()) {
-    if (b.systemAddress === viewingAddr && b.starSystem?.trim()) return b.starSystem.trim();
-  }
   // A looked-up system: its name comes with the lookup, never through the visited list.
   return (
+    nameFromBodies(store, viewingAddr) ??
     store.remoteSystems.get(viewingAddr)?.starSystem ??
     store.remoteLookups.get(viewingAddr)?.starSystem ??
     null
@@ -174,12 +183,12 @@ export function buildRemoteView(store: GameStateStore): RemoteViewDTO | null {
     starSystem: sys.starSystem,
     state: "ready",
     fetchedAt: sys.fetchedAt,
-    sourceUpdatedAt: sys.sourceUpdatedAt,
     bodyCount: sys.records.length,
     bioBodyCount: sys.bio.length,
     ...(typeof sys.signalBodyCount === "number" ? { signalBodyCount: sys.signalBodyCount } : {}),
     source: sys.source ?? "spansh",
     ...(remoteFillingIn(sys) ? { filling: true } : {}),
+    ...(remoteFillFailed(sys) ? { fillFailed: true } : {}),
   };
 }
 
@@ -544,24 +553,6 @@ function boxelStarLabel(rec: ExplorationScanRecord): string {
  * and green gas giants (the app's green rule, as on the Notable card) —, planet types and biology.
  * Sold bodies count: a cashed-in system still has its stars and its worlds.
  */
-/**
- * The arrival star of a flown system as he scanned it, for the star predictions' own check (server/boxelStars.ts);
- * null when the journals hold no scan of it with its class, mass and temperature.
- */
-export function arrivalStarScan(store: GameStateStore, systemAddress: number): ArrivalStarScan | null {
-  const stars = [...store.liveScansInSystem(systemAddress), ...store.soldScansInSystem(systemAddress)].filter(
-    (r) => !r.isSynthetic && explorationRecordIsStellar(r) && !!r.starType?.trim(),
-  );
-  const main = stars.find((r) => r.bodyId === 0) ?? stars.find((r) => !((r.distanceFromArrivalLs ?? 0) > 0));
-  if (!main || !(main.stellarMass! > 0) || !(main.surfaceTemperature! > 0)) return null;
-  return {
-    starType: main.starType!.trim(),
-    stellarMass: main.stellarMass!,
-    temperature: main.surfaceTemperature!,
-    ...(main.ageMy != null && main.ageMy >= 0 ? { age: main.ageMy } : {}),
-  };
-}
-
 export function boxelJournalFacts(store: GameStateStore, systemAddress: number): JournalSystemFacts {
   const live = store.liveScansInSystem(systemAddress);
   const liveIds = new Set(live.map((r) => r.bodyId));

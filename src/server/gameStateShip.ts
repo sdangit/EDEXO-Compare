@@ -6,10 +6,10 @@
 import type { AppSnapshot, JournalLine } from "../shared/types.js";
 import type { NavRouteWaypointDTO } from "./navRouteFuel.js";
 import { fsdFuelCargo, fsdFuelEngineerCraft, fsdFuelJump } from "../shared/fsdFuel.js";
-import { fsdWearAfmu, fsdWearJump, fsdWearRepair } from "../shared/fsdWear.js";
+import { fsdWearAfmu, fsdWearJump, fsdWearReboot, fsdWearRepair } from "../shared/fsdWear.js";
 import { ownAssetsLine } from "../shared/ownAssets.js";
 import { JUMPONIUM_EVENTS, jumponiumLine } from "../shared/jumponium.js";
-import { shipDamageAfmu, shipDamageForget, shipDamageHull, shipDamageRepair } from "../shared/shipDamage.js";
+import { shipDamageAfmu, shipDamageForget, shipDamageHull, shipDamageReboot, shipDamageRepair } from "../shared/shipDamage.js";
 import { jumpRangeJump } from "../shared/jumpRange.js";
 import { bodyKey } from "../shared/bodyKey.js";
 import { nextShipFlight } from "./shipInSystem.js";
@@ -68,6 +68,10 @@ export function noteShipLine(s: GameStateStore, event: string | undefined, line:
   if (event === "AfmuRepairs") {
     shipDamageAfmu(s.shipDamage, raw);
     fsdWearAfmu(s.fsdWear, raw);
+  }
+  if (event === "RebootRepair") {
+    shipDamageReboot(s.shipDamage, raw);
+    fsdWearReboot(s.fsdWear, raw);
   }
   if (event === "ShipyardSwap" || event === "ShipyardNew" || event === "Died") shipDamageForget(s.shipDamage);
   // Supercharged at a neutron star or white dwarf: the next jump only (the fuel pump costs it as such).
@@ -177,7 +181,11 @@ export function nextJumpTarget(s: GameStateStore): NonNullable<AppSnapshot["jump
   }
   const hop = navRouteNextHop(s);
   if (hop) return hop;
-  return jt ? { ...jt, source: "jump", likelyFirstFootfall: null } : null;
+  if (!jt) return null;
+  // A carrier can have taken the ship on since: the last jump's system is not where the ship is then.
+  const { destination, ...last } = jt;
+  const there = destination && jt.systemAddress === cur;
+  return { ...last, source: "jump", likelyFirstFootfall: null, ...(there ? { destination: true } : {}) };
 }
 
 /** The hop after the current system in the live route; the first hop when the route starts elsewhere. */

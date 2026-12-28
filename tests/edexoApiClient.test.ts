@@ -5,8 +5,10 @@
 import { gameEnglishNames } from "../src/server/journalEnglish.js";
 import { describe, expect, it } from "vitest";
 import { EdexoApiClient, edexoApiSystemAsSpansh, type EdexoApiBoxelSystem, type EdexoApiReply } from "../src/server/edexoApiClient.js";
-import { createBoxelLookups, sinceFor } from "../src/server/boxelLookup.js";
+import { resetFronts, setFrontsFromHealth } from "../src/server/edexoApiFronts.js";
+import { createBoxelLookups, sinceFor, WHOLE_EVERY_MS } from "../src/server/boxelLookup.js";
 import { GALAXY_SEARCH_TIMEOUT_MS } from "../src/server/galaxySearchKnownBodies.js";
+import { edexoApiTradeRoutes, TRADE_SEARCH_TIMEOUT_MS } from "../src/server/edexoApiReads.js";
 
 const isPlant = (g: string) => ["Bacterium"].includes(g);
 
@@ -118,6 +120,9 @@ describe("EDEXO-API reader", () => {
     });
     expect(s.id64).toBe(8_480_706_851 + 4 * 2 ** 35);
     expect(s.body_count).toBe(7);
+    // The game's own count is told apart from the number of bodies listed.
+    expect(s.fss_count).toBe(7);
+    expect(edexoApiSystemAsSpansh(sys(5))).not.toHaveProperty("fss_count");
     expect(edexoApiSystemAsSpansh(sys(5, [b(1, null, 3, "Barycentre"), b(2, "1", 2, "Icy body")])).body_count).toBe(1);
     expect(s.bodies).toEqual([
       { name: "Eol Prou AB-C d1-4", type: "Star", subtype: "K (Yellow-Orange) Star", is_main_star: true },
@@ -243,6 +248,46 @@ describe("a boxel looked up on EDEXO-API first", () => {
     expect(sinceFor("not a time")).toBeNull();
   });
 
+  it("a since= page whose count does not add up, or a week since the last whole read, reads the boxel whole (review 2026-12-15 L1)", async () => {
+    const t0 = Date.parse("2026-12-13T10:00:00Z");
+    let t = t0;
+    let round = 0;
+    const whole3 = { prefix: "Eol Prou AB-C d1-", count: 3, top: 9, next: null, systems: [sys(0), sys(4), sys(9)] };
+    const whole5 = { prefix: "Eol Prou AB-C d1-", count: 5, top: 12, next: null, systems: [sys(0), sys(4), sys(7), sys(9), sys(12)] };
+    const { c, urls } = client([
+      (url) => {
+        if (round === 0) return ok(whole3);
+        // the service took in systems 7 and 12 late, dated years back: the since= page has none of them, its count has
+        if (url.includes("since=")) return ok({ prefix: "Eol Prou AB-C d1-", count: 5, top: 12, next: null, systems: [] });
+        return ok(whole5);
+      },
+    ]);
+    const l = createBoxelLookups({ filePath: null, isPlant, gapMs: 0, edexoApi: c, now: () => t });
+    const look = async () => {
+      l.start("Eol Prou AB-C d1-5");
+      while (l.status()?.running) await new Promise((r) => setTimeout(r, 5));
+    };
+    await look();
+    expect(l.get("Eol Prou AB-C d1-")!.wholeAt).toBe(new Date(t0).toISOString());
+    round = 1;
+    t = t0 + 2 * 86_400_000;
+    await look();
+    expect(urls[1]).toContain("since=");
+    expect(urls[2]).not.toContain("since=");
+    expect(Object.keys(l.get("Eol Prou AB-C d1-")!.systems).sort()).toEqual(["0", "12", "4", "7", "9"]);
+    expect(l.get("Eol Prou AB-C d1-")!.wholeAt).toBe(new Date(t).toISOString());
+    // counts agree now: a since= page only
+    const asked = urls.length;
+    t = t0 + 4 * 86_400_000;
+    await look();
+    expect(urls.length).toBe(asked + 1);
+    expect(urls[asked]).toContain("since=");
+    // a week after the last whole read: whole again, no since=
+    t = t0 + 2 * 86_400_000 + WHOLE_EVERY_MS + 1;
+    await look();
+    expect(urls[urls.length - 1]).not.toContain("since=");
+  });
+
   it("gives a galaxy search its own time: a look-up's 8 s cut the first one on the NAS (2026-12-13)", async () => {
     const asked: number[] = [];
     const c = new EdexoApiClient({
@@ -258,6 +303,32 @@ describe("a boxel looked up on EDEXO-API first", () => {
     expect(asked).toEqual([8_000, 25_000]);
     // Past the service's own 20 s limit, so its 503 (with its words) comes back before the app gives up.
     expect(GALAXY_SEARCH_TIMEOUT_MS).toBeGreaterThan(20_000);
+  });
+
+  // Review 2026-12-18: the Trader read through getJson, so its 503 "not available here" shut every look-up out.
+  it("gives the Trader's search its own time and no breaker, with the service's own words", async () => {
+    const asked: number[] = [];
+    const replies: EdexoApiReply[] = [
+      { status: 503, body: JSON.stringify({ error: "not available here" }) },
+      { status: 400, body: JSON.stringify({ error: "pad: S, M or L" }) },
+      { status: 404, body: "" },
+      { status: 200, body: JSON.stringify({ routes: [{ profit: 1 }] }) },
+    ];
+    const c = new EdexoApiClient({
+      base: "http://api.test",
+      isEnabled: () => true,
+      get: async (_url, _headers, timeoutMs) => {
+        asked.push(timeoutMs);
+        return replies.shift()!;
+      },
+    });
+    const q = { x: 0, y: 0, z: 0, cargo: 100, pad: "L" as const };
+    expect(await edexoApiTradeRoutes(q, c)).toEqual({ none: true, said: "not available here" });
+    expect(await edexoApiTradeRoutes(q, c)).toEqual({ error: "pad: S, M or L", status: 400 });
+    expect(await edexoApiTradeRoutes(q, c)).toEqual({ none: true });
+    expect(await edexoApiTradeRoutes(q, c)).toEqual({ routes: { routes: [{ profit: 1 }] } });
+    expect(asked.every((t) => t === TRADE_SEARCH_TIMEOUT_MS)).toBe(true);
+    expect(c.usable).toBe(true);
   });
 
   it("asks with If-None-Match: a 304 is a cheap 'same', a 200 brings the new ETag (P4)", async () => {
@@ -333,5 +404,18 @@ describe("a boxel looked up on EDEXO-API first", () => {
     expect(await l.highest("Screakao UT-Z d13-0")).toBe(7450);
     expect(await l.highest("Screakao UT-Z d13-0")).toBeNull();
     expect(await l.highest("Screakao UT-Z d13-0")).toBe(12);
+  });
+
+  it("the highest number is asked of Spansh while the service has its boxels off", async () => {
+    const { c, urls } = client([{ status: 404, body: "" }]);
+    const fetchImpl = (async () => new Response(JSON.stringify({ results: [{ name: "Screakao UT-Z d13-12" }] }), { status: 200 })) as unknown as typeof fetch;
+    const l = createBoxelLookups({ filePath: null, isPlant, fetchImpl, edexoApi: c });
+    setFrontsFromHealth({ ok: true, fronts: { boxels: "off" } });
+    try {
+      expect(await l.highest("Screakao UT-Z d13-0")).toBe(12);
+      expect(urls).toEqual([]);
+    } finally {
+      resetFronts();
+    }
   });
 });

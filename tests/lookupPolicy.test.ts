@@ -7,12 +7,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { edexoApiFirst, lookupBackupEnabled, otherLookupsAllowed, setLookupBackupEnabled } from "../src/server/lookupPolicy.js";
+import { EDSM_OFF, edexoApiFirst, edsmAllowed, lookupMode, otherLookupsAllowed, setEdsmLookups, setLookupMode } from "../src/server/lookupPolicy.js";
 import { GameStateStore } from "../src/server/gameState.js";
 import { applyPersistedUserPrefs } from "../src/server/userPrefsFile.js";
 import { edexoApiSystemAsSpanshDump, genusTokensOf, parentsFromNames } from "../src/server/edexoApiRemoteSystem.js";
 import { fetchRemoteSystem, remoteBioFromDump, remoteBodyStates } from "../src/server/remoteSystems.js";
 import { spanshDumpToExplorationRecords } from "../src/server/spanshSystemHydration.js";
+import { searchEdsmSystemsByName } from "../src/server/edsmSystemHydration.js";
+import { SystemLoggedLookup } from "../src/server/systemLogged.js";
 import { FirstFootfallLookup } from "../src/server/firstFootfallLookup.js";
 import { checkNavRouteSystemsOnEdsm, navRouteLog, recordNavRoute, resetNavRouteLogForTests } from "../src/server/navRouteLog.js";
 import { edexoApiKnownNames } from "../src/server/edexoApiReads.js";
@@ -23,7 +25,8 @@ const online = () => vi.stubEnv("EDEXO_API_URL", "http://127.0.0.1:9");
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  setLookupBackupEnabled(true);
+  setLookupMode("api-then-others");
+  setEdsmLookups(true);
 });
 
 /** /v1/system's answer for a small system: a K star, a planet with a moon, a second star's planet, a barycentre. */
@@ -46,13 +49,13 @@ const API_SYSTEM = {
 describe("the switch", () => {
   it("EDEXO-API first only while it is online; the backup only matters then", () => {
     vi.stubEnv("EDEXO_API_URL", "");
-    setLookupBackupEnabled(false);
+    setLookupMode("api-only");
     expect(edexoApiFirst()).toBe(false);
     expect(otherLookupsAllowed()).toBe(true);
     online();
     expect(edexoApiFirst()).toBe(true);
     expect(otherLookupsAllowed()).toBe(false);
-    setLookupBackupEnabled(true);
+    setLookupMode("api-then-others");
     expect(otherLookupsAllowed()).toBe(true);
   });
 });
@@ -63,12 +66,56 @@ describe("the Options switch", () => {
     expect(store.lookupBackupEnabled).toBe(true);
     applyPersistedUserPrefs(store, { lookupBackupEnabled: false });
     expect(store.lookupBackupEnabled).toBe(false);
-    expect(lookupBackupEnabled()).toBe(false);
+    expect(lookupMode()).toBe("api-only");
     store.setLookupBackupEnabled(true);
-    expect(lookupBackupEnabled()).toBe(true);
+    expect(lookupMode()).toBe("api-then-others");
     // Only an explicit false turns it off: an older settings file leaves it on.
     applyPersistedUserPrefs(store, {});
     expect(store.lookupBackupEnabled).toBe(true);
+  });
+});
+
+describe("EDSM's own Receive box", () => {
+  it("is on by default and kept; a file from when one switch stood for Spansh and EDSM reads as that switch", () => {
+    const read = (file: Record<string, unknown>) => {
+      const store = new GameStateStore();
+      setEdsmLookups(true);
+      applyPersistedUserPrefs(store, file);
+      return [store.edsmLookupsEnabled, edsmAllowed(), lookupMode()];
+    };
+    expect(read({})).toEqual([true, true, "api-then-others"]);
+    expect(read({ lookupMode: "api-only" })).toEqual([false, false, "api-only"]);
+    expect(read({ lookupBackupEnabled: false })).toEqual([false, false, "api-only"]);
+    expect(read({ lookupMode: "api-only", edsmLookupsEnabled: true })).toEqual([true, true, "api-only"]);
+    expect(read({ lookupMode: "api-then-others", edsmLookupsEnabled: false })).toEqual([false, false, "api-then-others"]);
+  });
+
+  it("off, nothing is asked of EDSM, whoever else may be asked", async () => {
+    vi.stubEnv("EDEXO_API_URL", "");
+    setEdsmLookups(false);
+    const asked: string[] = [];
+    const impl = (async (url: string) => {
+      asked.push(String(url));
+      return new Response("[]", { status: 200 });
+    }) as unknown as typeof fetch;
+    vi.stubGlobal("fetch", impl);
+    try {
+      const route = new FirstFootfallLookup({ hasVisited: () => false, fetchImpl: impl });
+      route.request(["Somewhere AB-C d1-2"]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(route.verdict("Somewhere AB-C d1-2")).toBeNull();
+      expect(route.note("Somewhere AB-C d1-2")).toContain("switched off");
+      resetNavRouteLogForTests();
+      recordNavRoute([{ systemAddress: 7, starSystem: "Somewhere AB-C d1-2", starClass: "K", starPos: [0, 0, 0] }] as unknown as NavRouteWaypointDTO[], "2026-12-01T00:00:00Z");
+      await checkNavRouteSystemsOnEdsm([7], impl, 0);
+      expect(await searchEdsmSystemsByName("Somewhere")).toEqual({ ok: false, error: EDSM_OFF });
+      await new SystemLoggedLookup().request([{ name: "Somewhere AB-C d1-2", address: "7" }]);
+      expect(asked.filter((u) => u.includes("edsm.net"))).toEqual([]);
+      // Spansh is not EDSM's business.
+      expect(asked.some((u) => u.includes("spansh.co.uk"))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -178,7 +225,7 @@ describe("a looked-up system from EDEXO-API", () => {
     online();
     const spansh = vi.fn(async () => new Response("{}", { status: 404 }));
     for (const on of [false, true]) {
-      setLookupBackupEnabled(on);
+      setLookupMode(on ? "api-then-others" : "api-only");
       const r = await fetchRemoteSystem(1, "X", spansh as unknown as typeof fetch, () => new Date(), async () => null);
       expect(r).toEqual({ ok: false, error: "EDEXO-API has no record of this system." });
     }
@@ -188,11 +235,11 @@ describe("a looked-up system from EDEXO-API", () => {
   it("Spansh only as its backup: asked when EDEXO-API can't be asked and the switch is on, never when it is off", async () => {
     online();
     const spansh = vi.fn(async () => new Response("{}", { status: 404 }));
-    setLookupBackupEnabled(false);
+    setLookupMode("api-only");
     const off = await fetchRemoteSystem(1, "X", spansh as unknown as typeof fetch, () => new Date(), async () => undefined);
     expect(off).toEqual({ ok: false, error: "EDEXO-API could not be asked. Spansh is switched off as its backup (Options)." });
     expect(spansh).not.toHaveBeenCalled();
-    setLookupBackupEnabled(true);
+    setLookupMode("api-then-others");
     const on = await fetchRemoteSystem(1, "X", spansh as unknown as typeof fetch, () => new Date(), async () => undefined);
     expect(spansh).toHaveBeenCalled();
     expect(on.ok).toBe(false);
@@ -230,9 +277,30 @@ describe("the route ahead and the planned route (owner 2026-12-10: EDEXO-API ins
     expect(look.answeredBy("Never Asked")).toBeNull();
   });
 
-  it("would I be first: no answer and the backup off leaves the arrows grey, EDSM not asked", async () => {
+  it("asks EDEXO-API again a second later for the route that followed the target", async () => {
     online();
-    setLookupBackupEnabled(false);
+    vi.useFakeTimers();
+    try {
+      const asked: string[][] = [];
+      const look = new FirstFootfallLookup({
+        hasVisited: () => false,
+        edexoApiKnown: async (names) => (asked.push(names), new Map(names.map((n) => [n, false]))),
+      });
+      look.request(["Target"]);
+      await vi.advanceTimersByTimeAsync(200);
+      look.request(["Hop 1", "Target"]);
+      expect(asked).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(800);
+      expect(asked).toEqual([["target"], ["hop 1"]]);
+      expect(look.verdict("Hop 1")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("would I be first: no answer and EDSM off leaves the arrows grey, EDSM not asked", async () => {
+    online();
+    setEdsmLookups(false);
     const edsm = vi.fn();
     const look = new FirstFootfallLookup({ hasVisited: () => false, fetchImpl: edsm as unknown as typeof fetch, edexoApiKnown: async () => undefined });
     look.request(["Somewhere"]);

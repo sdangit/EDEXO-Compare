@@ -51,7 +51,7 @@ function parentPort(): ParentPort | null {
 export const STDIO_MESSAGE_PREFIX = "@edexo ";
 
 /**
- * The same messages over stdin and stdout, one JSON object per line (Tauri test shell, docs/plan-25102026-tauri-1.4.0.md
+ * The same messages over stdin and stdout, one JSON object per line (Tauri test shell, plan-25102026-tauri-1.4.0
  * phase 0). The server's own console output goes to stderr in this mode, so stdout carries only messages; a line read
  * that is not JSON is ignored. stdin closing means the shell has gone: the server stops as on "shutdown".
  */
@@ -205,6 +205,8 @@ export function runServerChild(): void {
     void runtime.booted.then(() => post({ type: "booted" }));
     runtime.onBoxelNext((name) => post({ type: "event", name: "boxelNext", value: name }));
     runtime.onGameRunning((running) => post({ type: "event", name: "gameRunning", value: running }));
+    runtime.onGuiFocus((focus) => post({ type: "event", name: "guiFocus", value: focus }));
+    runtime.onRhino((inside) => post({ type: "event", name: "rhino", value: inside }));
     // Main asks "is a backup running?" inside its quit handlers and cannot wait for an answer there,
     // so the answer is sent ahead whenever it changes.
     let backup = runtime.backupRunning();

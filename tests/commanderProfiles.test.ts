@@ -1,14 +1,16 @@
 /**
- * Per-commander profiles (1.3.1, owner 2026-10-25; plan docs/plan-25102026-commander-profiles.md): whose journal each
+ * Per-commander profiles (1.3.1, owner 2026-10-25; plan-25102026-commander-profiles): whose journal each
  * file is, the journal lists of one commander, the start's choice, and the move of the files from before 1.3.1.
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chooseCommander, setActiveCommander } from "../src/server/activeCommander.js";
 import { appDataExclusion } from "../src/server/backup.js";
-import { migrateIntoCommanderFolder, pickCommanderForRun } from "../src/server/commanderMigration.js";
+import { migrateIntoCommanderFolder, pickCommanderForRun, startAgainForFolder } from "../src/server/commanderMigration.js";
+import { createCommanderWatch } from "../src/server/commanderWatch.js";
+import { setHudBridge, type HudBridge } from "../src/server/hudBridge.js";
 import {
   clearJournalHeads,
   filesOfCommander,
@@ -18,7 +20,7 @@ import {
   listJournalCommanders,
 } from "../src/server/journalCommanders.js";
 import { listJournalFilesChronological } from "../src/server/journalWatcher.js";
-import { commanderFolderName, resolveCommanderDataDir, resolveFootScannedPath } from "../src/server/paths.js";
+import { commanderFolderName, resolveCommanderDataDir, resolveFootScannedPath, resolveJournalPathsPath } from "../src/server/paths.js";
 
 const dirs: string[] = [];
 const tmp = (p: string) => {
@@ -54,6 +56,7 @@ function journals(): { dir: string; files: string[] } {
 beforeEach(() => clearJournalHeads());
 afterEach(() => {
   setActiveCommander(null);
+  setHudBridge(null);
   delete process.env.EDEXO_COMMANDER;
   delete process.env.EDEXO_USER_DATA_DIR;
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -141,6 +144,71 @@ describe("the commander a start picks", () => {
   });
 });
 
+describe("another journal folder", () => {
+  const bridge = () => {
+    const switchCommander = vi.fn(() => ({ ok: true }));
+    setHudBridge({ switchCommander } as unknown as HudBridge);
+    return switchCommander;
+  };
+  const one = (fid: string, name: string) => {
+    const dir = tmp("edexo-cmdrs-one-");
+    writeFileSync(path.join(dir, "Journal.2026-10-05T100000.01.log"), header() + cmdr(fid, name));
+    return dir;
+  };
+  beforeEach(() => void (process.env.EDEXO_USER_DATA_DIR = tmp("edexo-cmdrs-ud-")));
+  const saved = () => (existsSync(resolveJournalPathsPath()) ? readFileSync(resolveJournalPathsPath(), "utf8") : "");
+
+  it("is read by this run while it has this commander's journals, or nobody's", async () => {
+    const switched = bridge();
+    setActiveCommander({ fid: "F222", name: "Bravo" });
+    expect(await startAgainForFolder(journals().dir)).toBeNull();
+    expect(await startAgainForFolder(tmp("edexo-cmdrs-none-"))).toBeNull();
+    expect(switched).not.toHaveBeenCalled();
+  });
+
+  it("starts the server again when it is another commander's, on that folder", async () => {
+    const switched = bridge();
+    setActiveCommander({ fid: "F222", name: "Bravo" });
+    const dir = one("F333", "Charlie");
+    expect(await startAgainForFolder(dir)).toEqual({ ok: true, commander: { fid: "F333", name: "Charlie" } });
+    expect(switched).toHaveBeenCalledWith({ fid: "F333" });
+    expect(JSON.parse(saved()).journalDir).toBe(path.normalize(dir));
+  });
+
+  it("starts it again for the one who played last when this run was for nobody", async () => {
+    const switched = bridge();
+    expect((await startAgainForFolder(journals().dir))?.commander?.name).toBe("Alpha");
+    expect(switched).toHaveBeenCalledWith({ fid: "F111" });
+  });
+
+  it("says so where nothing can start it again, and mixes nobody", async () => {
+    setActiveCommander({ fid: "F222", name: "Bravo" });
+    const r = await startAgainForFolder(one("F333", "Charlie"));
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining("Charlie") });
+    expect(saved()).not.toBe("");
+    // Nobody yet: one commander's folder is read as it is, two commanders' is not.
+    setActiveCommander(null);
+    expect(await startAgainForFolder(one("F333", "Charlie"))).toBeNull();
+    expect((await startAgainForFolder(journals().dir))?.ok).toBe(false);
+  });
+
+  it("tells once when journals begin to name somebody in a run for nobody", async () => {
+    const dir = tmp("edexo-cmdrs-later-");
+    const first = vi.fn();
+    const watch = createCommanderWatch({ getJournalDir: () => dir, onChange: () => {}, onFirstCommander: first });
+    try {
+      await watch.refresh();
+      expect(first).not.toHaveBeenCalled();
+      writeFileSync(path.join(dir, "Journal.2026-10-05T100000.01.log"), header() + cmdr("F333", "Charlie"));
+      await watch.refresh();
+      await watch.refresh();
+      expect(first.mock.calls).toEqual([[{ fid: "F333", name: "Charlie" }]]);
+    } finally {
+      watch.stop();
+    }
+  });
+});
+
 describe("moving the files from before 1.3.1", () => {
   it("moves the per-commander files and folders, and leaves the shared ones", () => {
     const appData = tmp("edexo-cmdrs-mig-");
@@ -168,7 +236,7 @@ describe("moving the files from before 1.3.1", () => {
 
   it("an FID never reaches outside the commanders folder", () => {
     expect(commanderFolderName("../../x")).toBe("______x");
-    expect(commanderFolderName("F4783286")).toBe("F4783286");
+    expect(commanderFolderName("F7654321")).toBe("F7654321");
   });
 });
 

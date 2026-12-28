@@ -6,7 +6,7 @@ import { localOnly, requestIsFromThisPc } from "../lanAuth.js";
 import { BOXEL_MAX_ROWS, boxelSystems, boxelTable, previousBoxelsPage, type SystemStats } from "../boxel.js";
 import { boxelIndexOf, parseBoxel, type SavedBoxelDTO } from "../../shared/boxel.js";
 import { shortestBoxelOrder } from "../../shared/boxelOrder.js";
-import { bioOddsOf } from "../../shared/bioByAgePath.js";
+import { systemHoldsOf } from "../systemHolds.js";
 import { planetOddsOf } from "../../shared/planetOdds.js";
 import { systemDiceOf } from "../../shared/systemDice.js";
 import {
@@ -17,23 +17,30 @@ import {
   setBoxelFlownSource,
   setBoxelLookupSource,
   setBoxelSectorSource,
+  setHBoxelKindSource,
   setBoxelSeenEverywhereSource,
 } from "../boxelPositions.js";
 import { catalogueSystemsIn, loadCatalogueTable } from "../boxelCatalogue.js";
 import type { Vec3 } from "../../shared/boxelOrder.js";
 import { createBoxelLookups } from "../boxelLookup.js";
 import { sharedEdexoApi } from "../edexoApiClient.js";
-import { setGalaxyHuntLookupService } from "../galaxyHuntLookups.js";
-import { arrivalStarScan, boxelJournalFacts, notableBodiesForSystem, systemBodyTally } from "../snapshotSystemInfo.js";
+import { lookupStateOf, lookupSystems, setGalaxyHuntLookupService } from "../galaxyHuntLookups.js";
+import { boxelPreview } from "../boxelPreview.js";
+import { boxelJournalFacts, notableBodiesForSystem, systemBodyTally } from "../snapshotSystemInfo.js";
+import { arrivalStarScan, heliumIn } from "../systemScanFacts.js";
 import { boxelArrivalScans, boxelStarCheck, boxelStarSet, setBoxelNebulaSource, setBoxelReplacedSource } from "../boxelStars.js";
 import { loadSpatialCatalogue } from "../spatialCatalogue.js";
 import { loadReplacedTable, nearReplaced, noteOwnReplaced, ownReplaced, ownReplacedVersion } from "../boxelReplacedMap.js";
-import { boxelHeliumOf, loadHeliumTable, systemHeliumOf } from "../boxelHelium.js";
-import { boxelMetalOf, loadMetalTable, scansMetalFactor } from "../boxelMetal.js";
-import { systemMetalAnswer } from "../systemMetal.js";
+import { hBoxels, hKindOfVerdict } from "../hBoxels.js";
+import { boxelHeliumOf, loadHeliumTable } from "../boxelHelium.js";
+import { boxelMetalOf, fileMetalOf, loadMetalTable, scansMetalFactor } from "../boxelMetal.js";
+import { setBoxelOthersSource } from "../boxelOthers.js";
+import { loadBoxelFacts } from "../predictedNeutrons.js";
+import { MASS_CODE_LETTERS } from "../../shared/boxelAdvice.js";
+import { heliumMetalOf, systemMetalAnswer } from "../systemMetal.js";
 import { logBoxelStarMisses } from "../boxelStarMissLog.js";
 import type { GameStateStore } from "../gameState.js";
-import { getCachedSpeciesDatabase } from "../snapshot.js";
+import { getCachedSpeciesDatabase } from "../speciesDb.js";
 import path from "node:path";
 import express from "express";
 import { systemTraitsPath } from "../galaxyTraits.js";
@@ -160,6 +167,8 @@ export function registerBoxelRoutes(
     const table = loadCatalogueTable(ctx.root);
     return table ? catalogueSystemsIn(table, base) : new Map();
   });
+  // Mass code h: which boxels are living and which dead, where he has no place of one of its systems himself.
+  setHBoxelKindSource((base) => hKindOfVerdict(hBoxels(ctx.root)?.byBase.get(base)?.verdict ?? null));
   /*
     Boxels that replace their heavy stars, read from the boxels round one (data/boxel/boxel-replaced.bin,
     server/boxelReplacedMap.ts; owner 2026-11-29: "ship the file and my scans override"): the file's verdicts, and his
@@ -169,6 +178,21 @@ export function registerBoxelRoutes(
     share: (at, prior, exclude) => nearReplaced(loadReplacedTable(ctx.root), at, prior, { exclude, own: ownReplaced() }),
     note: noteOwnReplaced,
     version: ownReplacedVersion,
+  });
+  /*
+    What other commanders' stars say of a boxel he has not scanned (server/boxelOthers.ts): its metallicity, as the
+    table's own column has it, and its systems' ages from the file the predicted neutron stars use. A missing or broken
+    file says nothing.
+  */
+  setBoxelOthersSource({
+    factor: (code, base) => fileMetalOf(loadMetalTable(ctx.root), MASS_CODE_LETTERS.indexOf(code), base),
+    ages: (base) => {
+      try {
+        return loadBoxelFacts(ctx.root)?.readingsOf(base) ?? [];
+      } catch {
+        return [];
+      }
+    },
   });
   /*
     The nebulae, real and procgen (data/exomastery/spatial-catalogue.json): the b and c T Tauri share goes by the
@@ -222,7 +246,8 @@ export function registerBoxelRoutes(
     ...plottedSystems(),
     ...(store ? [...store.targetedSystems.values()] : []),
   ];
-  const savedList = () => {
+  /** The saved boxels with their progress, each as its row says; no flight order. */
+  const savedItems = (): SavedBoxelDTO[] => {
     const store = opts.getJournalStore?.() ?? null;
     /*
       A Spansh look-up that knows systems past a saved boxel's end extends it (owner, 2026-10-06: "if it
@@ -234,21 +259,70 @@ export function registerBoxelRoutes(
       const highest = looked ? Math.max(-1, ...Object.keys(looked.systems).map(Number)) : -1;
       if (highest > b.end) opts.savedBoxels!.add(`${b.prefix}${highest}`);
     }
-    const items = opts.savedBoxels!.list(
+    return opts.savedBoxels!.list(
       store ? store.visitedSystems.entries() : [],
       store ? boxelStats(store) : undefined,
       store?.currentSystem ?? null,
       sightings(store),
     );
-    return { ok: true, items: items.map((b) => (b.shortest ? withOrder(b, store) : b)), autoCopyNext: opts.savedBoxels!.autoCopyNext() };
+  };
+  /**
+   * What the screen's side list reads: for a boxel flown in the shortest order its next system and the light years, not
+   * the stops. Those come with the table, for the ticked boxels only: every saved one's were 2.5 MB after each scan.
+   */
+  const savedList = () => {
+    const store = opts.getJournalStore?.() ?? null;
+    return {
+      ok: true,
+      items: savedItems().map((b) => (b.shortest ? withOrder(b, store, false) : b)),
+      autoCopyNext: opts.savedBoxels!.autoCopyNext(),
+    };
   };
   /** Where he is, as a seen position for the boxel he is in (server/boxelPositions.ts). */
   const hereOf = (store: GameStateStore | null) => {
     const p = store?.commanderPos;
     return p && store?.currentSystem ? { name: store.currentSystem, pos: [p.x, p.y, p.z] as const } : null;
   };
-  /** A boxel flown in the shortest order (shared/boxelOrder.ts): what is left in that order, and its next system. */
-  const withOrder = (b: SavedBoxelDTO, store: GameStateStore | null): SavedBoxelDTO => {
+  /*
+    One boxel for the galaxy map: `?name=` any system of it. What is known of it comes from the journals, the routes and
+    targets, the galaxy index and the boxel's kept look-up (asked for with POST /api/expedition/lookup).
+  */
+  app.get("/api/boxel/preview", withBoxelIndex((req) => prefixOfQuery(req.query.name)), (req, res) => {
+    const query = String(req.query.name ?? "").slice(0, 80);
+    const b = parseBoxel(query);
+    if (!b) return void res.status(400).json({ error: "Not a boxel name: its system has a name of its own." });
+    const store = opts.getJournalStore?.() ?? null;
+    const visited = new Map<number, string | null>();
+    for (const [addr, name] of store?.visitedSystems ?? []) {
+      const n = boxelIndexOf(name, b.prefix);
+      if (n != null) visited.set(n, arrivalStarScan(store!, addr)?.starType ?? store!.systemStarClass.get(addr) ?? null);
+    }
+    const sighted = new Map<number, string>();
+    for (const s of sightings(store)) {
+      const n = boxelIndexOf(s.name, b.prefix);
+      if (n != null) sighted.set(n, s.starClass?.trim() || sighted.get(n) || "");
+    }
+    const look = lookups.get(b.prefix);
+    const here = hereOf(store);
+    const scans = store ? boxelArrivalScans(b.prefix, store.visitedSystems.entries(), (addr) => arrivalStarScan(store, addr)) : new Map();
+    res.json(
+      boxelPreview({
+        query,
+        visited,
+        sighted,
+        index: (res.locals.boxelIndex as BoxelIndexReader | null)?.known(b.prefix) ?? new Map(),
+        looked: new Map(look ? Object.entries(lookupSystems(look)).map(([n, f]) => [Number(n), f] as const).filter(([n]) => Number.isInteger(n)) : []),
+        places: (upTo) => boxelPositionSet(b.prefix, upTo, here),
+        stars: (upTo, known) => boxelStarSet(b.prefix, upTo, here, scans, known)?.stars ?? null,
+        lookup: lookupStateOf(b.prefix),
+      }),
+    );
+  });
+  /**
+   * A boxel flown in the shortest order (shared/boxelOrder.ts): its next system and light years, and with `stops` what
+   * is left in that order.
+   */
+  const withOrder = (b: SavedBoxelDTO, store: GameStateStore | null, stops: boolean): SavedBoxelDTO => {
     const r = opts.savedBoxels!.remaining(b.id, store ? store.visitedSystems.entries() : [], sightings(store), store?.currentSystem ?? null);
     if (!r) return b;
     const p = store?.commanderPos;
@@ -256,43 +330,11 @@ export function registerBoxelRoutes(
     const where = boxelPositionSet(b.prefix, r.end, hereOf(store));
     const o = shortestBoxelOrder(r.todo, where.positions, at);
     const predicted = o.order.slice(0, o.placed).filter((n) => where.predicted.has(n)).length;
-    /*
-      The star each stop's address predicts (server/boxelStars.ts), sharpened by his scans of the boxel's arrival
-      stars; left out where a route he plotted, a target he set or a Spansh look-up already names the star.
-    */
-    // Mass codes f to h: what a Spansh look-up or a plotted route recorded of the boxel's stars shows its age window.
-    const known = new Map<number, string>();
-    for (const s of sightings(store)) {
-      const n = s.starClass?.trim() ? boxelIndexOf(s.name, b.prefix) : null;
-      if (n != null) known.set(n, s.starClass.trim());
-    }
-    for (const [k, f] of Object.entries(lookups.get(b.prefix)?.systems ?? {})) if (f.mainStar) known.set(Number(k), f.mainStar);
-    const stars = store
-      ? boxelStarSet(
-          b.prefix,
-          r.end,
-          hereOf(store),
-          boxelArrivalScans(b.prefix, store.visitedSystems.entries(), (addr) => arrivalStarScan(store, addr)),
-          known,
-        )?.stars
-      : null;
-    const named = new Set<number>();
-    if (stars) {
-      for (const s of sightings(store)) {
-        const n = s.starClass?.trim() ? boxelIndexOf(s.name, b.prefix) : null;
-        if (n != null) named.add(n);
-      }
-      for (const [k, f] of Object.entries(lookups.get(b.prefix)?.systems ?? {})) if (f.mainStar) named.add(Number(k));
-    }
-    const starOf = (n: number) => (named.has(n) ? undefined : stars?.get(n));
     return {
       ...b,
-      order: o.order.map((n, i) => ({
-        n,
-        ly: o.legs[i] ?? null,
-        ...(where.predicted.has(n) ? { predicted: true } : {}),
-        ...(starOf(n) ? { star: starOf(n) } : {}),
-      })),
+      ...(stops
+        ? { order: o.order.map((n, i) => ({ n, ly: o.legs[i] ?? null, ...(where.predicted.has(n) ? { predicted: true } : {}) })) }
+        : {}),
       placed: o.placed,
       ...(predicted && where.exact != null
         ? {
@@ -333,7 +375,7 @@ export function registerBoxelRoutes(
       const endRaw = Number(req.body.end);
       const asked =
         req.body.end != null && req.body.end !== "" && Number.isFinite(endRaw) ? Math.floor(endRaw) : null;
-      const have = savedList().items.find((x) => x.prefix.toLowerCase() === b.prefix.toLowerCase());
+      const have = savedItems().find((x) => x.prefix.toLowerCase() === b.prefix.toLowerCase());
       if (have && asked == null) return void res.json({ ...savedList(), id: have.id });
       const store = opts.getJournalStore?.() ?? null;
       const auto = boxelSystems({
@@ -391,7 +433,9 @@ export function registerBoxelRoutes(
     res.json({
       ok: true,
       ...boxelTable({
-        boxels: savedList().items.filter((b) => want.has(b.id)),
+        boxels: savedItems()
+          .filter((b) => want.has(b.id))
+          .map((b) => (b.shortest ? withOrder(b, store, true) : b)),
         index: (res.locals.boxelIndex as BoxelIndexReader | null) ?? null,
         visited: store ? store.visitedSystems.entries() : [],
         speciesName: (id) => byId.get(id) ?? id,
@@ -406,22 +450,24 @@ export function registerBoxelRoutes(
           if (check?.misses.length) logBoxelStarMisses(b.prefix, check.misses, scans);
           return check;
         },
-        bioOdds: (b) => {
+        holds: (b) => {
           const frame = boxelFrameFor(b.prefix);
-          return frame ? (n) => bioOddsOf(frame.code, frame.base | (BigInt(n) << frame.shift)) : null;
+          if (!frame) return null;
+          const helium = heliumMetalOf(store, ctx.root, b.prefix, frame.code, frame.base);
+          return (n, at) => systemHoldsOf(frame.code, frame.base | (BigInt(n) << frame.shift), { ...at, metal: at.metal ?? helium });
         },
         planetOdds: (b) => {
           const frame = boxelFrameFor(b.prefix);
           return frame ? (n) => planetOddsOf(frame.code, frame.base | (BigInt(n) << frame.shift)) : null;
         },
         systemHelium: store
-          ? (addr) => systemHeliumOf([...store.liveScansInSystem(addr), ...store.soldScansInSystem(addr)])
+          ? (addr) => heliumIn(store, addr)
           : undefined,
         boxelHelium: (b, mine) => {
           const frame = boxelFrameFor(b.prefix);
           return frame ? boxelHeliumOf(Number(frame.base), mine, loadHeliumTable(ctx.root)) : null;
         },
-        // The boxel's metallicity (docs/plan-1.4.5.md §1d): his scans' temperature factor, else the EDDN year's file.
+        // The boxel's metallicity (plan-1.4.5 §1d): his scans' temperature factor, else the EDDN year's file.
         metal: (b, scans) => {
           const frame = boxelFrameFor(b.prefix);
           if (!frame) return null;
@@ -449,7 +495,7 @@ export function registerBoxelRoutes(
   app.post("/api/boxels/:id/lookup", (req, res) => {
     if (!opts.savedBoxels)
       return void res.status(501).json({ ok: false, error: "Not available in this build." });
-    const b = savedList().items.find((x) => x.id === String(req.params.id ?? ""));
+    const b = opts.savedBoxels.list([]).find((x) => x.id === String(req.params.id ?? ""));
     if (!b) return void res.status(404).json({ ok: false, error: "No such saved boxel." });
     const started = lookups.start(b.prefix);
     res.status(started ? 200 : 409).json({
@@ -479,7 +525,7 @@ export function registerBoxelRoutes(
     const store = opts.getJournalStore?.() ?? null;
     if (!store) return void res.json({ ok: true, items: [] });
     const days = Math.max(0, Number(req.query.days) || 0);
-    const saved = new Set((opts.savedBoxels ? savedList().items : []).map((b) => b.prefix.toLowerCase()));
+    const saved = new Set((opts.savedBoxels?.list([]) ?? []).map((b) => b.prefix.toLowerCase()));
     // A page at a time, newest first: `offset`, `limit` (default 40, at most 200), `q` to search.
     const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
     const limit = Math.min(200, Math.max(1, Math.floor(Number(req.query.limit) || 40)));

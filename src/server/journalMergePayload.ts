@@ -3,7 +3,8 @@
  */
 import type { ObservedFlag } from "../shared/observedFlag.js";
 import type { BodyExoState, ExplorationScanRecord, JournalLine, SystemLife } from "../shared/types.js";
-import type { SoldScansBlob } from "./lazySoldScans.js";
+import type { BodiesPacked } from "./packedBodies.js";
+import type { SoldScansPacked } from "./packedSoldScans.js";
 import type { SurfaceMark } from "./surfaceMarksFile.js";
 
 import type { FsdFuelState } from "../shared/fsdFuel.js";
@@ -53,7 +54,7 @@ export type SoldTally = { credits: number; items: number; sales: number; lastAt:
  *     written by the old code holds foot scans only, and no replay would add the rest.
  * 9 — no new field. `mainStarWasDiscoveredBySystem` is now derived from the **arrival star**
  *     (`DistanceFromArrivalLS === 0`) rather than from `BodyID 0`, which does not exist in every
- *     system: `Pru Aihm BL-U b33-2` starts at body 2 and the owner's own discovery was missing from
+ *     system: one starts at body 2, and the commander's own discovery was missing from
  *     the first-discovery filter because of it. The map's shape is unchanged and its contents are
  *     not, which is exactly the case note 5 below is about.
  * 6 — `soldExplorationBySystem` and `soldOrganicBySystem`, so "my discoveries" can rank a system by
@@ -150,8 +151,24 @@ export type SoldTally = { credits: number; items: number; sales: number; lastAt:
   51: `engineering` — every owned ship with its modules and engineering, stored modules, engineers, suits, weapons,
       loadouts and the ship locker, for the Engineering tab (1.4.7, shared/engineeringState.ts).
   52: `engineering.brokerPaid` — what each technology broker purchase charged (the game's own cost, 1.4.7).
+  53: `engineering.ships[].stats` — each ship's totals from its last Loadout (jump range, mass, cargo, fuel, rebuy), for
+      the build vs build view (owner 2026-12-18); cached ships lack them until a re-read.
+  54: `nspSeen` no longer holds S-type stars, and `ownSignalCount` says that the game counted this very body's signals.
+  55: each star's asteroid belts (`belts`), for the System map; cached stars lack them until a re-read.
+  56: `soldOrganicBySystem` credits a sale to the body whose first footfall fits its bonus, and `organicRunStartedAt`
+      forgets the runs begun before a death; cached sums had some sales on another system.
+  57: `engineering.carriers` — which carriers are a fleet's and which a squadron's, for the ships stored on them.
+  58: `achievementDone` holds every plant with a codex line (a comp scan, a first sample); cached ones had most plants
+      only after their third sample.
 */
-export const JOURNAL_MERGE_CACHE_FORMAT = 52;
+export const JOURNAL_MERGE_CACHE_FORMAT = 58;
+
+/**
+ * The oldest format a start still opens, to show the app at once while the journals are read again beside it
+ * (journalRebuild.ts): what a newer format added or put right is missing or wrong until then, the rest is as it was.
+ * 45 is 1.3.9's. A format whose old figures must not be seen even for that moment moves this up to itself.
+ */
+export const OLDEST_FORMAT_TO_OPEN = 45;
 
 /** Serializable journal-derived slice of {@link GameStateStore} (not user prefs). */
 export type JournalMergeCachePayload = {
@@ -168,18 +185,15 @@ export type JournalMergeCachePayload = {
   systemStarClass?: [number, string][];
   /** Format 30: systems targeted in the galaxy map: address, name, star class. */
   targetedSystems?: [number, string, string][];
+  /** Every body, packed by system (packedBodies.ts). */
+  bodiesPacked?: BodiesPacked;
+  /** The same as rows: from a cache written before encoding 8, and empty since. */
   bodies: [string, BodyExoState][];
   explorationScans: [string, ExplorationScanRecord][];
-  /**
-   * Physics-only archive of scans whose system was sold. Optional so a cache written before this
-   * existed still loads — it simply has none, until the next rebuild recovers them from the logs.
-   */
+  /** Physics-only archive of scans whose system was sold, packed by system (packedSoldScans.ts). */
+  soldScansPacked?: SoldScansPacked;
+  /** The same archive as rows: from a cache written before encoding 7. */
   soldExplorationScans?: [string, ExplorationScanRecord][];
-  /**
-   * The same archive as one serialized blob (cache encoding 6, 1.4.4 §5b): what the file holds instead of the rows,
-   * read after the first push (lazySoldScans.ts). Present only on a payload read from or written to disk.
-   */
-  soldScansBlob?: SoldScansBlob;
   /** Bodies whose data has been sold — see {@link GameStateStore.soldBodyKeys}. */
   soldBodyKeys?: string[];
   fssBodySignalsBodyKeys: string[];
@@ -194,13 +208,13 @@ export type JournalMergeCachePayload = {
   footJournalContextBuffer: JournalLine[];
   organicAnalyseByKey: [string, OrganicAnalyseProgress][];
   bodyDetailedFootfallState: [string, boolean][];
+  /** §10.3. Optional so a cache written before this loads; absent simply means "not drawn yet". */
+  commanderPos?: { x: number; y: number; z: number } | null;
   /**
    * Phase 3 provenance. Optional so a cache written before this existed still loads — it simply has
    * no ages until the next rebuild from the logs, and an absent flag reads as unknown, which is the
    * honest answer rather than a silent `false`.
    */
-  /** §10.3. Optional so a cache written before this loads; absent simply means "not drawn yet". */
-  commanderPos?: { x: number; y: number; z: number } | null;
   bodyFootfallFlag?: [string, ObservedFlag][];
   bodyMappedFlag?: [string, ObservedFlag][];
   firstFootfallBodies: string[];
@@ -217,7 +231,7 @@ export type JournalMergeCachePayload = {
   organicRunStartedAt?: [string, number][];
   /** The nav lock and the last jump target, for the next-jump card. */
   fsdTarget?: { starSystem: string; systemAddress: number; starClass: string; at: string } | null;
-  lastJumpTarget?: { starSystem: string; systemAddress: number; starClass: string; at: string; arrived: boolean } | null;
+  lastJumpTarget?: { starSystem: string; systemAddress: number; starClass: string; at: string; arrived: boolean; destination?: boolean } | null;
   /** Codex map keys, see {@link GameStateStore.codexMapLogged}. */
   codexMapLogged?: string[];
   /** Codex sightings, see {@link GameStateStore.codexSightings}. */
@@ -246,7 +260,7 @@ export type JournalMergeCachePayload = {
   fssAllBodiesCompleteSystems: number[];
   /** Present when {@link format} >= 13 — signs of life per system, from the arrival line. */
   systemLife?: [number, SystemLife][];
-  fssDiscoveryScanBySystem: [number, { systemName: string; bodyCount: number; progress: number }][];
+  fssDiscoveryScanBySystem: [number, { systemName: string; bodyCount: number; progress: number; nonBodies?: number }][];
   /** Optional — `FSSAllBodiesFound.Count` per system. */
   fssAllBodiesFoundCountBySystem?: [number, number][];
   /** Format 49: every system's last honk body count, kept after a sale. */
@@ -266,6 +280,9 @@ export type JournalMergeCachePayload = {
   systemPositions?: [number, { x: number; y: number; z: number }][];
   remainingJumpsInRoute?: number | null;
   loadoutMaxJumpRangeLy?: number | null;
+  loadoutShipType?: string | null;
+  loadoutShipName?: string | null;
+  loadoutCargoCapacityT?: number | null;
   loadoutFuelMainCapacityT?: number | null;
   loadoutFuelReserveCapacityT?: number | null;
   lastFsdJumpFuelUsedT?: number | null;

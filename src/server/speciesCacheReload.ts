@@ -11,6 +11,7 @@ import { clearColourStarNeverCache } from "./colourStarNever.js";
 import { clearEddnTemperatureRangeCache } from "./eddnTemperatureRange.js";
 import { clearEddsnColourVariantsCache } from "./eddsnColourVariants.js";
 import { clearExomasteryProfileCache } from "./exomasteryProfile.js";
+import { clearAtmosphereRescueVetoes } from "./speciesAtmosphereObservations.js";
 import { clearExpeditionCache } from "./expeditionService.js";
 import { clearFieldGuideCache } from "./fieldGuide.js";
 import { clearFirmTemperatureEdgesCache } from "./firmTemperatureEdges.js";
@@ -31,7 +32,7 @@ import { clearObservedEnvelopeCache } from "./observedEnvelope.js";
 import { clearPhotoCreditsCache } from "./photoCredits.js";
 import { clearRegionMapCache } from "./regionMapData.js";
 import { clearRegionSpeciesCache } from "./regionSpeciesData.js";
-import { clearEncyclopediaPayloadCache } from "./snapshot.js";
+import { clearEncyclopediaPayloadCache } from "./speciesDb.js";
 import { clearSpatialCatalogueCache } from "./spatialCatalogue.js";
 import { dropSpeciesComputed } from "./speciesDb.js";
 import { clearHostStarObservationsCache } from "./speciesHostStarObservations.js";
@@ -42,6 +43,7 @@ import { clearSpeciesRarityCache } from "./speciesRarityData.js";
 import { clearSpeciesSplitCache } from "./speciesSplit.js";
 import { clearSpeciesTablesCache } from "./speciesTables.js";
 import { clearGenusPhotosFolderCache } from "./speciesTreeLoader.js";
+import { clearGenusModelCache } from "./genusModel.js";
 import { clearStarlightRangesCache } from "./starlightRanges.js";
 
 /**
@@ -62,6 +64,7 @@ export function reloadSpeciesDerivedCaches(): void {
   clearFootScannedCatalogCache();
   clearFootCatalogSpeciesDb();
   clearExomasteryProfileCache();
+  clearAtmosphereRescueVetoes();
   clearColourProfileCache();
   clearEncyclopediaPayloadCache();
   clearFieldGuideCache();
@@ -94,6 +97,7 @@ export function reloadSpeciesDerivedCaches(): void {
   clearFirmTemperatureEdgesCache();
   clearChanceCalibrationCache();
   clearChanceRecalibrationCache();
+  clearGenusModelCache();
   clearSpatialCatalogueCache();
   clearBoxelNebulaCache();
   clearRegionMapCache();

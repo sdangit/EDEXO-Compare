@@ -4,7 +4,9 @@ import { notableOptions } from "./notableOptions.js";
 import { customRuleHits } from "../shared/customBodyRules.js";
 import type {
   ExplorationScanRecord,
+  MapBeltDTO,
   MapRingDTO,
+  BodyExoState,
   ScanRing,
   SpeciesDatabase,
   SystemMapBodyDetailDTO,
@@ -25,7 +27,7 @@ import {
 import type { SpatialCatalogue } from "../shared/spatialGates.js";
 import { estimatedTemperatureRangeForScan } from "./planetTemperature.js";
 import { type PriceIndex } from "./priceList.js";
-import { allStarParentIds, directParentBodyId, isBarycentreSyntheticBodyId } from "./orbitUtils.js";
+import { directParentBodyId, isBarycentreSyntheticBodyId } from "./orbitUtils.js";
 import { estimateExplorationJournalDataCreditsForSystem, firstMapperForDssPayout } from "./explorationDataEstimate.js";
 import { approximateSystemRoughFssDssTotals } from "./systemRoughValueEstimate.js";
 import { mergeExplorationRecordsWithInferredPlaceholders } from "./inferredSystemMapPlaceholders.js";
@@ -72,6 +74,40 @@ function mapRing(x: ScanRing): MapRingDTO {
   const cls = c === "icy" ? "icy" : c === "rocky" ? "rocky" : c === "metalrich" ? "metalrich" : c === "metalic" || c === "metallic" ? "metallic" : "other";
   return { cls, massMt: x.massMt, innerRadM: x.innerRadM, outerRadM: x.outerRadM };
 }
+/**
+ * Belt clusters found, by star and belt letter: the star from each cluster's `Parents` ({Ring} then {Star}), the belt
+ * from its name ("… A Belt Cluster 4").
+ */
+export function beltClusters(records: readonly ExplorationScanRecord[]): Map<number, Map<string, number>> {
+  const out = new Map<number, Map<string, number>>();
+  for (const r of records) {
+    if (!isBeltClusterRecord(r) || !Array.isArray(r.parents)) continue;
+    for (const p of r.parents as Record<string, unknown>[]) {
+      const star = p && typeof p === "object" ? p.Star : undefined;
+      if (typeof star === "number") {
+        const belts = out.get(star) ?? new Map<string, number>();
+        const belt = /\b([A-Z]+) Belt Cluster/i.exec(r.bodyName ?? "")?.[1]?.toUpperCase() ?? "A";
+        belts.set(belt, (belts.get(belt) ?? 0) + 1);
+        out.set(star, belts);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** A star's belts, inner to outer: as its scan lists them, and any known only by its clusters. */
+export function starBelts(scanned: readonly ScanRing[], clusters: ReadonlyMap<string, number> | undefined): MapBeltDTO[] {
+  const left = new Map(clusters);
+  const out: MapBeltDTO[] = scanned.map((b) => {
+    const letter = /\b([A-Z]+) Belt$/i.exec(b.name)?.[1]?.toUpperCase() ?? "A";
+    const n = left.get(letter) ?? 0;
+    left.delete(letter);
+    return { name: `${letter} Belt`, clusters: n, ...mapRing(b) };
+  });
+  for (const [letter, n] of left) out.push({ name: `${letter} Belt`, clusters: n });
+  return out.sort((a, b) => (a.innerRadM ?? 0) - (b.innerRadM ?? 0) || a.name.localeCompare(b.name));
+}
 // The parts' public names stay importable from here, as before the split.
 export {
   loadStarRolesConfig,
@@ -81,7 +117,7 @@ export {
   explorationRecordsForSystem,
 } from "./systemMapParts.js";
 export type { StarRolesConfig } from "./systemMapParts.js";
-export { exoMarkerBasis, bodyHasJournalExoEvidence, bodyHasExoMarkers } from "./systemMapExo.js";
+export { exoMarkerBasis, bodyHasJournalExoEvidence } from "./systemMapExo.js";
 export type { ExoMarkerBasis, ExoMatchRun } from "./systemMapExo.js";
 
 export function buildSystemMapSnapshot(
@@ -105,26 +141,16 @@ export function buildSystemMapSnapshot(
    * one of 589 bodies, shown species and chances (docs/perf/map-vs-tab.mts). A body without one runs its own.
    */
   tabRuns?: ReadonlyMap<string, ExoMatchRun>,
+  /** Bio bodies by key for the ones the store has none of: others' (the Scan route's panel, scanRouteBody.ts). */
+  otherBio?: ReadonlyMap<string, BodyExoState>,
 ): SystemMapSnapshot | null {
   if (focusSystemAddress == null) return null;
+  const bioOf = (key: string) => store.bioBodyState(key) ?? otherBio?.get(key);
   /** Narrowed copy: the closures below lose the null-check on the captured parameter. */
   const focusAddr: number = focusSystemAddress;
   const allRecs = explorationRecordsForSystem(store, focusSystemAddress, { fill: true });
-  /*
-    Belt clusters are not bodies on the map, but the belt is: the game draws it between the star and
-    its first planet. Counted per star from each cluster's `Parents` ({Ring} then {Star}).
-  */
-  const beltClustersByStar = new Map<number, number>();
-  for (const r of allRecs) {
-    if (!isBeltClusterRecord(r) || !Array.isArray(r.parents)) continue;
-    for (const p of r.parents as Record<string, unknown>[]) {
-      const star = p && typeof p === "object" ? p.Star : undefined;
-      if (typeof star === "number") {
-        beltClustersByStar.set(star, (beltClustersByStar.get(star) ?? 0) + 1);
-        break;
-      }
-    }
-  }
+  // Belt clusters are not bodies on the map, but the belts are.
+  const beltClustersByStar = beltClusters(allRecs);
   let recs = allRecs.filter((r) => !isBeltClusterRecord(r));
   if (recs.length === 0) return null;
 
@@ -161,11 +187,6 @@ export function buildSystemMapSnapshot(
   attachMoonsByParsedDesignation(recs, orbitChild, starSystemName, byId);
 
   const detailsByBodyId: Record<string, SystemMapBodyDetailDTO> = {};
-  let totalFss = 0;
-  let totalDss = 0;
-  let totalFssFd = 0;
-  let totalDssFd = 0;
-  let totalDssVersusFssUplift = 0;
 
   for (const r of recs) {
     if (r.isBarycentreJournal) {
@@ -186,7 +207,7 @@ export function buildSystemMapSnapshot(
     }
 
     const bk = bodyKey(r.systemAddress, r.bodyId);
-    const exo = store.bioBodyState(bk);
+    const exo = bioOf(bk);
     const hasExo = exo ? bodyHasJournalExoEvidence(exo) : false;
     const tf = terraformableFromRecord(r);
     const mass = r.massEM ?? 1;
@@ -216,10 +237,6 @@ export function buildSystemMapSnapshot(
       fssFd = svFd.value + (isArrival ? systemHonkCredits(honkBodies, true) : 0);
       dss = fss;
       dssFd = fssFd;
-      totalFss += fss;
-      totalDss += dss;
-      totalFssFd += fssFd;
-      totalDssFd += dssFd;
     } else if (r.planetClass) {
       const mapped = store.dssMappedBodyKeys.has(bk);
       const fm = firstMapperForDssPayout(store, bk, r, mapped);
@@ -227,8 +244,9 @@ export function buildSystemMapSnapshot(
       const base = bodyScanValueCredits(r.planetClass, tf, mass, fd, false, true, false);
       const mappedVal = bodyScanValueCredits(r.planetClass, tf, mass, fd, fm, true, eff);
       const baseFd = bodyScanValueCredits(r.planetClass, tf, mass, true, false, true, false);
-      const mapFd = bodyScanValueCredits(r.planetClass, tf, mass, true, true, true, false);
-      const projectedMapped = bodyScanValueCredits(r.planetClass, tf, mass, fd, fm, true, false).dssMapped;
+      const mapFd = bodyScanValueCredits(r.planetClass, tf, mass, true, true, true, eff);
+      // Not mapped yet: his to be the first at, while the scan says nobody has (the Scan route counts it so too).
+      const projectedMapped = bodyScanValueCredits(r.planetClass, tf, mass, fd, r.wasMapped === false, true, false).dssMapped;
       fss = base.fss;
       dss = mapped ? mappedVal.dssMapped : base.fss;
       fssFd = baseFd.fss;
@@ -236,17 +254,12 @@ export function buildSystemMapSnapshot(
       dssVersusFssUplift = mapped && fss != null && dss != null ? dss - fss : null;
       dssProjected = mapped ? null : projectedMapped;
       dssProbeEfficientApplied = mapped ? eff : null;
-      totalFss += fss;
-      totalDss += dss;
-      totalFssFd += fssFd;
-      totalDssFd += dssFd;
-      if (mapped) totalDssVersusFssUplift += dss - fss;
 
       const ref = referenceFssAt1EarthMass(r.planetClass, tf);
       valuePlus = ref > 0 && fss > ref * 1.12;
     }
 
-    const scan = scanForMatch(store, r, exo);
+    const scan = scanForMatch(r, exo);
     const est = scan ? estimatedTemperatureRangeForScan(scan) : null;
 
     /*
@@ -256,7 +269,7 @@ export function buildSystemMapSnapshot(
      * fetch it separately — 81 runs of the matcher on a 27-body system to produce 27 results, each
      * rebuilding the same context and walking the same 108 species.
      */
-    const matchRun = tabRuns?.get(bk) ?? exoMatchRun(store, db, r, spatialCatalogue);
+    const matchRun = tabRuns?.get(bk) ?? exoMatchRun(store, db, r, spatialCatalogue, exo);
     const maxExo = maxExoHeuristicPair(store, prices, r, matchRun);
     // The + / ++ mark and the popup's top-species credits say there is life worth the trip: only on journal evidence,
     // as the bio mark (a landable body with no signals came out "Exo +" from what its conditions suit; owner,
@@ -266,7 +279,6 @@ export function buildSystemMapSnapshot(
       : 0;
     const parentResolved = orbitChild.get(r.bodyId);
     const parentBodyId = parentResolved ?? directParentBodyId(r.parents);
-    const parentStarIds = allStarParentIds(r.parents);
 
     const role = journalStellar ? roleForStarType(r.starType, cfg) : undefined;
 
@@ -280,7 +292,8 @@ export function buildSystemMapSnapshot(
         })
       : null;
     // The "green?" question, where edGGG's ladder leaves it open (greenQuestionWorthAsking).
-    const askMark = nopts.green ? greenMarkToAsk(r, green, nopts.green.marks) : undefined;
+    const askMark = nopts.green ? greenMarkToAsk(r, green, nopts.green) : undefined;
+    const colours = /giant/i.test(r.planetClass ?? "") ? nopts.green?.pictures?.coloursOf(bk) : undefined;
     const dpf = nopts.features.size ? directParent(r.parents) : null;
     const featureHits = [
       ...(nopts.features.size
@@ -296,6 +309,7 @@ export function buildSystemMapSnapshot(
       bodyId: r.bodyId,
       ...(green ? { green } : {}),
       ...(askMark !== undefined ? { greenMark: askMark } : {}),
+      ...(colours !== undefined ? { giantColours: colours } : {}),
       ...(featureHits.length ? { features: featureHits } : {}),
       bodyName: shortBodyLabel(r.bodyName, starSystemName),
       bodyKey: bk,
@@ -307,12 +321,13 @@ export function buildSystemMapSnapshot(
         : null,
       starRole: role,
       planetClass: r.planetClass,
-      ...(!isStar && r.rings?.length ? { ringList: r.rings.map(mapRing) } : {}),
+      ...(r.rings?.length ? { ringList: r.rings.map(mapRing) } : {}),
       terraformState: r.terraformState,
       landable: r.landable,
       massEM: r.massEM,
       radius: r.radius,
       stellarMass: r.stellarMass,
+      ...(isStar ? { rotationPeriod: r.rotationPeriod, ageMy: r.ageMy } : {}),
       semiMajorAxis: r.semiMajorAxis,
       surfaceTemperature: r.surfaceTemperature,
       // Whole kelvin only from EDSM: Spansh's and EDEXO-API's rows carry the full value (review 2026-12-11 C2).
@@ -340,12 +355,11 @@ export function buildSystemMapSnapshot(
       bioBodyKey: hasExo ? bk : null,
       estimatedSurfaceTempK: est != null ? { minK: est.tMin, maxK: est.tMax, midK: est.tMid } : null,
       surfaceTemperatureRangeK: estimateSurfaceTemperatureRange(r, byId, arrivalStarRecord),
-      exoMatchSummaries: exoMatchSummaries(matchRun),
+      exoMatchSummaries: exoMatchSummaries(store, prices, matchRun),
       maxExoHeuristicCredits: hasExo ? maxExo.displayMax : 0,
       exoValueTier: exoTier,
-      exoPayoutRange: buildExoPayoutRangeForRecord(store, prices, r, matchRun),
+      exoPayoutRange: buildExoPayoutRangeForRecord(store, db, prices, r, matchRun),
       parentBodyId,
-      parentStarIds,
       isInferredPlaceholder: !!r.isSynthetic,
     };
   }
@@ -357,9 +371,6 @@ export function buildSystemMapSnapshot(
   const parentToChildren = parentToChildrenFromOrbitChild(orbitChild);
   const graphIds = allIdsInOrbitGraph(recs, orbitChild);
   const rootIds = rootBodyIdsFromOrbitGraph(graphIds, orbitChild);
-  const arrivalBodyId =
-    recs.find((r) => typeof r.distanceFromArrivalLs === "number" && r.distanceFromArrivalLs === 0)?.bodyId ??
-    null;
 
   function mapSubTree(bodyId: number, visiting: Set<number>): SystemMapNodeDTO | null {
     if (visiting.has(bodyId)) return null;
@@ -381,12 +392,10 @@ export function buildSystemMapSnapshot(
           detailsByBodyId[String(bodyId)] = {
             ...emptyBodyDetail(bodyId, pretty, bk),
             isMutualBarycentre: true,
-            baryAffectsBodyIds: children.map((c) => c.bodyId),
             baryJournalNullId: byId.get(bodyId)?.journalBarycentreNullId,
           };
         } else {
           existing.bodyName = pretty;
-          existing.baryAffectsBodyIds = children.map((c) => c.bodyId);
           existing.isMutualBarycentre = true;
           const jr = byId.get(bodyId);
           if (jr?.journalBarycentreNullId != null) existing.baryJournalNullId = jr.journalBarycentreNullId;
@@ -465,8 +474,6 @@ export function buildSystemMapSnapshot(
         }
       }
 
-      const isUnexplored = commanderFirstDiscoveredBody(r.systemAddress, r.wasDiscovered);
-
       return {
         bodyId: r.bodyId,
         bodyName: shortBodyLabel(r.bodyName, starSystemName),
@@ -485,14 +492,12 @@ export function buildSystemMapSnapshot(
         isInferredPlaceholder: !!r.isSynthetic,
         semiMajorAxis:
           typeof r.semiMajorAxis === "number" && Number.isFinite(r.semiMajorAxis) ? r.semiMajorAxis : null,
-        isArrivalBody: arrivalBodyId != null && r.bodyId === arrivalBodyId,
-        isUnexplored,
-        ...(isHubStar && beltClustersByStar.get(r.bodyId)
-          ? { beltClusters: beltClustersByStar.get(r.bodyId) }
+        ...(isHubStar && (r.belts?.length || beltClustersByStar.has(r.bodyId))
+          ? { belts: starBelts(r.belts ?? [], beltClustersByStar.get(r.bodyId)) }
           : {}),
         ...(() => {
           const bk = bodyKey(r.systemAddress, r.bodyId);
-          const bio = store.bioBodyState(bk)?.biologicalSignals ?? null;
+          const bio = bioOf(bk)?.biologicalSignals ?? null;
           const pr = d?.exoPayoutRange ?? null;
           const x5 =
             pr != null &&
@@ -500,7 +505,7 @@ export function buildSystemMapSnapshot(
               journalWasFootfalled: pr.journalWasFootfalled,
               commanderFirstFootfall: pr.commanderFirstFootfall,
             }) === "unwalked";
-          const ringed = !isHubStar && !journalStellarNode && (r.ringCount ?? 0) > 0;
+          const ringed = (r.ringCount ?? 0) > 0;
           return {
             ...(bio != null && bio > 0 ? { bioSignals: bio } : {}),
             ...(ringed ? { rings: r.ringCount } : {}),
@@ -527,12 +532,6 @@ export function buildSystemMapSnapshot(
     starSystem: starSystemName,
     tree,
     detailsByBodyId,
-    totalFss,
-    totalDss,
-    totalFssFirstDiscover: totalFssFd,
-    totalDssFirstDiscover: totalDssFd,
-    totalDssVersusFssUplift: totalDssVersusFssUplift,
-    formulaAttribution: "",
     approxSystemFssValue: roughTotals.roughSystemFss,
     approxSystemDssValue: roughTotals.roughSystemDss,
     journalExplorationSaleCreditsFocused: journalSaleFocused,

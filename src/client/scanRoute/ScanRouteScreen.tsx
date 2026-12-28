@@ -7,14 +7,18 @@
  */
 import { lookupSourceName } from "@shared/lookupSource";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ScanRouteBodyDTO, ScanRouteDTO, ScanRouteShipDTO } from "@shared/dto/routeSystem.js";
+import type { ScanRouteBodyDTO, ScanRouteDTO, ScanRouteShipDTO, ScanRouteTimeDTO } from "@shared/dto/routeSystem.js";
 import type { GalaxyRouteDTO } from "@shared/dto/galaxy.js";
 import { useRouteValues } from "../routeValues";
 import { fmtCrExact, fmtCrShort } from "@shared/format";
 import { createScanRouteScene, type ScanNames, type ScanRouteScene, type ScanScale } from "./scanRouteScene";
+import { ScanRouteBodyPanel } from "./ScanRouteBodyPanel";
+import { bodyWord, ScanRouteFacts } from "./ScanRouteFacts";
 import "../styles/scan-route.css";
 import { RollingNumber } from "../ui/RollingNumber";
 import { sendJson, jsonOrNull, jsonOrThrow } from "../http";
+import { skipParam } from "@shared/scanRoute";
+import { CopySystemButton } from "../CopySystemButton";
 import {
   MIN_KEY,
   BIO_MIN_KEY,
@@ -34,12 +38,24 @@ import {
   FLIGHT,
   NETLOG_NOTE,
   fmtLs,
+  fmtMin,
+  fmtWork,
+  SKIPS_KEY,
+  readSkips,
+  skippedIn,
+  withSkips,
+  type Skips,
   type Stop,
   type Hit,
   findSystems,
 } from "./scanRouteSettings";
 
-export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
+export function ScanRouteScreen({ onClose, bodyTabKeys, onGoToBioBody }: {
+  onClose?: () => void;
+  /** The bodies with an Exobiology tab (the system in view), and the way to one: the details' "Open body tab". */
+  bodyTabKeys?: readonly string[];
+  onGoToBioBody?: (bodyKey: string) => void;
+}) {
   const [min, setMin] = useState(readMin);
   // True light-seconds under a grid, or every orbit on a log scale (scanRouteScene.ts); kept on this PC.
   const [scale, setScaleState] = useState<ScanScale>(readScale);
@@ -82,11 +98,13 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
   // Where the ship is in the current system (plan 1.3.5 R-1): the body it is at, the target, the netlog's fix.
   const [ship, setShip] = useState<ScanRouteShipDTO | null>(null);
   /*
-    A body's facts (owner, 2026-10-31, plan 1.3.4 S-8): shown while it is hovered, in the list or the view, and gone
-    when the pointer leaves it; a click keeps them (and turns the camera to it) until another system is shown, a jump
-    included. Hovering another body while one is kept shows that one, and the kept one again on leaving.
+    A body's facts show over the view while it is hovered, in the list or the view. A click opens its details beside
+    the list, the System map's own panel (owner 2026-12-23), until it is clicked again, closed, or another system is
+    shown, a jump included.
   */
   const [picked, setPicked] = useState<number | null>(null);
+  // Stops left out of the route, by system (scanRouteSettings.ts); kept on this PC.
+  const [skips, setSkips] = useState<Skips>(readSkips);
   const [hovered, setHovered] = useState<number | null>(null);
   const hoverTimer = useRef<number | null>(null);
   const hoverList = (id: number | null) => {
@@ -222,6 +240,9 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
   // The current system's view is read again when the commander's systems move (a jump, a scan) or the ship reaches
   // another body (the route starts there).
   const rev = stop.addr == null ? `${route?.system ?? ""}|${route?.mineRev ?? ""}|${ship?.atId ?? ""}` : "";
+  // The shown system's skipped stops; the current one's address comes with the ship.
+  const addrNow = stop.addr != null ? String(stop.addr) : (ship?.addr ?? (typeof view === "object" ? view.addr : null));
+  const skip = addrNow ? skipParam(addrNow, skippedIn(skips, addrNow)) : "";
 
   useEffect(() => {
     let live = true;
@@ -236,6 +257,7 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
       q.set("addr", String(stop.addr));
       q.set("name", stop.name);
     }
+    if (skip) q.set("skip", skip);
     fetch(`/api/scan-route?${q}`)
       .then(jsonOrThrow<ScanRouteDTO>)
       .then((d) => live && setView(d))
@@ -243,11 +265,11 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
     return () => {
       live = false;
     };
-  }, [stop.addr, stop.name, min, bioMin, codexOn, rev]);
+  }, [stop.addr, stop.name, min, bioMin, codexOn, rev, skip]);
 
   useEffect(() => {
     if (!host.current) return;
-    const s = createScanRouteScene(host.current, setPicked, setGridLs, setHovered);
+    const s = createScanRouteScene(host.current, (id) => setPicked((was) => (was === id ? null : id)), setGridLs, setHovered);
     scene.current = s;
     return () => {
       s.dispose();
@@ -288,6 +310,14 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
     setHovered(null);
   }, [shownAddr]);
   const byId = new Map(d?.bodies.map((b) => [b.id, b]) ?? []);
+  const setSkipped = (ids: readonly number[]) => {
+    if (!d) return;
+    const next = withSkips(skips, d.addr, ids);
+    setSkips(next);
+    keep(SKIPS_KEY, JSON.stringify(next));
+  };
+  const skippedHere = d ? skippedIn(skips, d.addr) : [];
+  const left = (d?.skipped ?? []).flatMap((id) => byId.get(id) ?? []);
   // The ship belongs on the view of the system it is in.
   const shipHere = d && ship && ship.addr === d.addr ? ship : null;
   useEffect(() => {
@@ -317,17 +347,29 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
     scene.current?.follow(null);
     if (zoomNext && nextId != null) scene.current?.focus(nextId);
   }, [zoomNext, followShip, inLine, nextId, view, scale]);
-  const factsId = hovered ?? picked;
-  const facts = factsId != null ? byId.get(factsId) : undefined;
+  const facts = hovered != null && hovered !== picked ? byId.get(hovered) : undefined;
+  const pickedBody = picked != null ? byId.get(picked) : undefined;
   const start = d?.startId != null ? byId.get(d.startId) : undefined;
   let prev = start?.pos ?? null;
-  const legs = (d?.route.order ?? []).map((id) => {
+  const legs = (d?.route.order ?? []).map((id, i) => {
     const b = byId.get(id)!;
     const leg = prev ? Math.hypot(b.pos.x - prev.x, b.pos.y - prev.y, b.pos.z - prev.z) : 0;
     prev = b.pos;
-    return { b, leg };
+    // The minutes to it and at it (scanRouteTime.ts).
+    const secs = (d?.time?.legS[i] ?? 0) + (d?.time?.workS[i] ?? 0);
+    return { b, leg, secs };
   });
+  /*
+    A planet and its moons flown together get a header (owner 2026-12-19): the hop to another planetary system is what
+    costs the time, and a flat list hid it. Only for two stops or more in a row; a lone planet needs none.
+  */
+  const runOf = (i: number) => {
+    let n = 0;
+    for (let k = i; k < legs.length && legs[k]!.b.group === legs[i]!.b.group; k++) n++;
+    return n;
+  };
 
+  const shownName = stop.addr == null ? d?.name || stop.name : stop.name;
   return (
     <div className="scan-route">
       <header className="scan-route__bar">
@@ -335,7 +377,10 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
           ◀
         </button>
         <div className="scan-route__name">
-          <strong>{stop.addr == null ? d?.name || stop.name : stop.name}</strong>
+          <strong>
+            {shownName}
+            {route || stop.addr != null ? <CopySystemButton system={shownName} /> : null}
+          </strong>
           <span>{searched ? "Searched · < or > back to the route" : at === 0 ? "Current system" : `Route ${at} of ${stops.length - 1}`}</span>
         </div>
         <button type="button" onClick={() => go(searched ? at : at + 1)} disabled={!searched && at >= stops.length - 1} aria-label="Next system">
@@ -455,19 +500,20 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
           ) : null}
           {/* Over the view, top left: in the side panel it could sit scrolled out of sight. */}
           {facts ? (
-            <div className={`scan-route__facts${factsId === picked ? " is-picked" : ""}`} role="status">
-              <strong>{facts.short}</strong> {facts.tag ?? facts.cls}
-              <br />
-              Scan {fmtCrShort(facts.fssCr)}
-              {facts.dssCr != null ? ` · Mapped ${fmtCrShort(facts.dssCr)}` : ""}
-              {facts.mapped ? " · mapped" : ""}
-              {facts.bioSignals ? ` · ${facts.bioSignals} bio${facts.bioCr != null ? ` ${fmtCrShort(facts.bioCr)}` : ""}` : ""}
-              {facts.codexNew ? ` · CODEX ×${facts.codexNew}${facts.codexFirst ? " (first)" : ""}` : ""}
-              {facts.others ? " · not scanned by you" : ""}
-              {factsId === picked ? <span className="scan-route__facts-kept">kept until a jump · click it again to put it away</span> : null}
+            <div className="scan-route__facts" role="status">
+              <ScanRouteFacts body={facts} />
             </div>
           ) : null}
         </div>
+        {d && pickedBody ? (
+          <ScanRouteBodyPanel
+            addr={d.addr}
+            name={d.name}
+            body={pickedBody}
+            bodyTab={bodyTabKeys?.includes(`${d.addr}:${pickedBody.id}`) ? onGoToBioBody : undefined}
+            onClose={() => setPicked(null)}
+          />
+        ) : null}
         <aside className="scan-route__side">
           {view === "loading" ? <p className="scan-route__note">Loading…</p> : null}
           {view === "error" ? <p className="scan-route__note">Could not load this system.</p> : null}
@@ -520,8 +566,37 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
                 <tbody>
                   <tr>
                     <td>Route</td>
-                    <td>{legs.length ? `${legs.length} stops · ${fmtLs(d.route.totalLs)}` : "nothing to fly to"}</td>
+                    <td>{legs.length ? `${legs.length} stop${legs.length === 1 ? "" : "s"} · ${fmtLs(d.route.totalLs)}` : left.length ? "every stop skipped" : "nothing to fly to"}</td>
                   </tr>
+                  {d.time && legs.length ? (
+                    <tr title={timeTitle(d.time)}>
+                      <td>Time</td>
+                      <td>
+                        ~{fmtMin(d.time.totalS)}{" "}
+                        <span className="dim">
+                          ({fmtMin(d.time.travelS)} travel + {fmtMin(d.time.workTotalS)} at the bodies)
+                        </span>
+                      </td>
+                    </tr>
+                  ) : null}
+                  {d.time?.pace && legs.length ? (
+                    <tr
+                      title={`Your stops in this system so far took ${d.time.pace.ratio.toFixed(2)}× what the estimate gave them (the median of ${d.time.pace.legs} legs); the time left is the route's estimate at that pace. Starts again at a jump or a game start.`}
+                    >
+                      <td>Your pace</td>
+                      <td>
+                        {d.time.pace.ratio.toFixed(1)}× · ~{fmtMin(d.time.totalS * d.time.pace.ratio)} left
+                      </td>
+                    </tr>
+                  ) : d.time?.doneHere != null && legs.length ? (
+                    // Where his pace will show, and when (owner 2026-12-19: "where do I see this").
+                    <tr title="Your pace against the estimate shows here once three bodies in this system are done (mapped, or a species analysed), from the time between them. Starts again at a jump or a game start.">
+                      <td>Your pace</td>
+                      <td className="dim">
+                        {d.time.doneHere < 3 ? `after 3 bodies done here · ${d.time.doneHere} so far` : `${d.time.doneHere} done here · waiting for two legs under 2 h`}
+                      </td>
+                    </tr>
+                  ) : null}
                   <tr>
                     <td>Mapping</td>
                     <td>{fmtCrExact(d.routeDssCr)}</td>
@@ -547,16 +622,24 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
                   <p className="dim">{NETLOG_NOTE[ship.netlog.state]}</p>
                   {ship.fix?.from !== "hud" ? (
                     <p className="dim">
-                      In supercruise, the launcher's HUD option "Read the target's distance off the HUD" moves the ship along to the target.
+                      In supercruise, the launcher's option "Read the target's distance off the HUD" (Overlay → Extras) moves the ship along to the target.
                     </p>
                   ) : null}
                 </div>
               ) : null}
               <ol className="scan-route__list">
-                {legs.map(({ b, leg }) => (
+                {legs.flatMap(({ b, leg, secs }, i) => [
+                  ...(i === 0 || legs[i - 1]!.b.group !== b.group) && runOf(i) >= 2
+                    ? [
+                        <li key={`g-${b.group}-${i}`} className="scan-route__group" aria-hidden="true">
+                          → {b.group} · {runOf(i)} stops{leg >= 1 ? ` · ${fmtLs(leg)} away` : ""}
+                        </li>,
+                      ]
+                    : [],
                   <li
                     key={b.id}
-                    className={`scan-route__stop scan-route__stop--${b.target}${picked === b.id ? " is-picked" : ""}${hovered === b.id ? " is-hovered" : ""}`}
+                    value={i + 1}
+                    className={`scan-route__stop scan-route__stop--${b.target}${b.moon ? " is-moon" : ""}${picked === b.id ? " is-picked" : ""}${hovered === b.id ? " is-hovered" : ""}`}
                     onClick={() => {
                       hoverList(null);
                       setPicked(picked === b.id ? null : b.id);
@@ -567,11 +650,28 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
                   >
                     <div className="scan-route__head">
                       <strong>{b.short}</strong>
-                      <span>{fmtLs(leg)}</span>
+                      <span>
+                        {fmtLs(leg)}
+                        {d.time ? ` · ${fmtMin(secs)}` : ""}
+                        <button
+                          type="button"
+                          className="scan-route__skip"
+                          aria-label={`Skip ${b.short}`}
+                          title={`Leave ${b.short} out: the route is planned again without it`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            // The row goes: nothing leaves it to end the hover.
+                            hoverList(null);
+                            setSkipped([...skippedHere.filter((x) => x !== b.id), b.id]);
+                          }}
+                        >
+                          skip
+                        </button>
+                      </span>
                     </div>
                     <div className="scan-route__why">
                       <span>
-                        {b.tag ?? b.cls} · Scan {fmtCrShort(b.fssCr)}
+                        {bodyWord(b)} · Scan {fmtCrShort(b.fssCr)}
                         {b.dssCr != null ? ` · Mapped ${fmtCrShort(b.dssCr)}` : ""}
                       </span>
                       {b.bioSignals ? (
@@ -587,9 +687,39 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
                       ) : null}
                       {b.others ? <span className="dim">not scanned by you</span> : null}
                     </div>
-                  </li>
-                ))}
+                  </li>,
+                ])}
               </ol>
+              {left.length ? (
+                <div className="scan-route__skipped">
+                  <div className="scan-route__head">
+                    <strong>Skipped</strong>
+                    {left.length > 1 ? (
+                      <button type="button" className="scan-route__skip" onClick={() => setSkipped([])}>
+                        put all back
+                      </button>
+                    ) : null}
+                  </div>
+                  <ul>
+                    {left.map((b) => (
+                      <li key={b.id} className="scan-route__head">
+                        <span>
+                          {b.short} · {bodyWord(b)}
+                        </span>
+                        <button
+                          type="button"
+                          className="scan-route__skip"
+                          aria-label={`Put ${b.short} back`}
+                          title={`Put ${b.short} back on the route`}
+                          onClick={() => setSkipped(skippedHere.filter((x) => x !== b.id))}
+                        >
+                          put back
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               <p className="scan-route__legend">
                 <i className="k-dss" /> worth mapping <i className="k-bio" /> biology <i className="k-both" /> both{" "}
                 <i className="k-codex" /> codex · ? not scanned yet
@@ -600,6 +730,19 @@ export function ScanRouteScreen({ onClose }: { onClose?: () => void }) {
       </div>
     </div>
   );
+}
+
+/** What the route's minutes rest on: the supercruise curve and his own work times, each with its count. */
+function timeTitle(t: ScanRouteTimeDTO): string {
+  const m = t.model;
+  return [
+    "Supercruise between the stops: EDEXO's curve (about 1 min to 1,000 ls, 3 min to 10,000 ls).",
+    `Mapping a body: ${fmtWork(m.dssS, m.n.dss)}`,
+    `Landing: ${fmtWork(m.landS, m.n.land)}`,
+    `A species (three samples): ${fmtWork(m.speciesS, m.n.species)}`,
+    `Take-off to supercruise: ${fmtWork(m.liftS, m.n.lift)}`,
+    "Measured on your own journals of the last 180 days (the median of the quickest 80 %); a default until 5 cases are seen.",
+  ].join("\n");
 }
 
 /** The ship's line under the start: its flight, the body targeted, and the netlog's or the HUD's fix with its age. */

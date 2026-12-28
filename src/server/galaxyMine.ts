@@ -1,5 +1,5 @@
 /**
- * The commander's own systems for the 3D galaxy map (G3, docs/galaxy-plan-28092026.md): where they
+ * The commander's own systems for the 3D galaxy map (G3, galaxy-plan-28092026): where they
  * have been, what they did there, and what is still waiting for them — from their journals, joined to
  * nothing else. The galaxy index is other commanders' records; this is theirs.
  *
@@ -9,6 +9,8 @@
 import type { GameStateStore } from "./gameState.js";
 import { backlogPassesFinished } from "./firstDiscoveryBacklog.js";
 import { footOrganicLocks } from "./organicLocks.js";
+import { systemAddressOfBodyKey } from "../shared/bodyKey.js";
+import { mainStarTypeIn } from "./systemScanFacts.js";
 import type { BioIndex } from "./bioIndex.js";
 import type { ImportedSystem } from "./visitedCache.js";
 import type {
@@ -18,7 +20,6 @@ import type {
   GalaxyRouteDTO,
   GalaxyVisitedDTO,
 } from "../shared/dto/galaxy.js";
-import { mainStarRecord } from "../shared/mainStar.js";
 import { isGiantStarType } from "../shared/starTypeNames.js";
 
 /** Bit flags per system (GalaxyMineDTO rows). */
@@ -47,12 +48,12 @@ function perSystem(store: GameStateStore): Map<number, PerSystem> {
     if (!s) out.set(addr, (s = { bioBodies: 0, species: 0, dss: false, firstFootfall: false }));
     return s;
   };
-  for (const b of store.bodies.values()) {
+  for (const b of store.bodies.withLife()) {
     const s = get(b.systemAddress);
     if ((b.biologicalSignals ?? 0) > 0) s.bioBodies++;
     s.species += footOrganicLocks(b.organicGenusLocks).length;
-    if (store.firstFootfallBodies.has(b.key)) s.firstFootfall = true;
   }
+  for (const key of store.firstFootfallBodies) if (store.bodies.has(key)) get(systemAddressOfBodyKey(key)).firstFootfall = true;
   for (const key of store.dssMappedBodyKeys) {
     const addr = Number(key.slice(0, key.indexOf(":")));
     if (Number.isFinite(addr)) get(addr).dss = true;
@@ -127,8 +128,7 @@ export function mySystemDetail(
   if (!pos && !name) return null;
   const row = mySystemsDto(store, backlog).systems.find((s) => s.addr === addr);
   const bodies: GalaxyMySystemDTO["bodies"] = [];
-  for (const b of store.bodies.values()) {
-    if (b.systemAddress !== addr) continue;
+  for (const b of store.bodies.inSystem(addr)) {
     const locks = footOrganicLocks(b.organicGenusLocks);
     if ((b.biologicalSignals ?? 0) === 0 && !locks.length) continue;
     bodies.push({
@@ -214,10 +214,10 @@ export function visitedSystemsDto(store: GameStateStore, days: number, now = Dat
       continue;
     }
     /*
-      The jump's StarClass is the letter alone even for a giant (Dryi Aoc AI-H d11-235: "M" on FSDTarget and StartJump,
-      "M_RedGiant" on its Scan; owner 2026-12-05): a scanned giant wins, so the map says "M red giant".
+      The jump's StarClass is the letter alone even for a giant ("M" on FSDTarget and StartJump,
+      "M_RedGiant" on its Scan): a scanned giant wins, so the map says "M red giant".
     */
-    const scanned = mainStarRecord([...store.liveScansInSystem(address), ...store.soldScansInSystem(address)])?.starType;
+    const scanned = mainStarTypeIn(store, address);
     const starClass = (scanned && isGiantStarType(scanned) ? scanned : store.systemStarClass.get(address)) ?? scanned ?? "";
     systems.push({ address, name, starClass, x: pos.x, y: pos.y, z: pos.z, at: at ?? "" });
   }

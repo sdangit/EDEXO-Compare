@@ -109,7 +109,6 @@ export interface NavRouteFuelAnalysis {
   routeJumpsRemaining: number | null;
   fuelCanFinishPlottedRoute: boolean | null;
   fuelJumpsReachableOnPlottedRoute: number | null;
-  maxRemainingLegLy: number | null;
   anyRemainingLegOverMaxRange: boolean;
   /**
    * Fuel / scoop heuristic: red = refuel now or critical; yellow = refuel next hop or ~2 jumps of fuel left.
@@ -293,7 +292,6 @@ export function analyzeNavRouteFuel(opts: {
       routeJumpsRemaining: null,
       fuelCanFinishPlottedRoute: null,
       fuelJumpsReachableOnPlottedRoute: null,
-      maxRemainingLegLy: null,
       anyRemainingLegOverMaxRange: false,
       routeRefuelAlert: "none",
       jumpsToLastScoopableOnRoute: null,
@@ -351,7 +349,7 @@ export function analyzeNavRouteFuel(opts: {
   }
   if (estFuelForLeg && fuelTotalT != null && remainingLegs.length > 0) {
     fuelBudget = Math.max(0, fuelTotalT - FUEL_MARGIN_T);
-    // Leg by leg: each one costs what this lighter ship spends on it, and must be within reach.
+    // Leg by leg: each one costs what this lighter ship spends on it.
     let tank = fuelTotalT;
     let spent = 0;
     let done = 0;
@@ -445,7 +443,6 @@ export function analyzeNavRouteFuel(opts: {
     routeJumpsRemaining,
     fuelCanFinishPlottedRoute,
     fuelJumpsReachableOnPlottedRoute,
-    maxRemainingLegLy,
     anyRemainingLegOverMaxRange,
     routeRefuelAlert,
     jumpsToLastScoopableOnRoute,

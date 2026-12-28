@@ -87,7 +87,9 @@ describe("registering them", () => {
       boxelRun: "ok",
       boxelPrev: "ok",
       boxelNext: "ok",
+      screenshot: "off",
       searchOpen: "window",
+      compareLook: "window",
     });
     held.get("F1")!();
     held.get("F2")!();
@@ -177,7 +179,9 @@ describe("registering them", () => {
       boxelRun: "standby",
       boxelPrev: "standby",
       boxelNext: "standby",
+      screenshot: "off",
       searchOpen: "window",
+      compareLook: "window",
     });
     expect([...held.keys()]).toEqual(["Control+Alt+H"]);
     k.setGameFocused(true);
@@ -211,5 +215,18 @@ describe("a key for the EDEXO window (plan-1.4.6 §92)", () => {
     expect(k.set({ searchOpen: "F5" }).status.searchOpen).toBe("duplicate");
     expect(k.set({ searchOpen: "Control+K" }).status.searchOpen).toBe("window");
     expect(held.has("Control+K")).toBe(false);
+  });
+});
+
+describe("the screenshot bind (review 2026-12-18)", () => {
+  it("refuses the game's own F10 and Alt+F10, which it presses itself", () => {
+    const k = make();
+    k.load();
+    k.setGameFocused(true);
+    expect(k.set({ screenshot: "F10" }).status.screenshot).toBe("reserved");
+    expect(k.set({ screenshot: "Alt+F10" }).binds.screenshot).toBe("Alt+F10");
+    expect(k.get().status.screenshot).toBe("reserved");
+    expect(held.has("F10")).toBe(false);
+    expect(k.set({ screenshot: "Control+F10" }).status.screenshot).toBe("ok");
   });
 });

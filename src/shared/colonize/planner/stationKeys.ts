@@ -1,8 +1,6 @@
 import { buyStationPlaceKey } from "../buyStationMerge";
 import type { ListingProof } from "./types";
 
-/** Identity for a physical station, and the record of what listings prove it sells. */
-
 /** Stable planner key — same physical station even when only one source has a market id. */
 export function catalogStationKey(
   systemName: string,
@@ -27,11 +25,4 @@ export function markStationSells(proof: ListingProof, stationK: string, commodit
 
 export function stationSellsCommodity(proof: ListingProof, stationK: string, commodityId: string): boolean {
   return proof.get(stationK)?.has(commodityId) ?? false;
-}
-
-export function stationMatches(a: string, b: string): boolean {
-  const x = a.trim().toLowerCase();
-  const y = b.trim().toLowerCase();
-  if (!x || !y) return false;
-  return x === y || x.includes(y) || y.includes(x);
 }

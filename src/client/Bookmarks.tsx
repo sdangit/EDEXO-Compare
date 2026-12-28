@@ -6,16 +6,20 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { withTransition } from "./motion";
 import { showPickedSystem } from "./tabs/tabStore";
 import { type BookmarkRowDTO, type BookmarksListDTO } from "@shared/bookmarks";
+import { ModalHead } from "./ui/ModalHead";
 import { useModal, useScreenRole } from "./ui/useModal";
 import { LoadingNote } from "./ui/Loading";
 import { CopySystemButton } from "./CopySystemButton";
+import { ShowOnMapButton } from "./ShowOnMapButton";
+import { lyFrom, useCommanderPosition } from "./commanderPosition";
+import { useTabInFront } from "./tabs/TabHost";
 import { isStr, isStrArr, usePersistedState } from "./usePersistedState";
 import { BookmarkEditor, removeBookmark } from "./BookmarkButton";
 import { fmtLyAway } from "@shared/format";
 import { usePullToRefresh } from "./ui/usePullToRefresh";
 import { sendJson } from "./http";
-import { X } from "lucide-react";
 import { EmptyState } from "./ui/EmptyState";
+import { useConfirm, useToast } from "./ui/feedback";
 
 const ly = fmtLyAway;
 
@@ -34,6 +38,8 @@ export function BookmarksModal({
   const [sort, setSort] = usePersistedState("bookmarks.sort", "newest", isStr);
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<BookmarkRowDTO | null>(null);
+  const confirm = useConfirm();
+  const toast = useToast();
   // An empty table read as "no bookmarks" while they loaded, and for good when the server did not answer.
   const [failed, setFailed] = useState(false);
   const load = useCallback(() => {
@@ -57,17 +63,27 @@ export function BookmarksModal({
     for (const b of data?.items ?? []) for (const t of b.tags) m.set(t.toLowerCase(), t);
     return [...m.values()].sort((a, b) => a.localeCompare(b));
   }, [data]);
+  // A picked tag that no bookmark carries any more has no chip to unpick it: it does not count, and the next pick
+  // drops it from the saved ones.
+  const pickedTags = useMemo(() => {
+    const picked = new Set(tagFilter.map((t) => t.toLowerCase()));
+    return tagsInUse.filter((t) => picked.has(t.toLowerCase()));
+  }, [tagFilter, tagsInUse]);
+  // The distances move with every jump; the list itself is not asked for again.
+  const here = useCommanderPosition(useTabInFront());
   const rows = useMemo(() => {
     const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-    const want = tagFilter.map((t) => t.toLowerCase());
-    const list = (data?.items ?? []).filter(
-      (b) =>
-        want.every((t) => b.tags.some((x) => x.toLowerCase() === t)) &&
-        words.every((w) => [b.system, b.body ?? "", b.note, ...b.tags].join(" ").toLowerCase().includes(w)),
-    );
+    const want = pickedTags.map((t) => t.toLowerCase());
+    const list = (data?.items ?? [])
+      .filter(
+        (b) =>
+          want.every((t) => b.tags.some((x) => x.toLowerCase() === t)) &&
+          words.every((w) => [b.system, b.body ?? "", b.note, ...b.tags].join(" ").toLowerCase().includes(w)),
+      )
+      .map((b) => ({ ...b, distanceLy: lyFrom(here, b.pos, b.distanceLy) }));
     if (sort === "nearest") list.sort((a, b) => (a.distanceLy ?? Infinity) - (b.distanceLy ?? Infinity));
     return list;
-  }, [data, tagFilter, search, sort]);
+  }, [data, pickedTags, search, sort, here]);
 
   const show = (b: BookmarkRowDTO) => {
     void (async () => {
@@ -91,18 +107,17 @@ export function BookmarksModal({
         aria-label="Bookmarks"
         onClick={(ev) => ev.stopPropagation()}
       >
-        <header className="fdb-head">
-          <div>
-            <h2 className="fdb-title">Bookmarks</h2>
-            <p className="dim fdb-sub">
+        <ModalHead
+          title="Bookmarks"
+          onClose={onClose}
+          helpTitle="What is kept here"
+          help={
+            <p>
               Systems you marked with the ☆ beside a system&apos;s name, with their tags and notes. Kept on
               this PC.
             </p>
-          </div>
-          <button type="button" className="modal-close" onClick={() => withTransition(onClose)} aria-label="Close">
-            <X size={18} strokeWidth={2} aria-hidden="true" />
-          </button>
-        </header>
+          }
+        />
 
         {editing ? (
           <BookmarkEditor
@@ -137,18 +152,14 @@ export function BookmarksModal({
         {tagsInUse.length ? (
           <div className="fdb-filters">
             {tagsInUse.map((t) => {
-              const on = tagFilter.some((x) => x.toLowerCase() === t.toLowerCase());
+              const on = pickedTags.includes(t);
               return (
                 <button
                   key={t}
                   type="button"
                   className={`fdb-chip${on ? " fdb-chip--on" : ""}`}
                   aria-pressed={on}
-                  onClick={() =>
-                    setTagFilter(
-                      on ? tagFilter.filter((x) => x.toLowerCase() !== t.toLowerCase()) : [...tagFilter, t],
-                    )
-                  }
+                  onClick={() => setTagFilter(on ? pickedTags.filter((x) => x !== t) : [...pickedTags, t])}
                 >
                   {t}
                 </button>
@@ -175,6 +186,16 @@ export function BookmarksModal({
                   <td>
                     <strong>{b.system}</strong>
                     <CopySystemButton system={b.system} />
+                    <ShowOnMapButton
+                      system={b.system}
+                      x={b.pos?.x}
+                      y={b.pos?.y}
+                      z={b.pos?.z}
+                      addr={b.systemAddress}
+                      body={b.body}
+                      source="From your bookmarks"
+                      closePopup={onClose}
+                    />
                     {b.body ? <div className="dim">{b.body}</div> : null}
                   </td>
                   <td>
@@ -198,8 +219,16 @@ export function BookmarksModal({
                       type="button"
                       className="fdb-chip"
                       onClick={() => {
-                        if (window.confirm(`Remove the bookmark for ${b.system}?`))
-                          void removeBookmark(b.id).then(load);
+                        void confirm({
+                          title: "Remove this bookmark?",
+                          message: b.note ? `${b.system}, with its note “${b.note}”.` : b.system,
+                          confirmLabel: "Remove",
+                          tone: "danger",
+                        }).then(async (yes) => {
+                          if (!yes) return;
+                          if (!(await removeBookmark(b.id))) toast.error("Could not remove the bookmark. Try again.");
+                          load();
+                        });
                       }}
                     >
                       Remove
@@ -217,7 +246,21 @@ export function BookmarksModal({
         ) : data && !data.items.length ? (
           <EmptyState>No bookmarks yet. Press the ☆ beside a system&apos;s name to add one.</EmptyState>
         ) : data && !rows.length ? (
-          <EmptyState>Nothing matches.</EmptyState>
+          <EmptyState>
+            Nothing matches.{" "}
+            {pickedTags.length || search ? (
+              <button
+                type="button"
+                className="fdb-chip"
+                onClick={() => {
+                  setTagFilter([]);
+                  setSearch("");
+                }}
+              >
+                Show all bookmarks
+              </button>
+            ) : null}
+          </EmptyState>
         ) : null}
       </div>
     </div>

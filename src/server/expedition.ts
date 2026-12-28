@@ -24,6 +24,7 @@ import path from "node:path";
 import { SECTOR_ORIGIN } from "../shared/sectorName.js";
 import { boxelNameAt, boxelsPerAxis, boxelCubeLy, MASS_CODE_LETTERS, type MassCode } from "../shared/boxelAdvice.js";
 import { evaluateSpatialGate, gateForSpeciesId, type SpatialCatalogue } from "../shared/spatialGates.js";
+import { FIRST_FOOTFALL_FACTOR } from "../shared/gameLimits.js";
 
 export interface EvCell {
   systems: number;
@@ -82,7 +83,6 @@ export interface ExpeditionBoxel {
 export const MIN_KNOWN = 1000;
 /** And this many boxels with a size estimate before its systems-per-boxel is. */
 export const MIN_BOXELS_ESTIMATED = 20;
-export const FIRST_FOOTFALL_FACTOR = 5;
 
 let evCache: { root: string; table: EvTable } | null = null;
 let namesCache: { root: string; names: SectorNames } | null = null;
@@ -218,8 +218,11 @@ export function gridIdAt(code: MassCode, p: Xyz): number {
   const gx = Math.floor((p.x - SECTOR_ORIGIN.x) / size);
   const gy = Math.floor((p.y - SECTOR_ORIGIN.y) / size);
   const gz = Math.floor((p.z - SECTOR_ORIGIN.z) / size);
-  return gx + gy * 16384 + gz * 268435456;
+  return gridIdAtPlace(gx, gy, gz);
 }
+
+/** The same from the place on the grid. */
+export const gridIdAtPlace = (gx: number, gy: number, gz: number): number => gx + gy * 16384 + gz * 268435456;
 
 /** The same for an enumerated boxel (its centre lies inside its own cube). */
 export function gridIdOf(b: Pick<ExpeditionBoxel, "code" | "center">): number {
@@ -279,18 +282,6 @@ export class RecordedCounter {
     const i = this.codes.indexOf(b.code);
     return i < 0 ? 0 : (this.maps[i]!.get(gridIdOf(b)) ?? 0);
   }
-}
-
-/** Recorded systems per boxel from a list of points (tests and small sets). */
-export function countRecorded(
-  points: Iterable<Xyz & { code?: MassCode | null }>,
-  center: Xyz,
-  radiusLy: number,
-  codes: readonly MassCode[],
-): RecordedCounter {
-  const c = new RecordedCounter(center, radiusLy, codes);
-  for (const p of points) c.add(p.x, p.y, p.z, p.code);
-  return c;
 }
 
 /** The denominator and numerator P(bio) is read from: the recently updated systems where the table has them. */
@@ -417,16 +408,8 @@ export function evPerJump(
 }
 
 /**
- * Does a species' position rule allow the boxel, with the boxel's half-diagonal as slack (any of its
- * systems may be on the right side)? True for a species without one.
- */
-export function boxelPassesSpatialGate(speciesId: string, b: ExpeditionBoxel, catalogue: SpatialCatalogue | null): boolean {
-  return boxelSpatialFactor(speciesId, b, catalogue) > 0;
-}
-
-/**
- * How much of a species' chance its position rule leaves in the boxel: 1 where the rule is met (with the same
- * slack as {@link boxelPassesSpatialGate}), the gate's soft factor where only its soft band is reached, 0 beyond.
+ * How much of a species' chance its position rule leaves in the boxel: 1 where the rule is met (with the boxel's half-diagonal
+ * as slack: any of its systems may be on the right side), the gate's soft factor where only its soft band is reached, 0 beyond.
  */
 export function boxelSpatialFactor(speciesId: string, b: ExpeditionBoxel, catalogue: SpatialCatalogue | null): number {
   const gate = gateForSpeciesId(speciesId);
@@ -457,13 +440,16 @@ export function boxelEVForSpecies(
     shareInGenus: number;
     catalogue: SpatialCatalogue | null;
     recorded?: number;
+    visited?: number;
     barren?: number;
+    /** The boxel's size by its looked-up numbers, as {@link boxelEV} takes it. */
+    systems?: number | null;
   },
 ): { bodies: number; passesGate: boolean } {
   const factor = boxelSpatialFactor(ctx.speciesId, b, ctx.catalogue);
   const passesGate = factor > 0;
   if (!passesGate) return { bodies: 0, passesGate };
-  const s = boxelEV(b, { table: ctx.table, region: ctx.region, genusValue: [], recorded: ctx.recorded, barren: ctx.barren });
+  const s = boxelEV(b, { ...ctx, genusValue: [] });
   const { cell } = evCellFor(ctx.table, ctx.region, b.code);
   const gi = ctx.table.genera.findIndex((g) => genusKey(g) === genusKey(ctx.genus));
   const pGenus = gi >= 0 && cell.dss > 0 ? cell.genera[gi]! / cell.dss : 0;
@@ -477,22 +463,6 @@ export function boxelEVForSpecies(
  */
 export function systemPrefixOf(boxelName: string): string {
   return /[a-h]\d+$/i.test(boxelName) ? `${boxelName}-` : boxelName;
-}
-
-/**
- * The procedural names of a boxel's systems nobody has recorded, for the in-game target: `<boxel>-0` up to
- * the estimate of how many it holds, without the ones in `known` (case-insensitive), capped at `limit`.
- */
-export function candidateSystems(b: ExpeditionBoxel, systems: number, known: ReadonlySet<string>, limit = 200): string[] {
-  if (!b.name) return [];
-  const out: string[] = [];
-  const n = Math.max(1, Math.ceil(systems));
-  const prefix = systemPrefixOf(b.name);
-  for (let i = 0; i < n && out.length < limit; i++) {
-    const name = `${prefix}${i}`;
-    if (!known.has(name.toLowerCase())) out.push(name);
-  }
-  return out;
 }
 
 /** The most names of each part a card is sent; the counts are whole. */

@@ -57,6 +57,11 @@ describe("the pressure range", () => {
     expect(judge(waterWorld(506)).ok).toBe(false);
   });
 
+  it("lets a species through when nobody measured the pressure", () => {
+    const { SurfacePressure: _, ...unmeasured } = waterWorld(506);
+    expect(judge(unmeasured as PlanetScan).ok).toBe(true);
+  });
+
   it("turns EDSM/Spansh atmospheres into pascals on the way in", () => {
     const rec = mapEdsmBodyToExplorationRecord(
       { id64: 1, bodyId: 3, name: "Test 1 a", type: "Planet", subType: "Rocky body", surfacePressure: 0.015 },
@@ -68,7 +73,7 @@ describe("the pressure range", () => {
   });
 
   it("reads a trace pressure as the near-vacuum it is", () => {
-    // Tegnae IJ-A b58-0 ABC 2 a: no atmosphere, SurfacePressure 17.875067 in the journal.
+    // Bleetheau IJ-A b58-0 ABC 2 a: no atmosphere, SurfacePressure 17.875067 in the journal.
     expect(journalPressureToAtm(17.875067)).toBeCloseTo(0.000176, 6);
     expect(journalPressureToAtm(0)).toBe(0);
   });

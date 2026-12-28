@@ -1,6 +1,6 @@
 import { isBool, isStr, usePersistedState } from "./usePersistedState";
 import { withTransition } from "./motion";
-import type { EncyclopediaSpeciesRowDTO, FootScannedEntry, SpeciesEntry } from "@shared/types";
+import type { EncyclopediaSpeciesRowDTO, OwnFindEntry, SpeciesEntry } from "@shared/types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PhotoGallery } from "./PhotoGallery";
 import { ModalHead } from "./ui/ModalHead";
@@ -29,6 +29,9 @@ import { useInlineExomastery } from "./encyclopedia/useInlineExomastery";
 import { EncyclopediaSpeciesRow, type SpeciesRowContext } from "./encyclopedia/EncyclopediaSpeciesRow";
 import { jsonOrNull } from "./http";
 import { Done, NotDone } from "./ui/glyphs";
+import { COLOUR_GEM_RULE } from "@shared/rareColour";
+import { RARITY_TIERS, type RarityTier } from "@shared/speciesRarity";
+import { keepByColour, speciesColours } from "./encyclopedia/colourFilter";
 
 /*
   The data caches, the condition rows, the catalogue matching, the photograph, the inline exomastery
@@ -37,13 +40,15 @@ import { Done, NotDone } from "./ui/glyphs";
 */
 export type { EncyclopediaSpawnCompare } from "./encyclopedia/types";
 
+const isRarity = (v: unknown): v is RarityTier | "" => v === "" || RARITY_TIERS.some((t) => t.tier === v);
+
 export function EncyclopediaModal({
   footScannedEntries,
   spawnCompare,
   currentRegion = null,
   onClose,
 }: {
-  footScannedEntries: FootScannedEntry[];
+  footScannedEntries: OwnFindEntry[];
   spawnCompare: EncyclopediaSpawnCompare | null;
   /** The commander's region: each card says whether the species grows there, and a toggle keeps those. */
   currentRegion?: string | null;
@@ -145,9 +150,8 @@ export function EncyclopediaModal({
   }, [rows]);
 
   /*
-    "Not found yet": species with no find in your foot catalog (guild tester report, 2026-09-30: "what
-    you've found vs what is still out there"). Per colour variant, that list is Achievements' "Still to
-    find". Remembered between opens.
+    "Not found yet": species you have found on no body, on foot or with the composition scanner. Per colour
+    variant, that list is Achievements' "Still to find". Remembered between opens.
   */
   const [notFoundOnly, setNotFoundOnlyState] = useState(() => readLsBool(EDEXO_ENCY_NOT_FOUND_LS, false));
   const setNotFoundOnly = (v: boolean) => {
@@ -182,15 +186,20 @@ export function EncyclopediaModal({
   const [inRegionOnly, setInRegionOnly] = usePersistedState("encyclopedia.inRegion", false, isBool);
   const inRegion = useCallback((id: string) => regionInfo?.species[id]?.found === true, [regionInfo]);
 
-  /* Colour variants, from the field guide's colour tables (the species' own, else its genus'). */
+  /*
+    Colour variants: the field guide's colour tables (the species' own, else its genus') and every colour the codex
+    counts logged for it; Rarity: that colour's helix on the species' rarity scale (1.4.8).
+  */
   const [colour, setColour] = usePersistedState("encyclopedia.colour", "", isStr);
+  const [rarity, setRarity] = usePersistedState<RarityTier | "">("encyclopedia.colourGem", "", isRarity);
+  const countsOf = useCallback((entry: SpeciesEntry) => guide?.species.get(entry.id)?.colourCounts, [guide]);
   const coloursOf = useCallback(
     (entry: SpeciesEntry): string[] => {
       const table =
         guide?.species.get(entry.id)?.colours ?? guide?.genera.get(entry.genusDataDir)?.colours ?? null;
-      return table ? table.map.map(([, name]) => name.trim()) : [];
+      return speciesColours(table ? table.map.map(([, name]) => name) : [], countsOf(entry));
     },
-    [guide],
+    [guide, countsOf],
   );
   const colourOptions = useMemo(() => {
     const all = new Set<string>();
@@ -198,16 +207,21 @@ export function EncyclopediaModal({
     return [...all].sort((a, b) => a.localeCompare(b));
   }, [rows, coloursOf]);
 
+  // The Rarity pick counts only while its control shows (the guide's counts are in): a saved pick with no counts
+  // emptied the list with nothing on screen to clear it (review 2026-12-18).
+  const rarityOn = guide?.colourCounts ? rarity : "";
+  // The same for a saved Colour no species comes in any more: its box said "any" while it emptied the list.
+  const colourOn = colourOptions.includes(colour) ? colour : "";
   const { rows: filtered, searching } = useMemo(() => {
     const ranked = rows ? rankEncyclopediaRows(rows, filters) : { rows: [], searching: false };
     const keep = (r: EncyclopediaSpeciesRowDTO) =>
       (!notFoundOnly || (footHitCounts.get(r.entry.id) ?? 0) === 0) &&
       (!inRegionOnly || !regionInfo || inRegion(r.entry.id)) &&
-      (!colour || coloursOf(r.entry).includes(colour));
-    return notFoundOnly || (inRegionOnly && regionInfo) || colour
+      keepByColour(coloursOf(r.entry), countsOf(r.entry), colourOn, rarityOn);
+    return notFoundOnly || (inRegionOnly && regionInfo) || colourOn || rarityOn
       ? { ...ranked, rows: ranked.rows.filter(keep) }
       : ranked;
-  }, [rows, filters, notFoundOnly, footHitCounts, inRegionOnly, regionInfo, inRegion, colour, coloursOf]);
+  }, [rows, filters, notFoundOnly, footHitCounts, inRegionOnly, regionInfo, inRegion, colourOn, rarityOn, coloursOf, countsOf]);
   const notFoundCount = useMemo(
     () => (rows ?? []).filter((r) => (footHitCounts.get(r.entry.id) ?? 0) === 0).length,
     [rows, footHitCounts],
@@ -231,6 +245,15 @@ export function EncyclopediaModal({
   }, [filtered]);
 
   const chips = useMemo(() => activeEncyclopediaFilterChips(filters), [filters]);
+  /** Every filter there is, the four beside the search box with them. */
+  const anyFilter = chips.length > 0 || notFoundOnly || (inRegionOnly && !!regionInfo) || !!colourOn || !!rarityOn;
+  const clearAll = () => {
+    setFilters(defaultEncyclopediaFilters(ENC_FILTERS_ALL));
+    setNotFoundOnly(false);
+    setInRegionOnly(false);
+    setColour("");
+    setRarity("");
+  };
 
   /*
     Two passes (UI review, 2026-09-30): all 118 field-guide cards are ~22,000 page elements, which
@@ -369,7 +392,7 @@ export function EncyclopediaModal({
                   <label className="ency-colour-pick" title="Only species that come in this colour">
                     <span className="dim tiny">Colour</span>
                     <select
-                      value={colourOptions.includes(colour) ? colour : ""}
+                      value={colourOn}
                       onChange={(e) => setColour(e.target.value)}
                     >
                       <option value="">any</option>
@@ -381,7 +404,23 @@ export function EncyclopediaModal({
                     </select>
                   </label>
                 ) : null}
-                {chips.length ? (
+                {guide?.colourCounts ? (
+                  <label
+                    className="ency-colour-pick"
+                    title={`Only species with a colour of this rarity (with a Colour picked: that colour).\n${COLOUR_GEM_RULE}`}
+                  >
+                    <span className="dim tiny">Rarity</span>
+                    <select value={rarity} onChange={(e) => setRarity(isRarity(e.target.value) ? e.target.value : "")}>
+                      <option value="">any</option>
+                      {RARITY_TIERS.map((t) => (
+                        <option key={t.tier} value={t.tier}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                {anyFilter ? (
                   <>
                     <span className="ency-chips">
                       {chips.map((c) => (
@@ -403,7 +442,7 @@ export function EncyclopediaModal({
                     <button
                       type="button"
                       className="ency-clear-all"
-                      onClick={() => setFilters(defaultEncyclopediaFilters(ENC_FILTERS_ALL))}
+                      onClick={clearAll}
                     >
                       Clear all
                     </button>

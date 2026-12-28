@@ -235,7 +235,7 @@ const tierByTitle = new Map<string, 1 | 2 | 3 | 4>();
 
 /**
  * Single scalar “deck strength” from other-match chips: tier (primary vs solid vs crust vs other) × highlight colour.
- * Used for same-genus deck share (sum-normalized vs siblings in {@link applyExomasteryGenusCompetitivePercent}), not habitat quality.
+ * Read as the similarity percentage ({@link applyExomasterySimilarityPercent}), not habitat quality.
  */
 export function exomasteryOtherMatchCardDeckScore(cards: OtherMatchDetailCardDTO[]): number {
   let sum = 0;
@@ -252,14 +252,14 @@ export function exomasteryOtherMatchCardDeckScore(cards: OtherMatchDetailCardDTO
   return Math.round(sum * 1000) / 1000;
 }
 
-/**
- * Candidate species — “Other match details”: compact feeder vs body chips (priority + colors align with encyclopedia deviation tiers).
- */
 /** Whether a candidate's similarity was measured, which narrows its deck (see {@link buildOtherMatchDetailDecks}). */
 export function otherMatchHasSimilarity(similarityPercent: number | null | undefined): boolean {
   return similarityPercent != null && Number.isFinite(similarityPercent) && similarityPercent >= 0;
 }
 
+/**
+ * Candidate species — “Other match details”: compact feeder vs body chips (priority + colors align with encyclopedia deviation tiers).
+ */
 export function buildOtherMatchDetailCards(
   profile: ExomasteryProfileV1,
   scan: PlanetScan,

@@ -32,6 +32,8 @@
 @import "./styles/tokens.css" layer(app);
 @import "./styles/shell.css" layer(app);
 @import "./styles/body-pane.css" layer(app);
+@import "./styles/simple-look.css" layer(app);
+@import "./styles/exo-filter.css" layer(app);
 @import "./styles/boot-and-empty.css" layer(app);
 @import "./styles/species-compare.css" layer(app);
 @import "./styles/exomastery.css" layer(app);
@@ -46,6 +48,7 @@
 @import "./styles/species-cards.css" layer(app);
 @import "./styles/triage.css" layer(app);
 @import "./styles/photos-and-options.css" layer(app);
+@import "./styles/options.css" layer(app);
 @import "./styles/second-screen.css" layer(app);
 @import "./styles/galaxy-map.css" layer(app);
 @import "./styles/prices.css" layer(app);

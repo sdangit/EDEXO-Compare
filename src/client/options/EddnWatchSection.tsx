@@ -1,5 +1,5 @@
 /**
- * Options → Notify me → EDDN watch (docs/plan-01122026-eddn-watch.md step 4; owner, 2026-12-01: "integrate the EDDN
+ * Options → Notify me → EDDN watch (plan-01122026-eddn-watch step 4; owner, 2026-12-01: "integrate the EDDN
  * listener as a toggle-able option in settings for 1.4.3 - custom rules on what to follow and notify you for (GGGs,
  * Helium gas giants, custom codex entries and so on"). The switch with the connection's state, the ready-made rules,
  * his codex rules, the range and the hourly limit, and the last finds (CSV).
@@ -34,11 +34,11 @@ const STATE_TEXT: Record<EddnWatchStatusDTO["state"], string> = {
 /** One line on the connection: state, messages a minute, what was kept. */
 export function eddnStatusLine(s: EddnWatchStatusDTO | undefined): string {
   if (!s || !s.on) return "Off: nothing is opened.";
-  const kept = s.kept.scan + s.kept.signals + s.kept.organic + s.kept.codex;
+  const kept = s.kept.scan + s.kept.signals + s.kept.organic + s.kept.codex + s.kept.nsp;
   return [
     `EDDN ${STATE_TEXT[s.state]}`,
     s.state === "connected" ? `${s.perMinute.toLocaleString("en-US")} messages a minute` : "",
-    `${kept.toLocaleString("en-US")} kept (${s.kept.scan.toLocaleString("en-US")} scans, ${s.kept.signals.toLocaleString("en-US")} signals, ${s.kept.organic} organic, ${s.kept.codex} codex)`,
+    `${kept.toLocaleString("en-US")} kept (${s.kept.scan.toLocaleString("en-US")} scans, ${s.kept.signals.toLocaleString("en-US")} signals, ${s.kept.organic} organic, ${s.kept.codex} codex, ${s.kept.nsp} NSP signals)`,
     s.lastError ? `last error: ${s.lastError}` : "",
   ]
     .filter(Boolean)
@@ -217,6 +217,7 @@ export function EddnWatchSection({
             <DraftText
               className="options-rule__name"
               value={r.name}
+              optional
               disabled={busy}
               placeholder="name in the notice (optional)"
               ariaLabel="Rule name"

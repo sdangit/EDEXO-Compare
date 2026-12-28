@@ -6,9 +6,8 @@
  */
 import type { ReactNode } from "react";
 import { CoriolisPaths } from "../ui/icons";
-import { BookOpen, Check, Compass, Crosshair, Eye, Filter, FlaskConical, Import, Layers, Route, ScanSearch, Search, type LucideIcon } from "lucide-react";
+import { BookOpen, Check, Compass, Crosshair, Eye, Filter, Import, Layers, Route, ScanSearch, Search, type LucideIcon } from "lucide-react";
 import { InfoPopover, Tooltip } from "../ui/Tooltip";
-import { DUE_CLASS } from "../galaxyIndexDue";
 
 export type G3dTabKey =
   | "view"
@@ -22,7 +21,6 @@ export type G3dTabKey =
   | "neutron"
   | "spansh"
   | "stations"
-  | "jumponium"
   | "finder";
 
 export const G3D_TABS: { key: G3dTabKey; label: string; hint: string }[] = [
@@ -71,17 +69,12 @@ export const G3D_TABS: { key: G3dTabKey; label: string; hint: string }[] = [
   {
     key: "stations",
     label: "Carriers & Stations",
-    hint: "Carriers & Stations: the nearest fleet carriers, stations with the services you pick, and Find Tritium — from the system you picked, else your ship",
+    hint: "Carriers & Stations: the nearest fleet carriers, stations with the services you pick, who sells the commodity, ship or module you look for, and Find Tritium — from the system you picked, else your ship",
   },
   {
     key: "finder",
     label: "Colonisation candidate search",
     hint: "Colonisation candidate search: systems round your colonies, a system you pick or every colonised one — by the bodies they have, without the systems already taken",
-  },
-  {
-    key: "jumponium",
-    label: "Laboratory",
-    hint: "Laboratory: opens the Engineering tab's Synthesis view — the jumponium, AFM refill and Guardian materials you hold, what they make, and the nearest bodies and sites (a body picked there comes back here on the map)",
   },
 ];
 
@@ -97,14 +90,9 @@ export const G3D_HELP: Record<G3dTabKey, string[]> = {
     "Every filter is a floor — at least this many of a body type, ringed, landable or terraformable bodies, bodies with biology or geology signals (any species: the signal is what counts) — and the stars: the main star's class, or a black hole, neutron star, white dwarf or giant anywhere in it. Hide colonised leaves out every system someone colonised or claimed, Frontier's own inhabited systems, and your own colonies.",
     "The data is a download of its own: the systems within 150 ly of inhabited space, from Spansh's dump. The counts are the bodies Spansh lists, so a system may hold more than it shows; Fully scanned only keeps the systems whose every body is listed. Colonisation is as of the data's date: a system claimed since may still show.",
   ],
-  jumponium: [
-    "Two tabs: Jumponium, the FSD injection materials (Basic +25 %, Standard +50 %, Premium +100 % jump range for one jump), and AFM Refill, the materials that refill an AFMU (Standard and Premium repair faster). Each shows what you hold (from your journals: the game writes the list at every login, the app follows each pick-up, trade and synthesis after it) and how many of each tier that makes.",
-    "Below, the nearest landable bodies with the elements you pick. Rich is the top tenth of landable bodies for an element, Top 1 % the best hundredth. Carbon, nickel, chromium and manganese are on most bodies and are not listed. No body carries all five premium jumponium elements: premium always takes two or more bodies.",
-    "Your own scanned bodies are always searched. The rest of the galaxy comes from a file downloaded with the galaxy index: the top 1 % of landable bodies for each of thirteen elements, from Spansh's dump. An AFMU's ammunition is not in the journals: the app knows whether one is fitted, not how full it is.",
-  ],
   stations: [
-    "Three tabs, the same as the Carriers & Stations screen. Every list is measured from the system you picked on the map, else from your ship; picking a row here flies the map there without re-sorting the list.",
-    "Carriers: fleet carriers from EDAstro's list, nearest first (last sightings, not live). Stations: the nearest with every service you pick (or any of them), a pad big enough and not too far from the arrival star; settlements and colony construction sites only if you ask. Find Tritium: the nearest rings with Tritium hotspots and the nearest stations and carriers selling it, ten of each, from Spansh.",
+    "Four tabs, the same as the Carriers & Stations screen. Every list is measured from the system you picked on the map, else from your ship; picking a row here flies the map there without re-sorting the list.",
+    "Carriers: fleet carriers from EDAstro's list, nearest first (last sightings, not live). Stations: the nearest with every service you pick (or any of them), a pad big enough and not too far from the arrival star; settlements and colony construction sites only if you ask. Looking for: pick a commodity, a ship or a module (type \"7A power distributor\") and the nearest stations known to sell it are listed, with the price and how old that news is. Find Tritium: the nearest rings with Tritium hotspots and the nearest stations and carriers selling it, ten of each, from Spansh.",
     "Carriers and stations are downloaded once on request, then kept current on their own (every 12 h and 24 h; change it beside each list). Layers → Stations and Carriers show them on the map.",
   ],
   view: [
@@ -147,6 +135,8 @@ export const G3D_HELP: Record<G3dTabKey, string[]> = {
     "Ranked by credits per jump — the jumps to reach the boxel plus one per system in it, so a huge boxel has to earn its flying. Pick a species to light only the boxels where it can grow (its nebula, Guardian or core rule) and rank them by how many of its bodies they should hold.",
     "Type: a sphere round you, or a route to a system — search one, or pick a suggestion in eight directions round you — with the boxels within the corridor of the line, ranked by the detour of going by them.",
     "Looking for: exobiology, or bodies (Earth-likes, water and ammonia worlds, helium-rich gas giants, boxels dense with gas giants), a main star type, or systems worth a sum to a first discoverer who scans and maps it all and samples its biology. Those come from the systems Spansh holds whole in the same region and mass code; a boxel's unflown systems are expected to be like them.",
+    "High helium: the gas giants of one boxel all hold about the same share of helium, so one reading tells its other systems too. The list says which boxels were measured in a gas giant (your scans, or EDAstro's) and which are only expected from the temperature of their main stars. From about 30 % some of the gas giants are helium-rich.",
+    "Name: letters (GG-G, or GG- for any third letter), a sector (Gludge: the whole of it, wherever you are) or both (Gludge GG-), with whatever you look for. Not fully explored only leaves out the boxels a look-up shows finished; a boxel's card lists its known systems by what is still to be scanned in them.",
     "These are averages over many boxels like it, not a promise about one. Click a boxel for the system names nobody has recorded yet, copy one into the game's galaxy map, and add boxels to a plan to see the order and the jumps.",
     "Known bodies (while EDEXO-API offers it): bodies other commanders have scanned that, as far as their scans said, nobody has walked on yet, within the radius you pick. EDEXO's own species predictor values each one, at five times for an open first footfall; a body no scan said anything about is marked unknown and ranked as half likely still open. Pick a genus to keep only the bodies where it is predicted. The HUD's Hunt line shows the list's best body from where you are until you stop it. Somebody may have walked on a body since its flag was reported.",
   ],
@@ -263,7 +253,6 @@ const LUCIDE_TABS: Partial<Record<G3dTabKey, LucideIcon>> = {
   codex: BookOpen,
   targets: Crosshair,
   expedition: Compass,
-  jumponium: FlaskConical,
   finder: ScanSearch,
   spansh: Import,
 };
@@ -302,12 +291,10 @@ export function G3dIcon({ name }: { name: G3dTabKey }) {
 export function MapTabs({
   drawer,
   filterTicks,
-  indexDue,
   onOpen,
 }: {
   drawer: string;
   filterTicks: number;
-  indexDue: boolean;
   onOpen: (key: G3dTabKey) => void;
 }) {
   return (
@@ -319,7 +306,7 @@ export function MapTabs({
           <Tooltip key={t.key} text={t.hint}>
             <button
               type="button"
-              className={`${on ? "g3d-tab g3d-tab--on" : "g3d-tab"}${t.key === "view" && indexDue && !on ? ` ${DUE_CLASS}` : ""}`}
+              className={on ? "g3d-tab g3d-tab--on" : "g3d-tab"}
               aria-pressed={on}
               aria-label={label}
               onClick={() => onOpen(t.key)}

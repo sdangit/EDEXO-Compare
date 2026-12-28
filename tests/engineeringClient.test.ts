@@ -8,12 +8,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { newEngineering } from "@shared/engineeringState";
-import { shipTypeName } from "@shared/shipNames";
-import { blueprintNeed, blueprintRolls, brokerModules, coverage, heldOf, rollsAbout, tradeCost, tradeable, type EngData, type EngReply } from "../src/client/engineering/engData";
-import { needOf, tradeFor, tradesFor } from "../src/client/engineering/ShoppingListView";
+import { KNOWN_SHIPS } from "@shared/fsdWear";
+import { SHIP_NAMES, SHIP_PADS, shipTypeName } from "@shared/shipNames";
+import { blueprintRolls, brokerModules, coverage, heldOf, isPreEngineered, rollsAbout, tradeCost, tradeable, type EngData, type EngReply } from "../src/client/engineering/engData";
+import { needOf, tradesFor, type Line } from "../src/client/engineering/ShoppingListView";
 import { mergeItems, sameItem, type ListItem } from "../src/client/engineering/useEngineering";
-import { isPreEngineered } from "../src/client/engineering/ModulesView";
-import { cleanList, gameIsAnotherCommander, readCargoFile, readLockerFile, withLockerFile } from "../src/server/routes/engineeringRoutes";
+import { cleanList, liveFilesAreAnotherCommanders, readCargoFile, readLockerFile, withLockerFile } from "../src/server/routes/engineeringRoutes";
 import { commodityMergeBucket } from "@shared/colonize/commodityKey";
 
 const data = JSON.parse(readFileSync("data/engineering/engineering.json", "utf8")) as EngData;
@@ -45,12 +45,13 @@ describe("engineering tab arithmetic", () => {
   it("adds a blueprint's grades from the one after `from` to `to`", () => {
     const bp = Object.keys(data.blueprints).find((k) => data.blueprints[k]!.grades.length === 5)!;
     const g = data.blueprints[bp]!.grades;
-    const all = blueprintNeed(data, bp, 0, 5);
     const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
-    expect(sum(all)).toBe(g.reduce((a, x) => a + sum(x.mats), 0));
-    expect(blueprintNeed(data, bp, 4, 5)).toEqual(g[4]!.mats);
-    expect(blueprintNeed(data, bp, 5, 5)).toEqual({});
-    expect(blueprintNeed(data, "no such blueprint", 0, 5)).toEqual({});
+    // Nobody unlocked: every grade at five rolls.
+    const need = (from: number, to: number, key = bp) => blueprintRolls(data, null, "", key, from, to).need;
+    expect(sum(need(0, 5))).toBe(5 * g.reduce((a, x) => a + sum(x.mats), 0));
+    expect(need(4, 5)).toEqual(Object.fromEntries(Object.entries(g[4]!.mats).map(([k, n]) => [k, 5 * n])));
+    expect(need(5, 5)).toEqual({});
+    expect(need(0, 5, "no such blueprint")).toEqual({});
   });
 
   it("estimates rolls only where the engineer's rank reaches the grade", () => {
@@ -79,24 +80,26 @@ describe("engineering tab arithmetic", () => {
 });
 
 describe("broker items to modules", () => {
+  const modulesOf = (item: string) => brokerModules(data, data.broker.find((b) => b.item === item)!);
+
   it("matches by size and mount, not by name alone", () => {
-    const small = brokerModules(data, "Guardian Gauss Cannon (Fixed, Small)");
+    const small = modulesOf("Guardian Gauss Cannon (Fixed, Small)");
     expect(small).toEqual(["hpt_guardian_gausscannon_fixed_small"]);
-    expect(brokerModules(data, "Guardian Gauss Cannon (Fixed, Medium)")).toEqual(["hpt_guardian_gausscannon_fixed_medium"]);
+    expect(modulesOf("Guardian Gauss Cannon (Fixed, Medium)")).toEqual(["hpt_guardian_gausscannon_fixed_medium"]);
   });
 
   it("knows the broker names that differ from the modules' (his journals: the 4E corrosion rack)", () => {
-    const racks = brokerModules(data, "Corrosion Resistant Cargo Rack (4E)");
+    const racks = modulesOf("Corrosion Resistant Cargo Rack (4E)");
     expect(racks).toContain("int_corrosionproofcargorack_size4_class1");
     expect(racks.every((fd) => data.modules[fd]!.class === 4)).toBe(true);
-    expect(brokerModules(data, "Guardian FSD Booster").length).toBeGreaterThan(0);
+    expect(modulesOf("Guardian FSD Booster").length).toBeGreaterThan(0);
   });
 
   it("matches pre-engineered items by the plain module the journal writes (his SCO FSD 5A)", () => {
-    expect(brokerModules(data, "Engineered FSD V1")).toEqual(["int_hyperdrive_size5_class5"]);
-    expect(brokerModules(data, "Engineered FSD (SCO) V1 (5A)")).toEqual(["int_hyperdrive_overcharge_size5_class5"]);
+    expect(modulesOf("Engineered FSD V1")).toEqual(["int_hyperdrive_size5_class5"]);
+    expect(modulesOf("Engineered FSD (SCO) V1 (5A)")).toEqual(["int_hyperdrive_overcharge_size5_class5"]);
     expect(data.broker.find((b) => b.item === "Engineered FSD (SCO) V1 (5A)")?.perPurchase).toBe(true);
-    expect(brokerModules(data, "Trident (Fighter)")).toEqual([]);
+    expect(modulesOf("Trident (Fighter)")).toEqual([]);
   });
 });
 
@@ -128,9 +131,22 @@ describe("ship names", () => {
     expect(shipTypeName("new_ship_mk2")).toBe("New Ship Mk2");
     expect(shipTypeName(null)).toBe("");
   });
+
+  // A saved Kestrel build read "Smallcombat01 Nx", and the Trader planned large pads for it (owner 2026-12-24).
+  it("has the game's name and the pad of every ship the build data knows", () => {
+    const { ships } = JSON.parse(readFileSync("data/engineering/shipstats.json", "utf8")) as { ships: Record<string, { name: string }> };
+    const types = [...new Set([...Object.keys(ships), ...KNOWN_SHIPS])];
+    expect(types.filter((t) => !SHIP_NAMES[t])).toEqual([]);
+    expect(types.filter((t) => !SHIP_PADS[t])).toEqual([]);
+    expect(["smallcombat01_nx", "mediumtransport01", "mediumsmuggler01", "anacondamkii"].map((t) => `${shipTypeName(t)} ${SHIP_PADS[t]}`)).toEqual([
+      "Kestrel Mk II S", "Lynx Highliner M", "Copperhead M", "Anaconda Mk II L",
+    ]);
+  });
 });
 
 describe("material trader rates (his 10 trades, 2026-12-13)", () => {
+  const trade = (r: EngReply, line: Line) => tradesFor(data, r, [line], {})[line.sym];
+
   // paid material, paid count, received material, received count — from his MaterialTrade lines.
   const trades: [string, number, string, number][] = [
     ["encryptionarchives", 72, "dataminedwake", 2],
@@ -162,7 +178,21 @@ describe("material trader rates (his 10 trades, 2026-12-13)", () => {
     const r = reply({}, { gridresistors: 0, hybridcapacitors: 30, heatconductionwiring: 300 });
     const line = { sym: "gridresistors", need: 6, have: 0, short: 6, kind: "manufactured" as const, grade: 1 };
     // Hybrid Capacitors (same row, G2): 2 for 6. Another row costs 6x more.
-    expect(tradeFor(data, r, line, {})).toBe("trade 2 Hybrid Capacitors");
+    expect(trade(r, line)).toBe("trade 2 Hybrid Capacitors");
+  });
+
+  it("trades across families going down in pairs (Fable review 2026-12-15 G3)", () => {
+    // G5 to G1 of another family: two give 27. Short 163 takes 14 (13 gave nothing for the 13th), 162 takes 12.
+    expect(tradeCost(data, "adaptiveencryptors", "disruptedwakeechoes", 163)).toBe(14);
+    expect(tradeCost(data, "adaptiveencryptors", "disruptedwakeechoes", 162)).toBe(12);
+    expect(tradeCost(data, "adaptiveencryptors", "disruptedwakeechoes", 1)).toBe(2);
+    // One grade down: two for one, as before; the same family: one at a time, as before.
+    expect(tradeCost(data, "decodedemissiondata", "wakesolutions", 3)).toBe(6);
+    expect(tradeCost(data, "dataminedwake", "disruptedwakeechoes", 163)).toBe(3);
+    // The surplus must cover the real cost: 13 spare cannot buy 163, 14 can.
+    const line = { sym: "disruptedwakeechoes", need: 163, have: 0, short: 163, kind: "encoded" as const, grade: 1 };
+    expect(trade(reply({}, { adaptiveencryptors: 13 }), line)).toBeUndefined();
+    expect(trade(reply({}, { adaptiveencryptors: 14 }), line)).toBe("trade 14 Adaptive Encryptors Capture");
   });
 
   it("never offers one surplus twice: a trade above uses it for the lines below (Fable review K6)", () => {
@@ -171,8 +201,8 @@ describe("material trader rates (his 10 trades, 2026-12-13)", () => {
     const r = reply({}, { gridresistors: 0, electrochemicalarrays: 0, hybridcapacitors: 19 });
     const a = { sym: "gridresistors", need: 6, have: 0, short: 6, kind: "manufactured" as const, grade: 1 };
     const b = { sym: "electrochemicalarrays", need: 3, have: 0, short: 3, kind: "manufactured" as const, grade: 3 };
-    expect(tradeFor(data, r, a, {})).toBe("trade 2 Hybrid Capacitors");
-    expect(tradeFor(data, r, b, {})).toBe("trade 18 Hybrid Capacitors");
+    expect(trade(r, a)).toBe("trade 2 Hybrid Capacitors");
+    expect(trade(r, b)).toBe("trade 18 Hybrid Capacitors");
     expect(tradesFor(data, r, [a, b], {})).toEqual({ gridresistors: "trade 2 Hybrid Capacitors" });
   });
 });
@@ -215,8 +245,15 @@ describe("the hold, the locker file, pre-engineered modules", () => {
   });
 
   it("marks modules bought engineered", () => {
-    expect(isPreEngineered({ engineer: null, engineerId: 399999 })).toBe(true);
-    expect(isPreEngineered({ engineer: "Felicity Farseer", engineerId: 300100 })).toBe(false);
+    const pre = (item: string, blueprint: string, engineer: string | null, engineerId: number | null) =>
+      isPreEngineered(data, { item, engineering: { engineer, engineerId, blueprintId: null, blueprint, level: 5, quality: 1, effect: null, effectName: null, modifiers: [] } });
+    const fsd = "int_hyperdrive_size5_class5";
+    expect(pre(fsd, "FSD_LongRange", null, 399999)).toBe(true);
+    expect(pre(fsd, "FSD_LongRange", "Felicity Farseer", 300100)).toBe(false);
+    // An export names no engineer: that alone says nothing, a blueprint no engineer applies does.
+    expect(pre(fsd, "FSD_LongRange", null, null)).toBe(false);
+    expect(pre("int_cargorack_size5_class1", "CargoRack_IncreasedCapacity", null, null)).toBe(true);
+    expect(isPreEngineered(data, { item: fsd, engineering: null })).toBe(false);
   });
 });
 
@@ -227,7 +264,7 @@ describe("rolls per grade since Update 18.08", () => {
     r.state.engineers[String(id)] = { id, name, progress: "Unlocked", rank, rankProgress: 0 } as never;
     return r;
   };
-  it("counts each grade's materials once per roll at the best unlocked rank", () => {
+  it("counts each grade's materials once per roll at the unlocked engineer's rank", () => {
     const [mt, t] = Object.entries(data.moduleTypes).find(([, x]) => x.engineers.FSD_LongRange)!;
     const eng = Object.entries(t.engineers.FSD_LongRange!).find(([, g]) => g === 5)![0];
     const r = withEngineer(eng, 5);
@@ -261,6 +298,21 @@ describe("rolls per grade since Update 18.08", () => {
     expect(blueprintRolls(data, reply({}), mt, "FSD_LongRange", 3, 3, 0.8).rolls[0]!.rolls).toBe(1);
     expect(blueprintRolls(data, reply({}), mt, "FSD_LongRange", 3, 3, 0.999).rolls[0]!.rolls).toBe(1);
     expect(blueprintRolls(data, reply({}), mt, "FSD_LongRange", 3, 3, 0.4).rolls[0]!.rolls).toBe(3);
+  });
+
+  it("counts two thirds written 0.66 as one roll left at 3 rolls a grade (Fable review R2, 2026-12-15 G8)", () => {
+    const [mt, t] = Object.entries(data.moduleTypes).find(([, x]) => x.engineers.FSD_LongRange)!;
+    const eng = Object.entries(t.engineers.FSD_LongRange!).find(([, g]) => g === 5)![0];
+    // Rank 5 rolls G3 in 3: a third a roll. His journals write two thirds as 0.6657, 0.666 and 0.66.
+    const r = withEngineer(eng, 5);
+    const left = (q: number) => blueprintRolls(data, r, mt, "FSD_LongRange", 3, 3, q).rolls[0]!.rolls;
+    expect(left(0.66)).toBe(1);
+    expect(left(0.666)).toBe(1);
+    expect(left(0.6657)).toBe(1);
+    // A third done: two left; a true 0.65 (1.05 rolls) still two.
+    expect(left(0.33)).toBe(2);
+    expect(left(0.3329)).toBe(2);
+    expect(left(0.65)).toBe(2);
   });
 
   it("files every Manticore Oppressor grade under the journal's name (Fable review K7)", () => {
@@ -302,13 +354,24 @@ describe("rolls per grade since Update 18.08", () => {
 });
 
 describe("the live hold and locker files", () => {
+  const me = { fid: "F1", name: "A" };
+  const other = { fid: "F2", name: "B" };
+  type Ref = typeof me;
+  /** `last`: the journals' commanders, the one who played last first. */
+  const c = (active: Ref | null, game: Ref | null, last: Ref[] = []) => ({ getCommanders: () => ({ active, game, list: last.map((x) => ({ ...x, files: 1 })), canSwitch: true }) });
+
   it("are not read while the game plays another commander (review 2026-12-13)", () => {
-    const me = { fid: "F1", name: "A" };
-    const other = { fid: "F2", name: "B" };
-    const c = (active: typeof me | null, game: typeof me | null) => ({ getCommanders: () => ({ active, game, list: [], canSwitch: true }) });
-    expect(gameIsAnotherCommander(c(me, other))).toBe(true);
-    expect(gameIsAnotherCommander(c(me, me))).toBe(false);
-    expect(gameIsAnotherCommander(c(me, null))).toBe(false);
-    expect(gameIsAnotherCommander({})).toBe(false);
+    expect(liveFilesAreAnotherCommanders(c(me, other, [other, me]))).toBe(true);
+    expect(liveFilesAreAnotherCommanders(c(me, me, [me, other]))).toBe(false);
+    expect(liveFilesAreAnotherCommanders({})).toBe(false);
+    expect(liveFilesAreAnotherCommanders(c(null, other, [other]))).toBe(false);
+  });
+
+  it("are not read once the game is closed when another commander played last (Fable review 2026-12-15 G5)", () => {
+    // Closed (or at the main menu): the files are still those of whoever played last.
+    expect(liveFilesAreAnotherCommanders(c(me, null, [other, me]))).toBe(true);
+    expect(liveFilesAreAnotherCommanders(c(me, null, [me, other]))).toBe(false);
+    // No journal names anyone: nothing says they are someone else's.
+    expect(liveFilesAreAnotherCommanders(c(me, null))).toBe(false);
   });
 });

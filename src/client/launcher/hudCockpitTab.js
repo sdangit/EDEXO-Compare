@@ -1,0 +1,618 @@
+// @ts-check
+/*
+  The Overlay dialog's two tabs (owner, 2026-12-14: "2 separate tabs under the 'overlay' button. one for Electron and
+  one for d3d11") and the d3d11 one's controls: the cockpit HUD drawn by edexo_hud.dll in the game
+  (electron/hudCockpit.cjs; spec-hud-float-14122026 §13). Its settings live in the DLL's own settings file;
+  Electron reads and writes it (getCockpitHud / setCockpitHud), the DLL takes every change within a second.
+
+  HUD slots (owner, 2026-12-15, §13.11): several cockpit HUDs, each with its own sections and spot. The slot picked at
+  the top is the one every control moves; while the dialog shows this tab, the game draws a green dotted outline round
+  it (`edit` in the file), gone when the dialog closes or the tab changes.
+*/
+import { addPad, arrowButton } from "./hudCockpitPad.js";
+import { drawCardList, wholeOrder } from "./cardList.js";
+import { activeSections, hudPaths, sectionsLine, shownSections } from "./hudOverlays.js";
+
+const LS_TAB = "edexoOverlayTab";
+/** The owner's spot (2026-12-14): top right, through the right one of the two big upright panels. */
+const DEFAULT_POSITION = { x: 1.25, y: -0.45, width: 0.29, height: 0.79, turn: 0 };
+/** A slider's change is sent once it rests this long (dragging sends a few, not one per pixel). */
+const SEND_MS = 120;
+/** What an arrow or a joystick moves goes out this often while it is held; the DLL follows as fast (overlay.cpp). */
+const STEP_MS = 50;
+
+/** @type {Map<string, number>} */
+const caughtCounts = new Map();
+/** @param {string} where @param {unknown} e */
+function caught(where, e) {
+  const n = (caughtCounts.get(where) || 0) + 1;
+  caughtCounts.set(where, n);
+  if (n === 1 || /^10+$/.test(String(n)))
+    console.warn("Cockpit HUD: caught " + where + " (" + n + "×): " + (e instanceof Error ? e.message : String(e)));
+}
+
+/** @param {string} id */
+const el = (id) => document.getElementById(id);
+
+/** @typedef {CockpitHudSlot} CockpitSlot  one HUD slot (preload-bridge.d.ts) */
+/** @typedef {CockpitHudSettings} CockpitSettings */
+
+/** @type {CockpitSettings | null} */
+let current = null;
+/** The slot the controls move (1-based). */
+let picked = 1;
+
+// ---- the tabs ---------------------------------------------------------------------------------------------------------
+/** @param {"electron" | "d3d11"} which */
+function showTab(which) {
+  const tabs = /** @type {[string, string, "electron" | "d3d11"][]} */ ([
+    ["ovTabElectron", "ovPaneElectron", "electron"],
+    ["ovTabD3d", "ovPaneD3d", "d3d11"],
+  ]);
+  for (const [tabId, paneId, name] of tabs) {
+    const tab = el(tabId);
+    const pane = el(paneId);
+    const on = name === which;
+    if (tab) {
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+      tab.setAttribute("aria-pressed", on ? "true" : "false");
+      tab.tabIndex = on ? 0 : -1;
+    }
+    if (pane) pane.hidden = !on;
+    // the shared settings (look, content, sound…) go with the open tab: one set of controls for both HUDs
+    const shared = el("ovSharedSettings");
+    if (on && pane && shared && shared.parentElement !== pane) pane.appendChild(shared);
+  }
+  try {
+    localStorage.setItem(LS_TAB, which);
+  } catch (e) {
+    caught("save " + LS_TAB, e);
+  }
+  if (which === "d3d11") void load();
+  else syncOutline();
+}
+
+// ---- the d3d11 tab ----------------------------------------------------------------------------------------------------
+/** @returns {any} */
+function bridge() {
+  const ee = /** @type {any} */ (window).edexoElectron;
+  return ee && typeof ee.getCockpitHud === "function" && typeof ee.setCockpitHud === "function" ? ee : null;
+}
+
+/** The sliders and the joysticks' number fields: id, the slot's setting, how a slider's value reads. */
+const SLIDERS = /** @type {[string, "x" | "y" | "width" | "height" | "depth" | "tilt" | "slant" | "pitch" | "yaw" | "roll" | "brightness" | "opacity" | "shadow", (v: number) => string][]} */ ([
+  ["ckX", "x", (v) => v.toFixed(2)],
+  ["ckY", "y", (v) => v.toFixed(2)],
+  ["ckWidth", "width", (v) => v.toFixed(2)],
+  ["ckHeight", "height", (v) => v.toFixed(2)],
+  ["ckDepth", "depth", (v) => (v > 0 ? "+" : "") + v.toFixed(2)],
+  ["ckTilt", "tilt", (v) => Math.round(v) + "°"],
+  ["ckSlant", "slant", (v) => Math.round(v) + "°"],
+  ["ckPitch", "pitch", (v) => Math.round(v) + "°"],
+  ["ckYaw", "yaw", (v) => Math.round(v) + "°"],
+  ["ckRoll", "roll", (v) => Math.round(v) + "°"],
+  ["ckBrightness", "brightness", (v) => Math.round(v * 100) + " %"],
+  ["ckOpacity", "opacity", (v) => Math.round(v * 100) + " %"],
+  ["ckShadow", "shadow", (v) => (v > 0 ? Math.round(v * 100) + " %" : "off")],
+]);
+
+/** @param {string} msg */
+function showError(msg) {
+  const box = el("ckError");
+  if (!box) return;
+  box.textContent = msg;
+  box.hidden = !msg;
+}
+
+/** Whether the dialog shows the d3d11 tab now (the outline's condition). */
+function d3dShown() {
+  const modal = el("overlayPickModal");
+  const pane = el("ovPaneD3d");
+  return !!modal && modal.classList.contains("on") && !!pane && !pane.hidden;
+}
+
+/** The green dotted outline: on the picked slot while the dialog shows this tab with slots on, else none. */
+function syncOutline() {
+  if (!current || !bridge()) return;
+  const want = current.slotMode && d3dShown() ? Math.min(picked, current.slots.length) : 0;
+  if (want !== current.edit) void send({ edit: want });
+}
+
+/*
+  A slot's settings hold the cards it shows, in their order. The list has every card, so where the others stand is kept
+  here, by slot; a slot never touched has its shown ones on top.
+*/
+const LS_CARDS = "edexoCockpitCards";
+/** @returns {string[][]} */
+function savedCards() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LS_CARDS) || "[]");
+    return Array.isArray(v) ? v.map((o) => (Array.isArray(o) ? o.filter((k) => typeof k === "string") : [])) : [];
+  } catch (e) {
+    caught("read " + LS_CARDS, e);
+    return [];
+  }
+}
+/** @param {string[][]} v */
+function saveCards(v) {
+  try {
+    localStorage.setItem(LS_CARDS, JSON.stringify(v));
+  } catch (e) {
+    caught("save " + LS_CARDS, e);
+  }
+}
+
+/** By slot: the cards picked and not answered yet, so an answer to an earlier pick does not undo a later one. @type {Map<number, string[]>} */
+const cardsAsked = new Map();
+
+/** The picked slot's cards: every one in one list, ticked when the slot shows it. @param {CockpitSlot} slot */
+function drawCards(slot) {
+  const list = el("ckSections");
+  if (!list) return;
+  const k = picked;
+  const shown = cardsAsked.get(k) ?? slot.sections;
+  const keys = wholeOrder(savedCards()[k - 1] || [], shown);
+  /** @param {string[]} order @param {string[]} next */
+  const set = async (order, next) => {
+    const saved = savedCards();
+    while (saved.length < k) saved.push([]);
+    saved[k - 1] = order;
+    saveCards(saved);
+    if (next.join() === shown.join()) return drawCards(slot);
+    cardsAsked.set(k, next);
+    drawCards(slot);
+    await send({ slot: k, sections: next });
+    if (cardsAsked.get(k) !== next) return; // picked again since: its own answer is still to come
+    cardsAsked.delete(k);
+    if (current) render(current);
+  };
+  drawCardList(list, {
+    keys,
+    shown,
+    keepOne: true,
+    toggle: (key, on) => void set(keys, keys.filter((c) => (c === key ? on : shown.includes(c)))),
+    move: (from, to) => {
+      const order = keys.slice();
+      order.splice(to, 0, ...order.splice(from, 1));
+      void set(order, order.filter((c) => shown.includes(c)));
+    },
+  });
+}
+
+/** The slot buttons: one per slot, the picked one lit. @param {CockpitSettings} s */
+function renderSlotBar(s) {
+  const row = el("ckSlotRow");
+  const bar = el("ckSlotBar");
+  const hint = el("ckSlotHint");
+  if (row) row.hidden = !s.slotMode;
+  if (hint) hint.hidden = !s.slotMode;
+  if (!bar) return;
+  while (bar.childElementCount > s.slots.length) bar.lastElementChild?.remove();
+  for (let i = 0; i < s.slots.length; ++i) {
+    const k = i + 1;
+    let b = /** @type {HTMLButtonElement | undefined} */ (bar.children[i]);
+    if (!b) {
+      b = document.createElement("button");
+      b.type = "button";
+      b.className = "hud-vis-btn";
+      b.setAttribute("role", "tab");
+      b.addEventListener("click", function () {
+        picked = k;
+        if (current) render(current);
+        syncOutline();
+      });
+      bar.appendChild(b);
+    }
+    const slot = /** @type {CockpitSlot} */ (s.slots[i]);
+    b.textContent = "Slot " + k;
+    b.title = slot.sections.length ? sectionsLine(slot.sections) : k === 1 ? "Same as the HUD over the game" : "Nothing to show yet";
+    b.setAttribute("aria-pressed", k === picked ? "true" : "false");
+    b.setAttribute("aria-selected", k === picked ? "true" : "false");
+  }
+  const add = /** @type {HTMLButtonElement | null} */ (el("ckSlotAdd"));
+  if (add) add.disabled = s.slots.length >= 8;
+  const remove = /** @type {HTMLButtonElement | null} */ (el("ckSlotRemove"));
+  if (remove) remove.disabled = picked < 2;
+}
+
+/** @param {CockpitSettings} s */
+function render(s) {
+  current = s;
+  if (!s.slotMode) picked = 1;
+  if (picked > s.slots.length) picked = s.slots.length;
+  const slot = /** @type {CockpitSlot} */ (s.slots[picked - 1]);
+  const on = /** @type {HTMLInputElement | null} */ (el("ckOn"));
+  if (on) on.checked = s.enabled;
+  const setup = el("ckSetup");
+  if (setup) setup.hidden = !s.enabled;
+  const giants = /** @type {HTMLInputElement | null} */ (el("ckGiants"));
+  if (giants) giants.checked = s.giants === true;
+  const mode = /** @type {HTMLInputElement | null} */ (el("ckSlotMode"));
+  if (mode) mode.checked = s.slotMode;
+  const hide = /** @type {HTMLInputElement | null} */ (el("ckHideFocus"));
+  if (hide) hide.checked = s.hideFocus !== false;
+  renderSlotBar(s);
+  // slot 1 may follow the windows; another slot always has its own pick
+  const follow = /** @type {HTMLInputElement | null} */ (el("ckFollow"));
+  if (follow) {
+    follow.checked = picked === 1 && slot.sections.length === 0;
+    const row = /** @type {HTMLElement | null} */ (follow.closest(".hud-set-row"));
+    if (row) row.hidden = picked !== 1;
+  }
+  const following = picked === 1 && slot.sections.length === 0;
+  const title = el("ckSectionsTitle");
+  if (title) title.textContent = s.slotMode ? "Shown in slot " + picked : "Shown in the cockpit";
+  // following the windows, the list is theirs: nothing to pick here
+  const grid = el("ckSections");
+  if (grid) grid.hidden = following;
+  if (!following) drawCards(slot);
+  for (const [id, key, fmt] of SLIDERS) {
+    const input = /** @type {HTMLInputElement | null} */ (el(id));
+    const out = el(id + "Out");
+    // an older main process has no depth / pitch / yaw / roll
+    const v = waiting.get(picked + key) ?? slot[key] ?? 0;
+    if (input && document.activeElement !== input) {
+      if (input.type === "number") putNumber(input, v);
+      else input.value = String(v);
+    }
+    if (out) out.textContent = fmt(v);
+  }
+  // the angle: swing, slant or 3D rotate, the picked one's sliders shown; a hint when swing / slant lack the Elite Style
+  const tiltMode = /** @type {HTMLSelectElement | null} */ (el("ckTiltMode"));
+  const angle = slot.tiltMode === "slant" || slot.tiltMode === "rotate" ? slot.tiltMode : "turn";
+  if (tiltMode) tiltMode.value = angle;
+  for (const [id, on] of /** @type {[string, boolean][]} */ ([
+    ["ckTiltRow", angle === "turn"],
+    ["ckSlantRow", angle === "slant"],
+    ["ckPitchRow", angle === "rotate"],
+    ["ckYawRow", angle === "rotate"],
+    ["ckRollRow", angle === "rotate"],
+  ])) {
+    const row = el(id);
+    if (row) row.hidden = !on;
+  }
+  shownMode = angle;
+  anglePad?.sideways(angle !== "rotate");
+  showAngleHint();
+  const colour = /** @type {HTMLSelectElement | null} */ (el("ckColour"));
+  if (colour) colour.value = s.colour;
+  const place = /** @type {HTMLSelectElement | null} */ (el("ckPlace"));
+  if (place) {
+    place.value = s.slotMode ? "panel" : s.place;
+    place.disabled = s.slotMode; // slots are panels of their own
+  }
+  const behind = /** @type {HTMLInputElement | null} */ (el("ckBehind"));
+  if (behind) {
+    behind.checked = slot.behind === true;
+    behind.disabled = !s.slotMode && s.place === "texture"; // drawn into a game panel's picture: part of that panel
+  }
+  const surface = /** @type {HTMLSelectElement | null} */ (el("ckSurface"));
+  if (surface) surface.value = slot.surface;
+  const file = el("ckFile");
+  if (file)
+    file.textContent = s.file ? "Settings file: " + s.file + (s.fileFound ? "" : " (made on the first change)") : "";
+}
+
+/** The shown slot's angle: 3D rotate needs no Elite Style (the DLL turns the picture). */
+let shownMode = "turn";
+
+/** The swing / slant need the Elite Style: said when the d3d11 Look has another (hudCockpitLook.js). */
+function showAngleHint() {
+  const hint = el("ckAngleHint");
+  if (!hint) return;
+  if (shownMode === "rotate") {
+    hint.hidden = true;
+    return;
+  }
+  let type = "original";
+  try {
+    const v = JSON.parse(localStorage.getItem("edexoCockpitLook") || "null");
+    if (v && typeof v.hudType === "string") type = v.hudType;
+  } catch (e) {
+    caught("read edexoCockpitLook", e);
+  }
+  hint.hidden = type === "elite";
+}
+
+/** The settings read again and shown. */
+export async function load() {
+  const ee = bridge();
+  const noApp = el("ckNoApp");
+  const pane = el("ovPaneD3d");
+  if (noApp) noApp.hidden = !!ee;
+  if (pane)
+    pane
+      .querySelectorAll(
+        "#ckOn, #ckSlotMode, #ckFollow, #ckSlotAdd, #ckSlotRemove, #ckPosReset, .ck-arrow, .ck-pad-arrow, .ck-knob, input[id^=ck], select[id^=ck]",
+      )
+      .forEach((c) => (/** @type {HTMLInputElement} */ (c).disabled = !ee));
+  if (!ee) return;
+  try {
+    const s = await ee.getCockpitHud();
+    if (s && !s.unavailable && Array.isArray(s.slots)) {
+      showError("");
+      render(s);
+      syncOutline();
+    }
+  } catch (e) {
+    caught("read the cockpit settings", e);
+    showError("Could not read the cockpit HUD's settings.");
+  }
+}
+
+/** @param {Record<string, unknown>} patch */
+async function send(patch) {
+  const ee = bridge();
+  if (!ee) return;
+  try {
+    const r = await ee.setCockpitHud(patch);
+    if (r && r.ok && r.settings) {
+      showError("");
+      render({ ...r.settings, file: current ? current.file : null, fileFound: true });
+    } else if (r && r.error) {
+      showError("Not saved: " + r.error);
+    }
+  } catch (e) {
+    caught("save the cockpit settings", e);
+    showError("Could not save the cockpit HUD's settings.");
+  }
+}
+
+/** By slot: when its changes go out, when the last one did, and whether it is still being answered. @type {Record<number, { timer?: ReturnType<typeof setTimeout>, at?: number, busy?: boolean }>} */
+const sending = {};
+/** By slot: what moved and is not sent yet. @type {Map<number, Record<string, number>>} */
+const unsent = new Map();
+/**
+ * By slot and slider: the value it was moved to, until the main process has answered it. An answer to an earlier step
+ * must not put the slider back, or the next step would start from there.
+ * @type {Map<string, number>}
+ */
+const waiting = new Map();
+
+/** How long the next step of a held arrow or joystick waits: one goes out each STEP_MS. @param {number} slot */
+const nextStep = (slot) => Math.max(0, (sending[slot]?.at ?? 0) + STEP_MS - Date.now());
+
+/** @param {number} slot @param {number} ms */
+function sendSoon(slot, ms) {
+  const s = (sending[slot] ??= {});
+  clearTimeout(s.timer);
+  s.timer = setTimeout(async function () {
+    s.timer = undefined;
+    const patch = unsent.get(slot);
+    if (!patch || s.busy) return;
+    unsent.delete(slot);
+    s.busy = true;
+    s.at = Date.now();
+    await send({ slot, ...patch });
+    s.busy = false;
+    const later = unsent.get(slot) || {}; // moved again meanwhile
+    for (const key of Object.keys(patch)) if (!(key in later)) waiting.delete(slot + key);
+    if (unsent.has(slot)) {
+      if (!s.timer) sendSoon(slot, nextStep(slot));
+    } else if (current) render(current);
+  }, ms);
+}
+
+/**
+ * One of the picked slot's values moved: shown at once and sent soon, together with whatever else moved.
+ * @param {(typeof SLIDERS)[number]} row
+ * @param {HTMLInputElement} input
+ * @param {boolean} [steps]  by an arrow or a joystick: what waits already goes out in time with the newest value, so the
+ *   HUD moves along while it is held
+ */
+function moved([id, key, fmt], input, steps = false) {
+  const v = parseFloat(input.value);
+  if (!Number.isFinite(v)) return;
+  const out = el(id + "Out");
+  if (out) out.textContent = fmt(v);
+  const slot = picked;
+  waiting.set(slot + key, v);
+  unsent.set(slot, { ...unsent.get(slot), [key]: v });
+  if (!steps) sendSoon(slot, SEND_MS);
+  else if (!sending[slot]?.timer && !sending[slot]?.busy) sendSoon(slot, nextStep(slot));
+}
+
+/** Moves a value by whole steps of its own, not past its ends. @param {(typeof SLIDERS)[number]} row @param {HTMLInputElement} input @param {number} n */
+function nudge(row, input, n) {
+  const was = input.value;
+  if (n < 0) input.stepDown(-n);
+  else if (n > 0) input.stepUp(n);
+  if (input.type === "number") putNumber(input, parseFloat(input.value));
+  if (input.value !== was) moved(row, input, true);
+}
+
+/** A number field reads "1.20", not "1.2": its digits stand still while it runs. @param {HTMLInputElement} input @param {number} v */
+function putNumber(input, v) {
+  input.value = v.toFixed(input.step === "1" ? 0 : 2);
+}
+
+/**
+ * An arrow at each end of a position slider: one step of the slider (0.01, or a degree), and on while it is held down.
+ * @param {(typeof SLIDERS)[number]} row
+ * @param {HTMLInputElement} input
+ */
+function addArrows(row, input) {
+  const name = (input.labels?.[0]?.firstChild?.textContent || "").trim();
+  const box = document.createElement("span");
+  box.className = "ck-slider";
+  input.replaceWith(box);
+  const arrow = (/** @type {-1 | 1} */ way) => {
+    const title = (way < 0 ? "−" : "+") + input.step + (input.step === "1" ? "°" : "");
+    return arrowButton(way < 0 ? "ck-arrow" : "ck-arrow ck-arrow--more", title, name + ": " + title, () => nudge(row, input, way));
+  };
+  box.append(arrow(-1), input, arrow(1));
+}
+
+/** The angle's joystick: left and right only for the swing and the slant. @type {ReturnType<typeof addPad> | null} */
+let anglePad = null;
+
+/** The two joysticks: the position, and the angle (whichever kind is picked). */
+function addPads() {
+  const at = (/** @type {string} */ id, /** @type {number} */ n) => {
+    const row = SLIDERS.find((r) => r[0] === id);
+    const input = /** @type {HTMLInputElement | null} */ (el(id));
+    if (row && input) nudge(row, input, n);
+  };
+  const place = el("ckPadPlace");
+  if (place)
+    addPad(place, {
+      name: "Position",
+      step: "0.01",
+      most: 120, // the big panel's width in under a second
+      push(right, down) {
+        at("ckX", right);
+        at("ckY", down);
+      },
+    });
+  const angle = el("ckPadAngle");
+  if (angle)
+    anglePad = addPad(angle, {
+      name: "Angle",
+      step: "1°",
+      most: 60,
+      // the edge the stick is pushed to goes away from you, in every kind
+      push(right, down) {
+        at(shownMode === "rotate" ? "ckYaw" : shownMode === "slant" ? "ckSlant" : "ckTilt", right);
+        if (shownMode === "rotate") at("ckPitch", down);
+      },
+    });
+}
+
+export function start() {
+  const tabE = el("ovTabElectron");
+  const tabD = el("ovTabD3d");
+  if (!tabE || !tabD) return;
+  for (const row of SLIDERS) {
+    const input = /** @type {HTMLInputElement | null} */ (el(row[0]));
+    if (!input) continue;
+    if (input.type === "number") {
+      // typed: taken when it is done, within its ends
+      input.addEventListener("change", function () {
+        const v = parseFloat(input.value);
+        if (!Number.isFinite(v)) return void (current && render(current));
+        putNumber(input, Math.min(Number(input.max), Math.max(Number(input.min), v)));
+        moved(row, input);
+      });
+      continue;
+    }
+    input.addEventListener("input", () => moved(row, input));
+    if (input.closest('[data-group="cockpit-position"]')) addArrows(row, input);
+  }
+  addPads();
+  tabE.addEventListener("click", () => showTab("electron"));
+  tabD.addEventListener("click", () => showTab("d3d11"));
+  // arrow keys move between the two tabs (a tab list's keys)
+  for (const t of [tabE, tabD])
+    t.addEventListener("keydown", function (ev) {
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      ev.preventDefault();
+      const to = t === tabE ? tabD : tabE;
+      to.focus();
+      to.click();
+    });
+  let saved = "electron";
+  try {
+    saved = localStorage.getItem(LS_TAB) === "d3d11" ? "d3d11" : "electron";
+  } catch (e) {
+    caught("read " + LS_TAB, e);
+  }
+  showTab(/** @type {"electron" | "d3d11"} */ (saved));
+  const btn = el("btnOverlayMenu");
+  if (btn)
+    btn.addEventListener("click", () => {
+      const pane = el("ovPaneD3d");
+      if (pane && !pane.hidden) void load();
+    });
+  // the dialog opening or closing: the outline follows (hudOverlays.js opens and closes it with the `on` class)
+  const modal = el("overlayPickModal");
+  if (modal && typeof MutationObserver === "function")
+    new MutationObserver(() => syncOutline()).observe(modal, { attributes: true, attributeFilter: ["class"] });
+  // the card order changed (hudSettings.js draws the list again): the cockpit pages follow at once, not on their
+  // next look at the file
+  const orderList = el("hudCardList");
+  if (orderList && typeof MutationObserver === "function") {
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let orderTimer;
+    new MutationObserver(() => {
+      clearTimeout(orderTimer);
+      orderTimer = setTimeout(() => {
+        if (current && current.enabled) void send({});
+      }, 300);
+    }).observe(orderList, { childList: true });
+  }
+
+  const on = /** @type {HTMLInputElement | null} */ (el("ckOn"));
+  if (on) on.addEventListener("change", () => void send({ enabled: on.checked }));
+  const giants = /** @type {HTMLInputElement | null} */ (el("ckGiants"));
+  if (giants) giants.addEventListener("change", () => void send({ giants: giants.checked }));
+  const mode = /** @type {HTMLInputElement | null} */ (el("ckSlotMode"));
+  if (mode)
+    mode.addEventListener("change", function () {
+      if (!mode.checked) picked = 1;
+      void send({ slotMode: mode.checked, edit: mode.checked && d3dShown() ? picked : 0 });
+    });
+  const add = el("ckSlotAdd");
+  if (add)
+    add.addEventListener("click", async function () {
+      // a new slot starts with a section slot 1 does not show (the windows' when slot 1 follows them)
+      /** @type {string[]} */
+      let taken = [];
+      try {
+        taken = activeSections(await hudPaths());
+      } catch (e) {
+        caught("read the open HUD windows", e);
+      }
+      const before = current ? current.slots.length : 1;
+      await send({ addSlot: true, taken });
+      if (current && current.slots.length > before) {
+        picked = current.slots.length;
+        render(current);
+        syncOutline();
+      }
+    });
+  const remove = el("ckSlotRemove");
+  if (remove)
+    remove.addEventListener("click", async function () {
+      if (picked < 2) return;
+      const gone = picked;
+      picked = gone - 1;
+      cardsAsked.clear();
+      saveCards(savedCards().filter((_, i) => i !== gone - 1)); // the slots after it move up one
+      await send({ removeSlot: gone });
+      syncOutline();
+    });
+  const follow = /** @type {HTMLInputElement | null} */ (el("ckFollow"));
+  if (follow)
+    follow.addEventListener("change", async function () {
+      if (follow.checked) return void send({ slot: 1, sections: [] });
+      // its own pick, starting from what the windows show now (or the scan, the jump and the tracker)
+      /** @type {string[]} */
+      let first = [];
+      try {
+        first = await shownSections();
+      } catch (e) {
+        caught("read the open HUD windows", e);
+      }
+      void send({ slot: 1, sections: first.length ? first : ["fss", "jump", "distance"] });
+    });
+  const tiltMode = /** @type {HTMLSelectElement | null} */ (el("ckTiltMode"));
+  if (tiltMode) tiltMode.addEventListener("change", () => void send({ slot: picked, tiltMode: tiltMode.value }));
+  window.addEventListener("edexo:cockpit-look", showAngleHint);
+  const colour = /** @type {HTMLSelectElement | null} */ (el("ckColour"));
+  if (colour) colour.addEventListener("change", () => void send({ colour: colour.value }));
+  const place = /** @type {HTMLSelectElement | null} */ (el("ckPlace"));
+  if (place) place.addEventListener("change", () => void send({ place: place.value }));
+  const hide = /** @type {HTMLInputElement | null} */ (el("ckHideFocus"));
+  if (hide) hide.addEventListener("change", () => void send({ hideFocus: hide.checked }));
+  const behind = /** @type {HTMLInputElement | null} */ (el("ckBehind"));
+  if (behind) behind.addEventListener("change", () => void send({ slot: picked, behind: behind.checked }));
+  const surface = /** @type {HTMLSelectElement | null} */ (el("ckSurface"));
+  if (surface) surface.addEventListener("change", () => void send({ slot: picked, surface: surface.value }));
+  const reset = el("ckPosReset");
+  if (reset)
+    reset.addEventListener("click", function () {
+      // slot 1 back to the top right; another slot to its place in a row leftward from there
+      const k = picked;
+      void send({ slot: k, ...DEFAULT_POSITION, x: Math.round((DEFAULT_POSITION.x - (k - 1) * 0.34) * 100) / 100 });
+    });
+}

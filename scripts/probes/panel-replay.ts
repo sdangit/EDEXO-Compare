@@ -11,7 +11,7 @@
  * skipped here makes the answer a different question, which is how the first tela probe reported
  * 99.4 %.
  *
- *   npx tsx scripts/probes/panel-replay.ts [--n 25] [--species "Bacterium tela"]
+ *   node scripts/in-electron.mjs scripts/probes/panel-replay.ts [--n 25] [--species "Bacterium tela"]
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,7 +63,6 @@ for (const b of recent) {
   const host = ctx ? journalHostObservationFromSpeciesContext(ctx) : null;
 
   const matches = matchDatabaseToScan(db, b.scan!, ownGenusEvidence(b), null, {
-    includeBacterium: true,
     matchContext: ctx,
     biologicalSignals: b.biologicalSignals,
   }).matches.filter((m) => !m.unlikely);

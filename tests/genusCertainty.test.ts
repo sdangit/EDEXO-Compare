@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BodyExoState, SpeciesMatch } from "../src/shared/types.js";
-import { genusCertaintyForBodyForTests } from "../src/server/snapshot.js";
+import { genusCertaintyForBody } from "../src/server/bodyDecorations.js";
 
 function match(genusDir: string, genus: string, unsupported = false): SpeciesMatch {
   return {
@@ -31,7 +31,7 @@ function body(signals: number | null): BodyExoState {
  */
 describe("genusCertaintyForBody", () => {
   it("declares certainty when candidate genera equal the signal count", () => {
-    const c = genusCertaintyForBodyForTests(body(2), [
+    const c = genusCertaintyForBody(body(2), [
       match("bacterium", "Bacterium"),
       match("stratum", "Stratum"),
     ]);
@@ -44,7 +44,7 @@ describe("genusCertaintyForBody", () => {
   });
 
   it("counts genera, not species — three Bacterium species are still one genus", () => {
-    const c = genusCertaintyForBodyForTests(body(1), [
+    const c = genusCertaintyForBody(body(1), [
       match("bacterium", "Bacterium"),
       match("bacterium", "Bacterium"),
       match("bacterium", "Bacterium"),
@@ -54,7 +54,7 @@ describe("genusCertaintyForBody", () => {
   });
 
   it("reports ambiguity when there are more candidate genera than signals", () => {
-    const c = genusCertaintyForBodyForTests(body(1), [
+    const c = genusCertaintyForBody(body(1), [
       match("bacterium", "Bacterium"),
       match("stratum", "Stratum"),
       match("tussock", "Tussock"),
@@ -65,7 +65,7 @@ describe("genusCertaintyForBody", () => {
 
   it("flags a data defect when there are fewer candidate genera than signals", () => {
     // Impossible in game: the signals are there, so a gate is excluding a genus that really grows here.
-    const c = genusCertaintyForBodyForTests(body(3), [match("bacterium", "Bacterium")]);
+    const c = genusCertaintyForBody(body(3), [match("bacterium", "Bacterium")]);
     expect(c?.status).toBe("underCovered");
     expect(c!.signalCount - c!.candidateGenera).toBe(2);
   });
@@ -73,7 +73,7 @@ describe("genusCertaintyForBody", () => {
   it("excludes not-predicted species, so they cannot manufacture certainty", () => {
     // Electricae radialem needs a nebula we cannot check. Letting it satisfy the signal count would
     // claim a certainty nobody earned.
-    const c = genusCertaintyForBodyForTests(body(2), [
+    const c = genusCertaintyForBody(body(2), [
       match("bacterium", "Bacterium"),
       match("electricae", "Electricae", true),
     ]);
@@ -84,7 +84,7 @@ describe("genusCertaintyForBody", () => {
   it("does not let the unlikely tier manufacture certainty", () => {
     // Two signals, one shown candidate and one demoted. The commander is looking at one genus, so
     // the honest verdict is that a genus is missing — not that both are confirmed.
-    const c = genusCertaintyForBodyForTests(body(2), [
+    const c = genusCertaintyForBody(body(2), [
       match("bacterium", "Bacterium"),
       demoted("stratum", "Stratum"),
     ]);
@@ -94,22 +94,22 @@ describe("genusCertaintyForBody", () => {
   });
 
   it("returns null when every candidate is demoted", () => {
-    expect(genusCertaintyForBodyForTests(body(1), [demoted("bacterium", "Bacterium")])).toBeNull();
+    expect(genusCertaintyForBody(body(1), [demoted("bacterium", "Bacterium")])).toBeNull();
   });
 
   it("returns null when the body has no signal count or no candidates", () => {
-    expect(genusCertaintyForBodyForTests(body(null), [match("bacterium", "Bacterium")])).toBeNull();
-    expect(genusCertaintyForBodyForTests(body(0), [match("bacterium", "Bacterium")])).toBeNull();
-    expect(genusCertaintyForBodyForTests(body(2), [])).toBeNull();
+    expect(genusCertaintyForBody(body(null), [match("bacterium", "Bacterium")])).toBeNull();
+    expect(genusCertaintyForBody(body(0), [match("bacterium", "Bacterium")])).toBeNull();
+    expect(genusCertaintyForBody(body(2), [])).toBeNull();
   });
 
   /*
-    Tegnae HT-Z d13-1 1 a (2026-09-25): one signal, nothing passing the gates, Anemone put back to
+    Bleetheau HT-Z d13-1 1 a (2026-09-25): one signal, nothing passing the gates, Anemone put back to
     fill the count — and the line read "confirmed from the signal count alone". It was Bark Mounds.
   */
   it("calls a count met only by put-back rows a best guess, not certain", () => {
     const restored = { ...match("anemone", "Anemone"), restoredForSignalCount: true } as SpeciesMatch;
-    expect(genusCertaintyForBodyForTests(body(1), [restored])).toEqual({
+    expect(genusCertaintyForBody(body(1), [restored])).toEqual({
       status: "bestGuess",
       signalCount: 1,
       candidateGenera: 1,
@@ -120,7 +120,17 @@ describe("genusCertaintyForBody", () => {
 
   it("stays certain when a put-back genus also has a row that passed on its own", () => {
     const restored = { ...match("anemone", "Anemone"), restoredForSignalCount: true } as SpeciesMatch;
-    const c = genusCertaintyForBodyForTests(body(1), [restored, match("anemone", "Anemone")]);
+    const c = genusCertaintyForBody(body(1), [restored, match("anemone", "Anemone")]);
     expect(c?.status).toBe("certain");
+  });
+
+  /*
+    Bacterium is always among the candidates since 2026-12-23 (the filter works on what is shown, after this): without it
+    four genera for four signals read "certain" and were wrong 66-73 % of the time.
+  */
+  it("counts Bacterium like any other genus", () => {
+    const four = [match("fumerola", "Fumerola"), match("fungoida", "Fungoida"), match("osseus", "Osseus"), match("bacterium", "Bacterium")];
+    expect(genusCertaintyForBody(body(4), four)).toMatchObject({ status: "certain", candidateGenera: 4 });
+    expect(genusCertaintyForBody(body(4), [...four, match("tussock", "Tussock")])).toMatchObject({ status: "ambiguous", candidateGenera: 5 });
   });
 });

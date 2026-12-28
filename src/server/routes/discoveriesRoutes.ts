@@ -13,6 +13,7 @@ import { codexRegionGaps, nearestInRegion } from "../codexVariantCounts.js";
 import type { HttpServerOptions, RouteContext } from "../httpServerTypes.js";
 import { localOnly } from "../lanAuth.js";
 import { markSystemsSold, unsoldSystems } from "../manualSold.js";
+import { visitedMetals } from "../visitedMetals.js";
 
 
 export function registerDiscoveriesRoutes(
@@ -70,6 +71,19 @@ export function registerDiscoveriesRoutes(
     Promise.resolve(get(list))
       .then((one) => res.json({ ...one, systems: [], bodies: [], stars: [], [list]: one[list] }))
       .catch(fail);
+  });
+
+  /** The Systems list's metallicity and helium columns (server/visitedMetals.ts), asked for once the list is there. */
+  app.get("/api/discoveries/metals", (_req, res) => {
+    perfCount("http.discoveriesMetals");
+    const store = opts.getJournalStore?.();
+    if (!store) return void res.status(404).json({ error: "no journal store behind this build" });
+    visitedMetals(store, getProjectRoot())
+      .then((dto) => res.json(dto))
+      .catch((e: unknown) => {
+        console.warn(`ED Exo Compare — the systems' metallicity failed: ${String(e)}`);
+        res.status(500).json({ error: "could not read the metallicity" });
+      });
   });
 
   app.get("/api/backlog-map", (_req, res) => {
@@ -209,13 +223,14 @@ export function registerDiscoveriesRoutes(
     res.type("image/jpeg").send(readFileSync(file));
   });
 
-  app.get("/api/first-discovery-backlog", (_req, res) => {
+  /** The last finished list at once; `?have=<its computedAt>`: a newer one when it is ready, without starting one. */
+  app.get("/api/first-discovery-backlog", (req, res) => {
     perfCount("http.firstDiscoveryBacklog");
     if (!opts.getFirstDiscoveryBacklog) {
       res.status(404).json({ error: "no journal store behind this build" });
       return;
     }
-    Promise.resolve(opts.getFirstDiscoveryBacklog())
+    Promise.resolve(opts.getFirstDiscoveryBacklog(req.query.have ? String(req.query.have) : undefined))
       .then((dto) => res.json(dto))
       .catch((e: unknown) => {
         console.warn(`ED Exo Compare — first-discovery backlog failed: ${String(e)}`);

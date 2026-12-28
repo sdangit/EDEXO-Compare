@@ -11,8 +11,9 @@ import { formatHopLy } from "../../../shared/colonize/systemDistanceLy";
 import { formatPrice, formatTons as t } from "../../../shared/colonize/formatPrice";
 import { siteTotals } from "../../../shared/colonize/siteMaterials";
 import type { DepotSnapshot } from "../../../shared/colonize/types";
-import { tripBuyLineId, tripDeliverLineId } from "../../../shared/colonize/tripPlanProgress";
-import { BTN, BTN_GO, BTN_LINK, Panel, copyText } from "./ui";
+import { collectTripLineIds, tripBuyLineId, tripDeliverLineId } from "../../../shared/colonize/tripPlanProgress";
+import { BTN, BTN_GO, BTN_LINK, Panel } from "./ui";
+import { useCopied } from "../../useCopied";
 import { Done } from "../../ui/glyphs";
 
 type TripProps = {
@@ -25,18 +26,8 @@ type TripProps = {
   readOnly?: boolean;
 };
 
-/** Every line of a trip: its buys, and each site's delivery. */
-function tripLineIds(trip: HaulTrip): string[] {
-  const ids: string[] = [];
-  for (const s of trip.stops) {
-    for (const b of s.buys) ids.push(tripBuyLineId(trip.tripNumber, s.stopIndex, b.commodityId));
-    for (const d of s.deliveries ?? [])
-      for (const mat of d.materials) ids.push(tripDeliverLineId(trip.tripNumber, s.stopIndex, d.depotMarketId, mat.commodityId));
-  }
-  return ids;
-}
 const tripDone = (trip: HaulTrip, completed: Set<string>) => {
-  const ids = tripLineIds(trip);
+  const ids = collectTripLineIds(trip);
   return ids.length > 0 && ids.every((id) => completed.has(id));
 };
 
@@ -60,17 +51,13 @@ function StopChips({ s }: { s: TripStop }) {
 
 /** "Copy <system>" on a stop (15a a: every stop); the first open one is the filled button. */
 function CopyStop({ system, primary }: { system: string; primary: boolean }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, copy] = useCopied(1800);
   return (
     <button
       type="button"
       className={`${primary ? BTN_GO : BTN} cz-btn--sm`}
       title={`Copy “${system}” for the galaxy map`}
-      onClick={() => {
-        void copyText(system);
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1800);
-      }}
+      onClick={() => copy(system)}
     >
       {copied ? "Copied" : `Copy ${system}`}
     </button>
@@ -231,7 +218,7 @@ export function NextTripCard({ trips, completed, onBan, sites = [], readOnly = f
 const CHIPS = 4;
 const FIRST = 8;
 
-export function TripList({ trips, completed }: TripProps) {
+export function TripList({ trips, completed }: Pick<TripProps, "trips" | "completed">) {
   const [all, setAll] = useState(false);
   const next = trips.find((tr) => !tripDone(tr, completed));
   const rest = trips.filter((tr) => tr !== next);

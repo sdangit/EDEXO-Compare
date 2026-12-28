@@ -1,6 +1,6 @@
 /**
  * Boxels that replace their heavy arrival stars, read from the boxels round one (owner, 2026-11-29: "ship the file
- * and my scans override"; server/boxelReplacedMap.ts, docs/boxel-star-placement-23112026.md §3w). The shipped file
+ * and my scans override"; server/boxelReplacedMap.ts, boxel-star-placement-23112026 §3w). The shipped file
  * holds the EDDN year's verdicts; his own boxels' go over them.
  *
  * The boxel fixture is Pyramio BW-C d, where the owner's in-game check (2026-11-29) found the two systems the app
@@ -10,7 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   boxelCentreOf,
   clearOwnReplaced,
@@ -28,6 +28,14 @@ import type { BoxelLookupRecord } from "../src/server/boxelLookup.js";
 import type { Vec3 } from "../src/shared/boxelOrder.js";
 import { boxelFrame } from "../src/shared/stellarPlacement.js";
 import type { ArrivalStarScan } from "../src/shared/stellarClass.js";
+
+// The boxel is in the void cross, whose own rule answers first (heavyStarGap.test.ts has it with this boxel). Off here:
+// what the neighbours alone say of it.
+vi.mock("../src/shared/heavyStarGap.js", async (original) => ({
+  ...(await original<typeof import("../src/shared/heavyStarGap.js")>()),
+  starGapOf: () => null,
+  inInnerGap: () => false,
+}));
 
 const root = path.join(__dirname, "..");
 

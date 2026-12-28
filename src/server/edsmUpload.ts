@@ -1,10 +1,7 @@
 /**
  * Sending the commander's journal to EDSM, the way EDMC and EDDiscovery do.
  *
- * Until now every EDSM feature in this app read and nothing wrote: `edsmSystemHydration.ts` asks for
- * bodies, and the API key it carries authenticates nothing, because the endpoints it touches are
- * public (see the note at the top of `edsmCredentials.ts`). **This is the first thing in the project
- * that sends the commander's own journal anywhere**, which is why every part of it is off until
+ * **This sends the commander's own journal to somebody else**, which is why every part of it is off until
  * asked for, and why what it sends is described in the Options panel in plain words.
  *
  * ## The protocol
@@ -276,8 +273,8 @@ export async function postEdsmJournalBatch(
       accepted: 0,
       rejected: 0,
       error: `EDSM returned HTTP ${res.status}`,
-      // 4xx from the HTTP layer is a bad request from us and will not fix itself.
-      fatal: res.status >= 400 && res.status < 500,
+      // 4xx from the HTTP layer is a bad request from us and will not fix itself; "too many requests" and a timeout will.
+      fatal: res.status >= 400 && res.status < 500 && res.status !== 429 && res.status !== 408,
     };
   }
 

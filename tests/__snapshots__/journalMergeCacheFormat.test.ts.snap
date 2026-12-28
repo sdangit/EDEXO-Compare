@@ -2,12 +2,13 @@
 
 exports[`the format constant > covers every key the store serializes 1`] = `
 {
-  "format": 52,
+  "format": 58,
   "keys": [
     "aboard",
     "achievementDone",
     "archivedDssMappedBodyKeys",
     "bodies",
+    "bodiesPacked",
     "bodyDetailedFootfallState",
     "bodyFootfallFlag",
     "bodyMappedFlag",
@@ -49,9 +50,12 @@ exports[`the format constant > covers every key the store serializes 1`] = `
     "lastFuelAt",
     "lastFuelMainT",
     "lastJumpTarget",
+    "loadoutCargoCapacityT",
     "loadoutFuelMainCapacityT",
     "loadoutFuelReserveCapacityT",
     "loadoutMaxJumpRangeLy",
+    "loadoutShipName",
+    "loadoutShipType",
     "mainStarSourceRankBySystem",
     "mainStarWasDiscoveredBySystem",
     "nspSeen",
@@ -68,8 +72,8 @@ exports[`the format constant > covers every key the store serializes 1`] = `
     "shipFlight",
     "soldBodyKeys",
     "soldExplorationBySystem",
-    "soldExplorationScans",
     "soldOrganicBySystem",
+    "soldScansPacked",
     "surfaceShipMark",
     "systemLife",
     "systemPositions",

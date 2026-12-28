@@ -35,13 +35,13 @@
  *   weight   mean rank   top-1          top-3          B3 gap   complete gap
  *   0        2.956       217 (32.7 %)   459 (69.1 %)   0.0082   0.0114
  *   0.25     2.950       222 (33.4 %)   455 (68.5 %)   0.0061   0.0108
- *   0.4      2.973       224 (33.7 %)   445 (67.0 %)   0.0044   0.0105   <- shipped
+ *   0.4      2.973       224 (33.7 %)   445 (67.0 %)   0.0044   0.0105   <- shipped then; 0.3 now, see below
  *   0.5      2.949       227 (34.2 %)   450 (67.8 %)   0.0061   0.0115
  *   0.75     2.953       231 (34.8 %)   455 (68.5 %)   0.0120   0.0093
  *   1        2.961       230 (34.6 %)   464 (69.9 %)   0.0096   0.0101
  * ```
  *
- * Full weight takes the most top-3 and 0.75 the most top-1, and **0.4 is shipped anyway**, on the
+ * Full weight takes the most top-3 and 0.75 the most top-1, and **0.4 was shipped anyway** (0.3 since: the later measurement below), on the
  * owner's instruction and for a reason the headline columns cannot see: it is the largest weight at
  * which the model still agrees with both of his own landings.
  *
@@ -135,17 +135,11 @@ interface PriorFile {
 
 const cache = new Map<string, PriorFile | null>();
 
-/**
- * Load a prior table. `variant` reads a `build-artifacts/body-type-prior-<variant>.json` instead of
- * the shipped one — the seam the band sets were swept through, and absent from a shipped build.
- */
-export function loadBodyTypePrior(root = getProjectRoot(), variant = ""): PriorFile | null {
-  const key = `${root}::${variant}`;
-  const hit = cache.get(key);
+/** The shipped prior table; null when it is missing or unreadable. */
+export function loadBodyTypePrior(root = getProjectRoot()): PriorFile | null {
+  const hit = cache.get(root);
   if (hit !== undefined) return hit;
-  const file = variant
-    ? path.join(root, "build-artifacts", `body-type-prior-${variant}.json`)
-    : path.join(root, "data", "exomastery", "body-type-prior.json");
+  const file = path.join(root, "data", "exomastery", "body-type-prior.json");
   let loaded: PriorFile | null = null;
   try {
     loaded = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as PriorFile) : null;
@@ -153,7 +147,7 @@ export function loadBodyTypePrior(root = getProjectRoot(), variant = ""): PriorF
     // A truncated or hand-edited table must not stop the app starting; rank without it.
     loaded = null;
   }
-  cache.set(key, loaded);
+  cache.set(root, loaded);
   return loaded;
 }
 
@@ -203,9 +197,8 @@ export function bodyTypeLogPrior(
   speciesId: string,
   root = getProjectRoot(),
   minCell = MIN_CELL,
-  variant = "",
 ): BodyTypePriorHit | null {
-  const table = loadBodyTypePrior(root, variant);
+  const table = loadBodyTypePrior(root);
   if (!table?.levels) return null;
   const keys = bodyTypeKeys(scan, table);
   for (const [level, key] of keys.entries()) {

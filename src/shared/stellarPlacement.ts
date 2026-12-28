@@ -1,7 +1,7 @@
 /**
  * Where the game puts a boxel's systems, worked out from the system address alone, so a system nobody has visited
  * still has a place for the shortest boxel order (owner, 2026-11-24: "Build step A";
- * docs/plan-24112026-star-predictor.md).
+ * plan-24112026-star-predictor).
  *
  * Every system rolls its own dice: the seed is Thomas Wang's 64-to-32-bit hash of its address and the generator is
  * MINSTD (state × 48271 mod 2³¹ − 1). A boxel is a grid of cells; its systems are placed one after the other by
@@ -10,35 +10,43 @@
  * took, is rolled again, five tries at most; three more rolls place it inside the cell on the game's 1/32 ly grid.
  *
  * Where the rules come from: the grid, the window and the same-cell rule were measured on Spansh's 203.6 million
- * system positions (docs/boxel-star-placement-23112026.md). The hash, the generator, which roll does what and the
+ * system positions (boxel-star-placement-23112026). The hash, the generator, which roll does what and the
  * order of the re-rolls were taken, as rules, from the ED-Procgen_ID64-XYZ project
  * (github.com/Intergalactic-Astronomical-Union/ED-Procgen_ID64-XYZ), which worked them out from EDSM and Spansh
  * data. None of its code is here; this file was written from the rules and checked against Spansh.
  *
- * A boxel is of one of two kinds ({@link BoxelKind}; found 2026-11-25, docs/boxel-star-placement-23112026.md §3f).
+ * A boxel is of one of two kinds ({@link BoxelKind}; found 2026-11-25, boxel-star-placement-23112026 §3f).
  * In a normal one a system that rolls "tied" is tied. In a scatter one nothing is tied: every system goes anywhere,
  * with the same rolls, and for mass codes a and b the grid has twice the cells per axis. With the right kind the
- * positions are exact for 99.5 to 100 % of systems, mass codes a to g. What makes a boxel scatter is not known, so
+ * positions are exact for 99.5 to 100 % of systems, mass codes a to h. What makes a boxel scatter is not known, so
  * the kind is read from real positions when there are any ({@link boxelKindFrom}: one is enough for a and b, one
  * that rolled "tied" for the rest). With none, where the boxel is in the galaxy says it for most of space (far
  * from the centre every boxel is normal, close to it every one is scatter), and between it is guessed from how
  * crowded the boxel is ({@link likelyBoxelKind}). A wrong guess puts every system of an a or b boxel, and half of the others', in
- * another cell: right inside the cell, about half the boxel off. Mass code h is left out: it rolls once more
- * before the placement for a reason outside the address. A system whose real position is known also puts the chain
+ * another cell: right inside the cell, about half the boxel off. A system whose real position is known also puts the chain
  * back on track for the ones after it.
+ *
+ * Mass code h goes anywhere like g, one roll earlier. Its two kinds are its boxel's age: a **living** one ("normal"
+ * here), whose old enough stars are still stars, and a **dead** one ("scatter"), whose are black holes and whose
+ * systems spend one roll more before the placement. One real position tells which, and with it the place of every
+ * other system of the boxel (99.98 % of 204,700 exact, docs/perf/1.4.10/wolf-rayet/full_h.py).
  */
 import { MASS_CODE_LETTERS, type MassCode } from "./boxelAdvice.js";
 import type { Vec3 } from "./boxelOrder.js";
 import { id64Boxel } from "./id64.js";
 import { SECTOR_ORIGIN } from "./sectorName.js";
 
-/** Normal: a system that rolls "tied" is tied. Scatter: none is, and a and b boxels have the finer grid. */
+/**
+ * Normal: a system that rolls "tied" is tied. Scatter: none is, and a and b boxels have the finer grid. In mass code h:
+ * a living boxel (normal) or a dead one (scatter).
+ */
 export type BoxelKind = "normal" | "scatter";
 
 /**
  * Share of scatter boxels per mass code, by the boxel's highest listed number (up to and including the first
  * figure of each pair), on Spansh, 100 to 200 boxels per group, 2026-11-25:
- * docs/perf/ggg-study-23112026/forge_kind.py. g goes anywhere by rule, so it has one kind; h is not predicted.
+ * docs/perf/ggg-study-23112026/forge_kind.py. g goes anywhere by rule, so it has one kind; h's goes by its height
+ * ({@link H_LIVING_LAYER_FROM}), not by how crowded it is.
  * Mass code a past 511: 9 boxels only, left out.
  */
 const SCATTER_SHARE: Record<MassCode, readonly (readonly [number, number])[] | null> = {
@@ -52,7 +60,17 @@ const SCATTER_SHARE: Record<MassCode, readonly (readonly [number, number])[] | n
   h: null,
 };
 
-/** Share of exact positions once the boxel's kind is known (measured 99.5 to 100 % in every group, a to g). */
+/**
+ * Mass code h with no position known: the one layer of boxels from 25 ly under the galaxy's plane to 1,255 over it is
+ * living without exception (1,830 boxels), the layers above and below are dead for 76 % (3,006 boxels).
+ */
+const H_LIVING_LAYER_FROM = -25;
+const H_BOXEL_LY = 1280;
+export const H_DEAD_SHARE = 0.76;
+/** Whether an h boxel with its low corner (or any place in it) at this height is in the living layer. */
+export const inLivingLayer = (y: number): boolean => y >= H_LIVING_LAYER_FROM && y < H_LIVING_LAYER_FROM + H_BOXEL_LY;
+
+/** Share of exact positions once the boxel's kind is known (measured 99.5 to 100 % in every group, a to h). */
 export const PLACEMENT_EXACT_KNOWN_KIND = 0.99;
 /** A guessed kind that would be exact for fewer systems than this is not shown: too close to a coin toss. */
 export const PLACEMENT_MIN_EXACT = 0.6;
@@ -69,7 +87,7 @@ export const NORMAL_FROM_LY = 22_000;
 export const SCATTER_WITHIN_LY = 4_000;
 
 /** Mass codes whose systems can be placed at all. */
-export const placementKnown = (code: MassCode): boolean => SCATTER_SHARE[code] != null;
+export const placementKnown = (code: MassCode): boolean => code === "h" || SCATTER_SHARE[code] != null;
 
 /**
  * Between 4,000 and 22,000 ly from the centre the kind goes by the zone far more than by the crowding (2026-11-30,
@@ -147,7 +165,7 @@ function zoneScatter(code: MassCode, highest: number, fromCentre: number): numbe
  * likelier kind of a boxel this crowded, and the share of its systems that would then be exact. A wrong kind leaves
  * no system of an a or b boxel in its cell (another grid), and about half of the others' (the ones that roll
  * "anywhere" either way). Null when the mass code is not predicted, the boxel is listed past the measured sizes,
- * or the share is under {@link PLACEMENT_MIN_EXACT}.
+ * or the share is under {@link PLACEMENT_MIN_EXACT}. Mass code h goes by its height alone, so it needs `at`.
  */
 export function likelyBoxelKind(
   code: MassCode,
@@ -157,6 +175,12 @@ export function likelyBoxelKind(
   if (!placementKnown(code) || !(highest >= 0)) return null;
   // g places every system anywhere: its two kinds are one, at any size (owner 2026-11-30: his g boxel listed to 2,608).
   if (code === "g") return { kind: "normal", exact: PLACEMENT_EXACT_KNOWN_KIND };
+  if (code === "h") {
+    if (!at) return null;
+    return inLivingLayer(at[1])
+      ? { kind: "normal", exact: PLACEMENT_EXACT_KNOWN_KIND }
+      : { kind: "scatter", exact: PLACEMENT_EXACT_KNOWN_KIND * H_DEAD_SHARE };
+  }
   let zoned: number | null = null;
   if (at) {
     const fromCentre = Math.hypot(at[0] - CENTRE_X, at[2] - CENTRE_Z);
@@ -180,6 +204,8 @@ const MULTIPLIER = 48271;
 const ROLLS = 25;
 const TRIES = 5;
 const STEPS_PER_LY = 32;
+/** Two places this close are one: some sources round the grid's 1/32 ly to three or four decimals. */
+const HALF_STEP = 1 / 64;
 /** Cells per axis, mass code a to h. */
 const CELLS = [10, 10, 20, 16, 16, 16, 16, 32] as const;
 
@@ -246,6 +272,16 @@ export function systemRollsParts(hi: number, lo: number, count = ROLLS): number[
 export function systemRolls(address: bigint, count = ROLLS): number[] {
   return rollsFrom(wang64to32(address), count);
 }
+
+/** Which of the three ways a system's age is made: path A (from the boxel's window), a young system, an old one. */
+export type AgePath = "a" | "young" | "old";
+
+/** The path from a system's rolls: rolls 1 and 2, or 2 and 3 in mass code a (`at` 1), which spends one more first. */
+export const agePathOfRolls = (v: readonly number[], at = 0): AgePath =>
+  v[1 + at]! % 100 <= 50 ? "a" : v[2 + at]! % 100 < 75 ? "young" : "old";
+
+/** An old system's age is 1.4 times its base plus its roll, as an 11-bit fixed-point multiply. */
+export const oldAgeOf = (x: number): number => (x * 2867) >> 11;
 
 function rollsFrom(hash: number, count: number): number[] {
   let state = hash % MODULUS || 1;
@@ -342,7 +378,7 @@ export interface BoxelPlacement {
  * kind, from {@link boxelKindFrom} or {@link likelyBoxelKind}. `notRolled`: system numbers the dice do not place
  * (catalogue stars, server/boxelCatalogue.ts): with a known position, such a system takes its cell and is the one
  * the next system sees, and it gets no prediction and no dice position (its star is not the dice's either).
- * Measured: docs/boxel-star-placement-23112026.md §3m (mass code d misses 1,422 → 133).
+ * Measured: boxel-star-placement-23112026 §3m (mass code d misses 1,422 → 133).
  */
 export function predictBoxelPositions(
   frame: BoxelFrame,
@@ -354,6 +390,152 @@ export function predictBoxelPositions(
   return predictBoxelPlacement(frame, upTo, known, kind, notRolled)?.positions ?? null;
 }
 
+/*
+  The walk's rolls and taken cells, reused from call to call: it runs for every number of a boxel, and a commander's
+  boxels are thousands. A cell is taken when it holds the number of the walk that took it.
+*/
+const walkRolls = new Int32Array(ROLLS);
+const walkTaken = new Uint32Array(Math.max(...CELLS) ** 3);
+let walks = 0;
+
+/** Rolls `from` to `to` (left out) of the stream into {@link walkRolls}; `state` is the roll before them. */
+function rollOn(state: number, from: number, to: number): number {
+  for (let i = from; i < to; i++) {
+    // (state * MULTIPLIER) % MODULUS without a division: 2^31 is 1 to that modulus. Below 2^47, exact in a double.
+    const product = state * MULTIPLIER;
+    const high = Math.floor(product / 2147483648);
+    state = product - high * 2147483648 + high;
+    if (state >= MODULUS) state -= MODULUS;
+    walkRolls[i] = state;
+  }
+  return state;
+}
+
+/**
+ * Systems 0 to `upTo` of a boxel one after the other, as {@link predictBoxelPositions} says: `each` gets a system's
+ * number, its predicted position in light years and the index of its first roll after the placement. `each` must not
+ * start another walk.
+ */
+function walkBoxel(
+  frame: BoxelFrame,
+  upTo: number,
+  known: ReadonlyMap<number, Vec3> | undefined,
+  scatter: boolean,
+  notRolled: ReadonlySet<number> | undefined,
+  each: (n: number, x: number, y: number, z: number, after: number) => void,
+): void {
+  const mc = MASS_CODE_LETTERS.indexOf(frame.code);
+  // A scatter boxel of mass code a or b has twice the cells per axis.
+  const cells = CELLS[mc]! * (scatter && mc <= 1 ? 2 : 1);
+  const stepsPerCell = ((10 << mc) * STEPS_PER_LY) / cells;
+  const boxelSteps = cells * stepsPerCell;
+  const [ox, oy, oz] = frame.origin;
+  if (walks === 0xffffffff) {
+    walkTaken.fill(0);
+    walks = 0;
+  }
+  const walk = ++walks;
+  const baseHigh = Number((frame.base >> 32n) & 0xffffffffn);
+  const baseLow = Number(frame.base & 0xffffffffn);
+  const perNumber = 2 ** Number(frame.shift);
+  const stepsOf = (p: Vec3 | undefined): readonly [number, number, number] | null => {
+    if (!p) return null;
+    const a = Math.round((p[0] - ox) * STEPS_PER_LY);
+    const b = Math.round((p[1] - oy) * STEPS_PER_LY);
+    const c = Math.round((p[2] - oz) * STEPS_PER_LY);
+    return a >= 0 && a < boxelSteps && b >= 0 && b < boxelSteps && c >= 0 && c < boxelSteps ? [a, b, c] : null;
+  };
+  const v = walkRolls;
+  // The cell of the system before.
+  let px = 0;
+  let py = 0;
+  let pz = 0;
+  for (let n = 0; n <= upTo; n++) {
+    // A catalogue star: not placed by the dice, but where it is, it takes its cell and the next system starts from it.
+    const fixed = notRolled?.has(n) ? stepsOf(known?.get(n)) : null;
+    if (fixed) {
+      px = Math.floor(fixed[0] / stepsPerCell);
+      py = Math.floor(fixed[1] / stepsPerCell);
+      pz = Math.floor(fixed[2] / stepsPerCell);
+      walkTaken[px + cells * (py + cells * pz)] = walk;
+      continue;
+    }
+    // The address `base | n << shift`, in two halves of 32 bits.
+    const add = n * perNumber;
+    const hash = wang64to32Parts((baseHigh | Math.floor(add / 4294967296)) >>> 0, (baseLow | (add >>> 0)) >>> 0);
+    let state = rollOn(hash % MODULUS || 1, 0, 14);
+    let rolled = 14;
+    // As agePathOfRolls: path A or not.
+    const phase = v[mc === 0 ? 2 : 1]! % 100 <= 50 ? 7 : 8;
+    // g and h go anywhere, always, and so does every system of a scatter boxel; the rest roll for it. The first try's
+    // cell rolls start at `start`.
+    let tied = mc >= 6 || scatter ? false : v[phase - (mc === 0 ? 2 : 3)]! % 100 <= 49;
+    const start = mc === 7 ? phase - (scatter ? 3 : 4) : mc === 6 ? phase - 3 : mc === 0 ? phase - 1 : phase - 2;
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    let at = start;
+    let anywhere = false;
+    for (let attempt = 0; attempt < TRIES; attempt++) {
+      at = start + attempt * 3;
+      if (at + 6 > rolled) {
+        state = rollOn(state, rolled, ROLLS);
+        rolled = ROLLS;
+      }
+      if (tied) {
+        const lx = Math.max(0, px - 3);
+        const ly = Math.max(0, py - 3);
+        const lz = Math.max(0, pz - 3);
+        cx = lx + (v[at]! % (Math.min(cells - 1, px + 2) - lx + 1));
+        cy = ly + (v[at + 1]! % (Math.min(cells - 1, py + 2) - ly + 1));
+        cz = lz + (v[at + 2]! % (Math.min(cells - 1, pz + 2) - lz + 1));
+      } else {
+        cx = v[at]! % cells;
+        cy = v[at + 1]! % cells;
+        cz = v[at + 2]! % cells;
+      }
+      const same = tied && cx === px && cy === py && cz === pz;
+      const hit = walkTaken[cx + cells * (cy + cells * cz)] === walk;
+      if (!(same || hit) || attempt === TRIES - 1) {
+        anywhere = !tied;
+        break;
+      }
+      if (tied && hit && !same) tied = false;
+    }
+    const x = ox + (cx * stepsPerCell + (v[at + 3]! % stepsPerCell)) / STEPS_PER_LY;
+    const y = oy + (cy * stepsPerCell + (v[at + 4]! % stepsPerCell)) / STEPS_PER_LY;
+    const z = oz + (cz * stepsPerCell + (v[at + 5]! % stepsPerCell)) / STEPS_PER_LY;
+    let after = at + 6;
+    // The real position, when known, is what the next system sees.
+    const steps = stepsOf(known?.get(n));
+    if (steps) {
+      cx = Math.floor(steps[0] / stepsPerCell);
+      cy = Math.floor(steps[1] / stepsPerCell);
+      cz = Math.floor(steps[2] / stepsPerCell);
+      if (rolled < ROLLS) rollOn(state, rolled, ROLLS);
+      // Which try it was says how it was placed: its offsets follow that try's cell rolls.
+      anywhere = false;
+      for (let attempt = 0; attempt < TRIES; attempt++) {
+        const s = start + attempt * 3;
+        if (
+          v[s + 3]! % stepsPerCell !== steps[0] % stepsPerCell ||
+          v[s + 4]! % stepsPerCell !== steps[1] % stepsPerCell ||
+          v[s + 5]! % stepsPerCell !== steps[2] % stepsPerCell
+        )
+          continue;
+        anywhere = v[s]! % cells === cx && v[s + 1]! % cells === cy && v[s + 2]! % cells === cz;
+        after = s + 6;
+        break;
+      }
+    }
+    if (anywhere) walkTaken[cx + cells * (cy + cells * cz)] = walk;
+    px = cx;
+    py = cy;
+    pz = cz;
+    each(n, x, y, z, after);
+  }
+}
+
 /** {@link predictBoxelPositions}, with where each system's dice stand after its placement. */
 export function predictBoxelPlacement(
   frame: BoxelFrame,
@@ -363,79 +545,13 @@ export function predictBoxelPlacement(
   notRolled?: ReadonlySet<number>,
 ): BoxelPlacement | null {
   if (!placementKnown(frame.code) || !(upTo >= 0)) return null;
-  const mc = MASS_CODE_LETTERS.indexOf(frame.code);
-  const scatter = kind === "scatter";
-  // A scatter boxel of mass code a or b has twice the cells per axis.
-  const cells = CELLS[mc]! * (scatter && mc <= 1 ? 2 : 1);
-  const stepsPerCell = ((10 << mc) * STEPS_PER_LY) / cells;
-  const boxelSteps = cells * stepsPerCell;
-  const key = (c: readonly number[]) => c[0]! + cells * (c[1]! + cells * c[2]!);
-  const taken = new Set<number>();
-  let prev: readonly number[] = [0, 0, 0];
-  const out = new Map<number, Vec3>();
+  const positions = new Map<number, Vec3>();
   const after = new Map<number, number>();
-  const stepsOf = (p: Vec3 | undefined): number[] | null => {
-    const steps = p?.map((q, i) => Math.round((q - frame.origin[i]!) * STEPS_PER_LY));
-    return steps && steps.every((s) => s >= 0 && s < boxelSteps) ? steps : null;
-  };
-  for (let n = 0; n <= upTo; n++) {
-    // A catalogue star: not placed by the dice, but where it is, it takes its cell and the next system starts from it.
-    const fixed = notRolled?.has(n) ? stepsOf(known?.get(n)) : null;
-    if (fixed) {
-      const cell = fixed.map((s) => Math.floor(s / stepsPerCell));
-      taken.add(key(cell));
-      prev = cell;
-      continue;
-    }
-    const v = systemRolls(frame.base | (BigInt(n) << frame.shift));
-    const phase = (mc === 0 ? v[2]! : v[1]!) % 100 <= 50 ? 7 : 8;
-    // g goes anywhere, always, and so does every system of a scatter boxel; the rest roll for it. The first try's
-    // cell rolls start at `start`.
-    let tied = mc === 6 || scatter ? false : v[phase - (mc === 0 ? 2 : 3)]! % 100 <= 49;
-    const start = mc === 6 ? phase - 3 : mc === 0 ? phase - 1 : phase - 2;
-    const tiedCell = (s: number) =>
-      [0, 1, 2].map((i) => {
-        const low = Math.max(0, prev[i]! - 3);
-        const high = Math.min(cells - 1, prev[i]! + 2);
-        return low + (v[s + i]! % (high - low + 1));
-      });
-    const anywhereCell = (s: number) => [0, 1, 2].map((i) => v[s + i]! % cells);
-    let cell: number[] = [];
-    let cellAt = start;
-    let anywhere = false;
-    for (let attempt = 0; attempt < TRIES; attempt++) {
-      cellAt = start + attempt * 3;
-      cell = tied ? tiedCell(cellAt) : anywhereCell(cellAt);
-      const same = tied && cell.every((c, i) => c === prev[i]);
-      const hit = taken.has(key(cell));
-      if (!(same || hit) || attempt === TRIES - 1) {
-        anywhere = !tied;
-        break;
-      }
-      if (tied && hit && !same) tied = false;
-    }
-    const along = (i: number) =>
-      frame.origin[i]! + (cell[i]! * stepsPerCell + (v[cellAt + 3 + i]! % stepsPerCell)) / STEPS_PER_LY;
-    out.set(n, [along(0), along(1), along(2)]);
-    after.set(n, cellAt + 6);
-    // The real position, when known, is what the next system sees.
-    const steps = stepsOf(known?.get(n));
-    if (steps) {
-      cell = steps.map((s) => Math.floor(s / stepsPerCell));
-      // Which try it was says how it was placed: its offsets follow that try's cell rolls.
-      anywhere = false;
-      for (let attempt = 0; attempt < TRIES; attempt++) {
-        const s = start + attempt * 3;
-        if (![0, 1, 2].every((i) => v[s + 3 + i]! % stepsPerCell === steps[i]! % stepsPerCell)) continue;
-        anywhere = anywhereCell(s).every((c, i) => c === cell[i]);
-        after.set(n, s + 6);
-        break;
-      }
-    }
-    if (anywhere) taken.add(key(cell));
-    prev = cell;
-  }
-  return { positions: out, after };
+  walkBoxel(frame, upTo, known, kind === "scatter", notRolled, (n, x, y, z, a) => {
+    positions.set(n, [x, y, z]);
+    after.set(n, a);
+  });
+  return { positions, after };
 }
 
 /**
@@ -459,9 +575,11 @@ export function boxelKindFrom(
   // A catalogue star tells nothing about the kind: the dice do not place it.
   if (!checked) return null;
   const score = (kind: BoxelKind): number => {
-    const guess = predictBoxelPositions(frame, upTo, known, kind, notRolled);
     let hits = 0;
-    for (const [n, real] of known) if (!notRolled?.has(n) && guess?.get(n)?.every((v, i) => v === real[i])) hits++;
+    walkBoxel(frame, upTo, known, kind === "scatter", notRolled, (n, x, y, z) => {
+      const real = known.get(n);
+      if (real && Math.abs(x - real[0]) < HALF_STEP && Math.abs(y - real[1]) < HALF_STEP && Math.abs(z - real[2]) < HALF_STEP && !notRolled?.has(n)) hits++;
+    });
     return hits;
   };
   const normal = score("normal");

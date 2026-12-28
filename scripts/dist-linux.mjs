@@ -1,5 +1,5 @@
 /**
- * The Linux tarball (owner, 2026-09-28; docs/linux-plan-28092026.md Phase A): the server and client
+ * The Linux tarball (owner, 2026-09-28; linux-plan-28092026 Phase A): the server and client
  * console builds for linux-x64, the web UI, the data tree, two `.sh` launchers, LICENSE / NOTICE and a
  * README — `dist/linux/EDExoCompare-<version>-linux-x64.tar.gz`, one folder inside.
  *
@@ -137,7 +137,7 @@ run([
   ...EXECUTABLE.flatMap((f) => ["--exclude", f]),
   folder,
 ]);
-// ...then the four that must run, executable.
+// ...then the ones that must run, executable.
 run(["-rf", plainTar, ...common, "--mode=0755", ...EXECUTABLE]);
 const gz = spawnSync(tar.gzip, ["-9", "-f", plainTar], { stdio: "inherit", env: tar.env });
 if (gz.status !== 0) process.exit(gz.status ?? 1);

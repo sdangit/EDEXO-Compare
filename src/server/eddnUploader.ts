@@ -1,5 +1,5 @@
 /**
- * The EDDN upload queue (split out of server/eddnUpload.ts, docs/plan-1.4.5.md §3): one message at a time, the
+ * The EDDN upload queue (split out of server/eddnUpload.ts): one message at a time, the
  * relay's gap kept between them, a retry on the relay's own refusals, and the counts the Options line shows.
  */
 import type { JournalLine } from "../shared/types.js";
@@ -235,6 +235,11 @@ export class EddnUploader {
         const next = this.queue.splice(idx, 1)[0]!;
         const wait = this.lastRequestAt + EDDN_MIN_GAP_MS - now();
         if (wait > 0) await sleep(wait);
+        // Switched off during the wait: this one goes no more than the rest.
+        if (!this.deps.isEnabled()) {
+          this.queue.unshift(next);
+          continue;
+        }
         this.lastRequestAt = now();
         next.attempts++;
         const res = await post(EDDN_UPLOAD_URL, JSON.stringify(next.envelope));

@@ -16,9 +16,10 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   parseCarrierCsv,
+  ownText,
   parseEdastroDate,
   queryCarriers,
-  countCarriers,
+  carrierPage,
   resetCarrierMemo,
   resolveCarrierCachePath,
   splitCsvLine,
@@ -75,6 +76,46 @@ describe("splitCsvLine", () => {
     // The Services cell is last and is often empty; dropping it would shift nothing but would make
     // the column count disagree with the header.
     expect(splitCsvLine("a,b,")).toEqual(["a", "b", ""]);
+    expect(splitCsvLine("")).toEqual([""]);
+    expect(splitCsvLine(",")).toEqual(["", ""]);
+  });
+});
+
+describe("splitCsvLine, letter by letter", () => {
+  /** What it must agree with on every line: the plain reading, one letter at a time. */
+  const plain = (line: string): string[] => {
+    const out: string[] = [];
+    let field = "";
+    let quoted = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i]!;
+      if (quoted) {
+        if (ch !== '"') field += ch;
+        else if (line[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else quoted = false;
+      } else if (ch === '"') quoted = true;
+      else if (ch === ",") {
+        out.push(field);
+        field = "";
+      } else field += ch;
+    }
+    return [...out, field];
+  };
+
+  it("reads every line of quotes, commas and letters up to seven long the same way", () => {
+    for (let len = 0, wrong = 0; len <= 7; len++)
+      for (let n = 0; n < 3 ** len; n++) {
+        let line = "";
+        for (let k = 0, v = n; k < len; k++, v = Math.floor(v / 3)) line += '",a'[v % 3];
+        const got = splitCsvLine(line);
+        if (JSON.stringify(got) !== JSON.stringify(plain(line)) && wrong++ < 5) expect(got, line).toEqual(plain(line));
+      }
+  });
+
+  it("keeps a long text as it is, in memory of its own", () => {
+    for (const s of ["", "K7X-1AB", "Dryafou ÄÖ 東京 the fourteenth", "x".repeat(300)]) expect(ownText(s)).toBe(s);
   });
 });
 
@@ -226,7 +267,7 @@ describe("queryCarriers", () => {
   });
 
   it("counts every match, so the panel can say 'N of M'", () => {
-    expect(countCarriers({ origin, services: ["vistagenomics"] }, NOW)).toBe(2);
+    expect(carrierPage({ origin, services: ["vistagenomics"] }, NOW).matchCount).toBe(2);
     expect(queryCarriers({ origin, services: ["vistagenomics"], limit: 1 }, NOW)).toHaveLength(1);
   });
 
@@ -235,6 +276,6 @@ describe("queryCarriers", () => {
     rmSync(resolveCarrierCachePath(), { force: true });
     resetCarrierMemo();
     expect(queryCarriers({ origin }, NOW)).toEqual([]);
-    expect(countCarriers({ origin }, NOW)).toBe(0);
+    expect(carrierPage({ origin }, NOW).matchCount).toBe(0);
   });
 });

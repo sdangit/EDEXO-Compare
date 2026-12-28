@@ -22,28 +22,17 @@ export interface ExoOrganicOverlayDTO {
    * where you have been.
    */
   distToThirdM: number | null;
-  spacingBetweenSamplesM: number | null;
-  spacingMeetsMin: boolean | null;
-  /** Distance from current position to first sample point (only while one sample taken). */
-  separationForSecondSampleM: number | null;
-  separationMeetsMin: boolean | null;
   baseCredits: number | null;
   /** The list price × the first-footfall bonus (5 or 1): what the species pays here. */
   payEstimate: number | null;
   finalCredits: number | null;
-  analyseWasLogged: boolean | null;
   footfallMult: 1 | 5;
   sampleCount: number;
   /** ISO time of the first Log/Sample of this run on this body, for the HUD's run timer; null if unknown. */
   runStartedIso?: string | null;
   /** Journal organic session body (`systemAddress:bodyId`) — distances apply only on this body. */
   trackingBodyKey: string | null;
-  /**
-   * Great-circle distance from live `Status.json` position to the nearest prior sample anchor (m).
-   * Use with {@link minSampleDistanceM} to see if you are still too close after backtracking.
-   */
-  distToNearestSampleM: number | null;
-  /** True when {@link distToNearestSampleM} ≥ {@link minSampleDistanceM} (both known). */
+  /** The nearest sample taken is at least {@link minSampleDistanceM} away (both known). */
   nearestSampleMeetsMin: boolean | null;
 }
 
@@ -144,7 +133,6 @@ export interface JournalSystemInfo {
   starSystem: string;
 }
 
-/** Discovery scanner body tally from journal `FSSDiscoveryScan` + completion from `FSSAllBodiesFound`. */
 /**
  * See `GameStateStore.systemKind`. All but `empty` pay no first-footfall bonus (unless this
  * commander discovered the system).
@@ -154,6 +142,7 @@ export type SystemKind = "bubble" | "colony" | "colonising" | "facility" | "empt
 /** Signs of life read off an arrival line — see `signsOfLife` in `gameState.ts`. */
 export type SystemLife = "populated" | "claimed" | "facility";
 
+/** Discovery scanner body tally from journal `FSSDiscoveryScan` + completion from `FSSAllBodiesFound`. */
 export interface DScanBodiesDTO {
   /** `SystemName` from the honk line (confirm against galaxy map). */
   systemName: string;
@@ -185,8 +174,6 @@ export interface LiveShipFuelNavRouteDTO {
   fuelCanFinishPlottedRoute: boolean | null;
   /** How many consecutive upcoming legs you can complete before running dry (~distance² model). */
   fuelJumpsReachableOnPlottedRoute: number | null;
-  /** Longest single leg ahead (ly); null when at destination. */
-  maxRemainingLegLy: number | null;
   /** True when a remaining leg exceeds journal `Loadout.MaxJumpRange`. */
   anyRemainingLegOverMaxRange: boolean;
   /**
@@ -304,9 +291,12 @@ export interface NotableBodyInfo {
 }
 
 /**
- * Launcher-sized status. Everything the launcher window renders (lamp, journal folder, file count,
- * connect URLs, boot splash) without touching the snapshot builder — see GET /api/status.
+ * A command for the app pages from a key bind (owner, 2026-10-02): step the body tabs back or on, or
+ * (2026-10-06) the main window's screen tabs. Sent over the socket as `{ type: "uiCommand", payload }`
+ * to the app channel only.
  */
+export type UiCommand = { cmd: "bodyTab"; dir: -1 | 1 } | { cmd: "screenTab"; dir: -1 | 1 };
+
 /**
  * The radar's own frame, sent on its own so it is not gated on a snapshot rebuild.
  *
@@ -317,13 +307,6 @@ export interface NotableBodyInfo {
  * matter how often `Status.json` was read. These two fields are the whole of what it draws, they
  * come straight off the store, and they cost nothing to build — so they go out on every poll.
  */
-/**
- * A command for the app pages from a key bind (owner, 2026-10-02): step the body tabs back or on, or
- * (2026-10-06) the main window's screen tabs. Sent over the socket as `{ type: "uiCommand", payload }`
- * to the app channel only.
- */
-export type UiCommand = { cmd: "bodyTab"; dir: -1 | 1 } | { cmd: "screenTab"; dir: -1 | 1 };
-
 export interface ExoLiveDTO {
   exoOrganicOverlay: ExoOrganicOverlayDTO | null;
   exoMinimap: ExoMinimapDTO | null;

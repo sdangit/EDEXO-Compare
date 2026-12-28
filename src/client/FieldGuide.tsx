@@ -35,7 +35,12 @@ import {
 } from "@shared/fieldGuide";
 import { journalPressureToAtm } from "@shared/journalPhysics";
 import { fmtPct } from "@shared/format";
+import { COLOUR_GEM_RULE, fmtSharePct, type SpeciesColourCount } from "@shared/rareColour";
+import { rarityTierInfo } from "@shared/speciesRarity";
+import { RarityGem } from "./RarityGem";
+import { plantSwatch } from "./plantSwatch";
 import { useState, type ReactNode } from "react";
+import { EARTH_G_MS2 } from "../shared/journalPhysics";
 
 /** One formatter for every chart label: `toLocaleString` per call was a tenth of the Encyclopedia's open. */
 export const GROUPED = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -96,7 +101,7 @@ export function guideBodyFrom(
     if (typeof x === "number" && Number.isFinite(x)) v[id] = x;
   };
   put("body.surfaceTemperature", scan.SurfaceTemperature ?? est?.midK ?? null);
-  put("body.gravity", scan.SurfaceGravity != null ? scan.SurfaceGravity / 9.80665 : null);
+  put("body.gravity", scan.SurfaceGravity != null ? scan.SurfaceGravity / EARTH_G_MS2 : null);
   put("body.surfacePressure", scan.SurfacePressure != null ? journalPressureToAtm(scan.SurfacePressure) : null);
   put("body.distanceToArrival", scan.distanceFromArrivalLs ?? ctx?.distanceFromArrivalLs ?? null);
   put("body.radius", scan.radius != null ? scan.radius / 1000 : null);
@@ -359,36 +364,6 @@ function ShareRow({
 
 /* ------------------------------------------------------------------ colours */
 
-const SWATCH: Record<string, string> = {
-  amethyst: "#9966cc",
-  aquamarine: "#6fe3c4",
-  blue: "#3b6cf6",
-  brown: "#8b5a2b",
-  cobalt: "#1f5fd1",
-  cyan: "#00c8f0",
-  emerald: "#2fbf71",
-  gold: "#f5c542",
-  green: "#43b047",
-  grey: "#9aa0a6",
-  indigo: "#5a4fcf",
-  lime: "#a4e04a",
-  magenta: "#e0309a",
-  maroon: "#8b1e3f",
-  mauve: "#c89bd6",
-  mulberry: "#c54b8c",
-  ocher: "#cc7722",
-  orange: "#ff8c1a",
-  peach: "#ffb38a",
-  purple: "#8e44d6",
-  red: "#e53935",
-  rose: "#f06b9a",
-  sage: "#9caf88",
-  teal: "#1fb5ad",
-  turquoise: "#40e0d0",
-  white: "#f2f4fa",
-  yellow: "#ffe14d",
-};
-
 const COLOUR_BY: Record<GuideColours["by"], string> = {
   star: "Colour follows the parent star",
   material: "Colour follows a material on the body",
@@ -403,11 +378,70 @@ export function GuideColoursBlock({ c }: { c: GuideColours | null }) {
       <ul className="fg-swatches">
         {c.map.map(([k, name]) => (
           <li key={k} title={`${k}: ${name}`}>
-            <i style={{ background: SWATCH[name.toLowerCase().split(/[\s/]/)[0]!] ?? "transparent" }} />
+            <i style={{ background: plantSwatch(name) ?? "transparent" }} />
             <span className="fg-sw-k">{k}</span> {name}
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/**
+ * How often each colour is found (1.4.8, owner 2026-12-16): the systems it was logged in, its share of the species'
+ * finds and its helix on the species' rarity scale (2026-12-17), commonest first; the colours the table names that
+ * nobody has logged yet, after.
+ */
+export function GuideColourCountsBlock({
+  counts,
+  tableColours,
+  asOf,
+}: {
+  counts: SpeciesColourCount[] | undefined;
+  tableColours: string[];
+  asOf: string | null;
+}) {
+  if (!counts?.length) return null;
+  const top = counts[0]!.systems;
+  const logged = new Set(counts.map((c) => c.colour.toLowerCase()));
+  const never = tableColours.filter((c) => !logged.has(c.toLowerCase()));
+  return (
+    <div className="fg-rarity">
+      <p className="fg-sub" title={COLOUR_GEM_RULE}>
+        How often each colour is found: systems it was logged in, share of all its finds
+      </p>
+      <ul className="fg-rarity-list">
+        {counts.map((c) => {
+          const t = rarityTierInfo(c.tier);
+          const why =
+            c.bodyShare != null
+              ? `${t.label}: on ${fmtSharePct(c.bodyShare * 100)} of the bio bodies of its planet types (the species' share × this colour's).`
+              : `${t.label}: logged in ${GROUPED.format(c.systems)} systems (the species has no body share).`;
+          return (
+          <li key={c.colour} className={`fg-rarity-${c.tier}`}>
+            <i style={{ background: plantSwatch(c.colour) ?? "transparent" }} />
+            <span className="fg-rarity-name">{c.colour}</span>
+            <span className="fg-rarity-bar" aria-hidden="true">
+              <b style={{ width: `${Math.max(1, Math.round((c.systems / top) * 100))}%` }} />
+            </span>
+            <span className="fg-rarity-n">{GROUPED.format(c.systems)}</span>
+            <span className="fg-rarity-pct">{fmtSharePct(c.sharePct)}</span>
+            <span className="fg-rarity-tier" title={why} style={{ color: t.colour }}>
+              <RarityGem rarity={{ tier: c.tier, systems: c.systems }} className="rarity-gem--ency" title={why} />
+              {t.label}
+            </span>
+          </li>
+          );
+        })}
+      </ul>
+      <p className="fg-sub">
+        {never.length ? (
+          <>
+            Not logged yet: <b>{never.join(", ")}</b>.{" "}
+          </>
+        ) : null}
+        EDAstro&apos;s codex and EDDN{asOf ? `, to ${asOf}` : ""}.
+      </p>
     </div>
   );
 }

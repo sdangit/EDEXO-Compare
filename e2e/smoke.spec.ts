@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
@@ -281,11 +281,11 @@ test("colonize: Compare's shell — its app bar, and Compare's screens as tabs k
   }
   // Options: what applies to Colonize, none of Compare's exobiology.
   await openFromMenu(page, "Options");
-  await expect(page.locator(".options-group-head", { hasText: "Look" })).toBeVisible();
-  await expect(page.locator(".options-group-head", { hasText: "Exobiology" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Reset exobiology…" })).toHaveCount(0);
-  await expect(page.getByText("System map + and ++ marks")).toHaveCount(0);
-  await page.getByRole("button", { name: "Close" }).first().click();
+  await expect(optionsPage(page, "look")).toHaveAttribute("aria-selected", "true");
+  await expect(optionsPage(page, "exobiology")).toHaveCount(0);
+  await expect(optionsPage(page, "developer")).toHaveCount(0);
+  await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -409,6 +409,8 @@ test("launcher: the HUD menu warns when Elite is set to fullscreen", async ({ pa
     The fixture Options tree says Fullscreen; the server reads that file on every request.
   */
   const errors = watchErrors(page);
+  // Past the first-run card: a dialog under another one is not shown (launcher.css).
+  await page.addInitScript(() => localStorage.setItem("edexo.launcher.wizardDone", "1"));
   await page.goto("/launcher.html");
   /*
     `dispatchEvent` rather than `click`: the cockpit buttons carry a running glow animation, so
@@ -421,8 +423,7 @@ test("launcher: the HUD menu warns when Elite is set to fullscreen", async ({ pa
   const warn = page.locator("#hudDisplayWarn");
   await expect(warn).toBeVisible();
   await expect(warn).toContainText("Borderless");
-  // Shot of the panel it lives in, not the whole page: on a first run the setup card sits over the
-  // modal, and a full-page capture says nothing about how the line itself reads.
+  // Shot of the panel it lives in, not the whole page.
   await warn.scrollIntoViewIfNeeded();
   await page
     .locator("#overlayPickModal .modal")
@@ -439,6 +440,8 @@ test("launcher: the HUD menu warns when Elite is set to fullscreen", async ({ pa
 test("launcher: the HUDs' Show / Hide switch follows the saved state and the hotkey", async ({ page }) => {
   test.skip(process.platform === "darwin", "HUDs are excluded from the macOS port.");
   const errors = watchErrors(page);
+  // Past the first-run card: a dialog under another one is not shown (launcher.css).
+  await page.addInitScript(() => localStorage.setItem("edexo.launcher.wizardDone", "1"));
   await page.addInitScript(() => {
     const w = window as unknown as Record<string, unknown>;
     const state = {
@@ -551,15 +554,20 @@ test("launcher: the Linux setup card lists what is missing, and the tray option 
   );
   await expect(page.locator("#linuxSetupList li").nth(2)).toContainText("Control+Alt+H is taken");
 
-  const tray = page.locator("#trayPrefRow");
-  await expect(tray).toBeVisible();
-  await expect(page.locator("#trayPref")).toBeDisabled();
-  await expect(tray).toHaveAttribute("title", /AppIndicator/);
   await page.locator("#linuxSetupList").screenshot({ path: `${OUT}/launcher-linux-setup.png` });
 
   // Closed: remembered for this set of problems...
   await page.locator("#linuxSetupClose").dispatchEvent("click");
   await expect(modal).not.toHaveClass(/on/);
+
+  // The tray option is in Settings.
+  await page.locator("#btnSettings").dispatchEvent("click");
+  const tray = page.locator("#trayPrefRow");
+  await expect(tray).toBeVisible();
+  await expect(page.locator("#trayPref")).toBeDisabled();
+  await expect(tray).toHaveAttribute("title", /AppIndicator/);
+  await page.locator("#settingsClose").dispatchEvent("click");
+
   await page.reload();
   await page.waitForTimeout(800);
   await expect(modal).not.toHaveClass(/on/);
@@ -626,8 +634,8 @@ test("hud: Colonize draws the next stop and the site with bars, finished lines o
   const errors = watchErrors(page);
   const colonizeHud = {
     sites: [
-      { marketId: "1", label: "Kraepelin City", system: "Swoilz KI-E b4-9", pct: 52, leftTons: 8280, docked: false },
-      { marketId: "2", label: "Bharadwaj Beacon", system: "Swoilz KI-E b4-9", pct: 8, leftTons: 3700, docked: false },
+      { marketId: "1", label: "Kraepelin City", system: "Synuefue KI-E b4-9", pct: 52, leftTons: 8280, docked: false },
+      { marketId: "2", label: "Bharadwaj Beacon", system: "Synuefue KI-E b4-9", pct: 8, leftTons: 3700, docked: false },
     ],
     moreSites: 0,
     deliver: null,
@@ -636,7 +644,7 @@ test("hud: Colonize draws the next stop and the site with bars, finished lines o
       trips: 9,
       kind: "buy",
       station: "Hammond Hub",
-      system: "Laso UF-E d12-16",
+      system: "Lyaisai UF-E d12-16",
       distanceLy: 14.2,
       fromShipLy: 33.6,
       here: false,
@@ -649,7 +657,7 @@ test("hud: Colonize draws the next stop and the site with bars, finished lines o
     target: {
       marketId: "1",
       label: "Kraepelin City",
-      system: "Swoilz KI-E b4-9",
+      system: "Synuefue KI-E b4-9",
       pct: 52,
       leftTons: 8280,
       needs: [
@@ -853,7 +861,7 @@ test("hud: a refuel stop shows the fuel bar in every HUD style, in the EDEXO fon
 });
 
 /*
-  The 3D galaxy map (G1, docs/galaxy-plan-28092026.md): the whole index loads, region names are
+  The 3D galaxy map (G1, galaxy-plan-28092026): the whole index loads, region names are
   placed, and moving close to Sol swaps the overview for precise tiles there.
 */
 test("galaxy 3D: loads every system, names the regions, fetches close-up tiles near Sol", async ({ page }) => {
@@ -992,6 +1000,75 @@ test("galaxy 3D: a galaxy tab let go behind another tab opens where it was, as i
   await expect(panel.locator("h2")).toContainText("Eol Prou IW", { timeout: 10_000 });
   await expect(find).toHaveValue("Eol Prou IW");
   await closeScreen(page, "Galaxy");
+  expect(errors).toEqual([]);
+});
+
+test("galaxy 3D: a picked system's panel previews its boxel, takes it away again, and opens the System map", async ({ page, request }) => {
+  const errors = watchErrors(page);
+  await page.goto("/?screen=galaxy");
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __galaxy?: { stats: () => { phase: string } } }).__galaxy?.stats().phase), {
+      timeout: 60_000,
+    })
+    .toBe("ready");
+  const pick = async () => {
+    await page.getByRole("searchbox", { name: "Find" }).fill("Eol Prou IW");
+    const list = page.getByTestId("g3d-find");
+    await expect(list.getByRole("button").first()).toContainText("Eol Prou IW", { timeout: 15_000 });
+    await list.getByRole("button").first().click();
+  };
+  const panel = page.getByTestId("g3d-panel");
+  const boxel = page.getByTestId("g3d-boxel");
+  await pick();
+  await expect(panel.locator("h2")).toContainText("Eol Prou IW", { timeout: 10_000 });
+  await panel.getByRole("button", { name: "Preview boxel" }).click();
+  await expect(boxel).toContainText("Eol Prou IW", { timeout: 20_000 });
+  await page.screenshot({ path: `${OUT}/galaxy-3d-boxel.png` });
+  await panel.getByRole("button", { name: "Close" }).click();
+  await expect(boxel).toHaveCount(0);
+  await pick();
+  await expect(boxel).toHaveCount(0);
+  try {
+    await panel.getByRole("button", { name: "Open in system map" }).click();
+    await expect(page.locator(".tab-strip__tab", { hasText: "System map" })).toHaveCount(1);
+    await expect(page.locator(".system-map-modal, [aria-label*='System map' i]").first()).toBeVisible();
+  } finally {
+    // The server keeps the system it views; the tests after this one expect the commander's own.
+    await request.post("/api/ui/view-system", { data: { systemAddress: null } });
+  }
+  expect(errors).toEqual([]);
+});
+
+test("statistics: every tab opens, the calendar shows the day played, and a day opens in quarters of an hour", async ({ page }) => {
+  const errors = watchErrors(page);
+  // The fixture was played for a minute, too short for figures by the hour: each session gets an hour here.
+  await page.route("**/api/statistics", async (route) => {
+    const response = await route.fetch();
+    const json = (await response.json()) as { sessions: [number, number][] };
+    await route.fulfill({ response, json: { ...json, sessions: json.sessions.map(([from]) => [from, from + 3_600_000]) } });
+  });
+  await page.goto("/");
+  await expect(page.locator(".body-pane")).toBeVisible({ timeout: 60_000 });
+  await openFromMenu(page, "Statistics");
+  const tab = (name: string) => page.getByRole("tab", { name, exact: true });
+  await page.getByRole("radio", { name: "All", exact: true }).click();
+  await expect(page.locator(".stats-card").first()).toBeVisible();
+  // By the hour played: every tab of the period keeps the choice, and it goes back.
+  const perHour = page.getByRole("button", { name: "Per hour played", exact: true });
+  await perHour.click();
+  await expect(page.locator(".stats-card--on strong")).toHaveText(/\/h$/);
+  for (const name of ["Exobiology", "Exploration", "Income"]) {
+    await tab(name).click();
+    await expect(perHour).toHaveAttribute("aria-pressed", "true");
+  }
+  await page.getByRole("button", { name: "Totals", exact: true }).click();
+  for (const name of ["Predictions", "Calendar"]) await tab(name).click();
+  // The calendar opens on this month; the fixture was played some months ago.
+  const day = page.locator("button.stats-day");
+  for (let i = 0; i < 24 && !(await day.count()); i++) await page.getByRole("button", { name: /previous month/i }).click();
+  await day.first().click();
+  await expect(page.locator("table.stats-heat")).toHaveCount(2);
+  await page.screenshot({ path: `${OUT}/statistics-day.png` });
   expect(errors).toEqual([]);
 });
 
@@ -1332,7 +1409,7 @@ test("galaxy 3D: NavRoute — a route plotted while Next is open shows within se
   with lines, a 'backpack' icon with how many the user has and a gear icon showing how much he can craft"). The drawer is
   fed a stock built by the app's own view from a login's material list.
 */
-test("galaxy 3D: Laboratory crafting view joins materials to recipe cards", async ({ page }) => {
+test("engineering: the Laboratory's crafting view joins materials to recipe cards", async ({ page }) => {
   const errors = watchErrors(page);
   const { jumponiumLine, jumponiumView, newJumponium } = await import("../src/shared/jumponium");
   const st = newJumponium();
@@ -1349,12 +1426,10 @@ test("galaxy 3D: Laboratory crafting view joins materials to recipe cards", asyn
     route.fulfill({ json: { bodies: [], galaxyFile: true, ownScanned: 0, stock } }),
   );
   await page.setViewportSize({ width: 1400, height: 900 });
-  await page.goto("/?screen=galaxy");
-  type G = { stats: () => { phase: string } };
-  await expect
-    .poll(async () => page.evaluate(() => (window as unknown as { __galaxy?: G }).__galaxy?.stats().phase), { timeout: 60_000 })
-    .toBe("ready");
-  await page.getByRole("button", { name: "Laboratory", exact: true }).click();
+  await page.goto("/");
+  await expect(page.locator(".body-pane")).toBeVisible({ timeout: 60_000 });
+  await openFromMenu(page, "Engineering");
+  await page.getByRole("tab", { name: "Synthesis" }).click();
   const drawer = page.getByTestId("g3d-jumponium");
   await drawer.getByRole("button", { name: "Crafting", exact: true }).click();
   const cards = drawer.locator(".lab-craft__card");
@@ -1608,7 +1683,7 @@ test("galaxy 3D: the plan chains the next targets, and a skipped stop leaves it"
   expect(errors).toEqual([]);
 });
 
-test("launcher: Import Spansh export lives in the Exomastery menu, behind the feeder option", async ({ page, request }) => {
+test("launcher: Import Spansh export lives in Settings, Exomastery, behind the feeder option", async ({ page, request }) => {
   const errors = watchErrors(page);
   await page.addInitScript(() => localStorage.setItem("edexo.launcher.wizardDone", "1"));
   try {
@@ -1617,20 +1692,25 @@ test("launcher: Import Spansh export lives in the Exomastery menu, behind the fe
     await page.screenshot({ path: `${OUT}/launcher-no-wizard.png`, fullPage: true });
     // Its own launcher button is gone (owner, 2026-09-29) …
     await expect(page.locator(".btn#btnImportDump")).toHaveCount(0);
-    const item = page.locator("#exomasteryMenu").getByRole("menuitem", { name: /Import Spansh export/ });
-    // … and the menu item is the feeder's, hidden until Options → Developer tools → Data feeder (owner, 2026-10-18).
-    await page.locator("#btnExomasteryMenu").click();
+    const item = page.locator("#exomasteryMenu").getByRole("button", { name: /Import Spansh export/ });
+    // … and the menu item is the feeder's, hidden until Options → Developer → Data feeder.
+    await page.locator("#btnSettings").click();
+    await page.locator("#btnExomastery").click();
     await expect(page.locator("#exomasteryMenu")).toBeVisible();
     await expect(item).toBeHidden();
     expect((await request.post("/api/settings/feeder", { data: { value: true } })).ok()).toBe(true);
     await page.reload();
     await page.waitForTimeout(1500);
-    await page.locator("#btnExomasteryMenu").click();
+    await page.locator("#btnSettings").click();
+    await page.locator("#btnExomastery").click();
     await expect(item).toBeVisible();
     await page.locator("#exomasteryMenu").screenshot({ path: `${OUT}/launcher-exomastery-menu.png` });
     await item.click();
     await expect(page.locator("#importModal")).toHaveClass(/on/);
+    // One dialog in sight: Exomastery steps aside, and is back when the import closes.
     await expect(page.locator("#exomasteryMenu")).toBeHidden();
+    await page.locator("#importClose").click();
+    await expect(page.locator("#exomasteryMenu")).toBeVisible();
   } finally {
     await request.post("/api/settings/feeder", { data: { value: false } });
   }
@@ -1647,9 +1727,13 @@ test("launcher: Backups backs up into the chosen folder and lists it for restore
     await page.goto("/launcher.html");
     await expect(page.locator("#backupSub")).toHaveText("Choose a backup folder to start automatic backups");
     await expect(page.locator("#backupSub")).toHaveClass(/backup-sub--yellow/);
+    // The tile is inside Settings: its button on the main screen says so.
+    await expect(page.locator("#settingsSub")).toHaveText("Choose a backup folder to start automatic backups");
 
+    await page.locator("#btnSettings").click();
     await page.locator("#btnBackups").click();
     await expect(page.locator("#backupModal")).toHaveClass(/on/);
+    await page.locator('[data-group="backup-more"] > summary').click(); // the keys and the count kept
     await expect(page.locator("#backupNeedsFolder")).toBeVisible();
     const status = async () => (await (await request.get("/api/backup/status")).json()) as { folderChosen: boolean; folder: string };
     // Another setting saved does not quietly confirm the suggested folder.
@@ -1665,13 +1749,15 @@ test("launcher: Backups backs up into the chosen folder and lists it for restore
     // Chosen, but in the temp folder beside the test's app data: the tile turns red without opening the panel.
     await expect(page.locator("#backupSub")).toHaveText(/Backups share a drive with the app's data/, { timeout: 30_000 });
     await expect(page.locator("#backupSub")).toHaveClass(/backup-sub--red/);
+    await expect(page.locator("#settingsSub")).toHaveText(/^Journal folder, keys/); // asks for nothing now
     await expect(page.locator("#backupFolder")).toHaveValue(folder);
     await expect(page.locator("#backupOnLeave")).toBeChecked();
     await expect(page.locator("#backupRestartRow")).toBeHidden(); // no restore staged in a fresh profile
     // The temp folder shares a partition with the test's app data (also in the temp folder): red.
     await expect(page.locator("#backupRisk")).toHaveClass(/backup-risk--red/, { timeout: 30_000 });
     await expect(page.locator("#backupRisk")).toContainText("Same partition as the app's data");
-    await expect(page.locator("#backupRisk")).toContainText("still better than no backup");
+    // the reassurance is the hover text since the shorter dialog (55101fb3)
+    await expect(page.locator("#backupRisk")).toHaveAttribute("title", /still better than no backup/);
 
     await page.locator("#backupNow").click();
     await expect(page.locator("#backupState")).toContainText("Last backup", { timeout: 60_000 });
@@ -1689,6 +1775,8 @@ test("launcher: Backups backs up into the chosen folder and lists it for restore
 
     // Journals restored into another folder, through the panel.
     const target = path.join(folder, "restored");
+    // the list sits in the "Older backups" fold since the shorter dialog (55101fb3)
+    await page.locator("#backupOlder summary").click();
     page.once("dialog", (d) => void d.accept(target));
     await page.locator("#backupList li").first().getByRole("button", { name: "Journals" }).click();
     await expect(page.locator("#backupMsg")).toContainText("journal files written", { timeout: 30_000 });
@@ -1709,8 +1797,10 @@ test("launcher: a save's late answer does not put the suggested folder back over
   try {
     await page.addInitScript(() => localStorage.setItem("edexo.launcher.wizardDone", "1"));
     await page.goto("/launcher.html");
+    await page.locator("#btnSettings").click();
     await page.locator("#btnBackups").click();
     await expect(page.locator("#backupModal")).toHaveClass(/on/);
+    await page.locator('[data-group="backup-more"] > summary').click(); // the keys and the count kept
     await page.locator("#backupKeys").check();
     await page.waitForTimeout(500);
     let release!: () => void;
@@ -1746,7 +1836,7 @@ test("phone hud: chips and the portrait layout", async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/hud-overlay.html?phone=1");
-  await expect(page.locator(".phone-chip:not(.phone-chip--fs)")).toHaveCount(11); // one per section: Colonize the 9th (1.3.0), Ship the 10th, Carrier the 11th
+  await expect(page.locator(".phone-chip:not(.phone-chip--fs)")).toHaveCount(12); // one per section: Colonize the 9th (1.3.0), Ship the 10th, Carrier the 11th, Exo bodies the 12th
   await expect(page.locator(".phone-chip--fs")).toHaveCount(1);
   await expect(page.locator("body")).toHaveClass(/phone/);
   await page.screenshot({ path: `${OUT}/hud-phone.png`, fullPage: true });
@@ -1763,14 +1853,14 @@ test("triage: the second screen lists the body", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("session log: opens from the cockpit menu and offers the Markdown copy", async ({ page }) => {
+test("session log: opens from the cockpit menu and offers the copy", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/");
   await expect(page.locator(".body-pane")).toBeVisible({ timeout: 60_000 });
   // Below 1700 px the cockpit buttons live behind the menu, as menu items.
   await openFromMenu(page, "Session log");
   await expect(page.locator(".modal-panel--session")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Copy as Markdown|Copied/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(Copy|Copied)$/ })).toBeVisible();
   await page.waitForTimeout(500); // the modal fades in
   await page.screenshot({ path: `${OUT}/session-log.png` });
   expect(errors).toEqual([]);
@@ -1786,7 +1876,44 @@ async function openFromMenu(page: import("@playwright/test").Page, name: string)
   await page.getByRole("menuitem", { name, exact: true }).click();
 }
 
-test("options: opens on the settings, the install facts folded at the bottom with Copy diagnostics", async ({
+/** A page of Options, by its key (src/client/options/sections.ts). */
+const optionsPage = (page: Page, key: string) => page.locator(`[data-options-tab="${key}"]`);
+
+test("options: every page opens in a window that keeps its size, wide and on a phone", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/");
+  await expect(page.locator(".body-pane")).toBeVisible({ timeout: 60_000 });
+  for (const [w, h] of [[1600, 1000], [390, 844]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await openFromMenu(page, "Options");
+    await expect(page.locator("[data-options-tab]")).toHaveCount(7);
+    const keys = await page.locator("[data-options-tab]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.optionsTab!));
+    expect(keys).toEqual(["look", "notices", "exobiology", "online", "phone", "journals", "developer"]);
+    const sizes = new Set<string>();
+    for (const key of keys) {
+      await optionsPage(page, key).click();
+      await expect(page.locator(".opt-page h4").first()).toBeVisible();
+      const m = await page.evaluate(() => {
+        // Its laid-out size: the opening movement scales what is drawn.
+        const box = document.querySelector<HTMLElement>(".options-modal")!;
+        const pane = document.querySelector(".opt-page")!;
+        return { box: `${box.offsetWidth}x${box.offsetHeight}`, over: pane.scrollWidth - pane.clientWidth };
+      });
+      sizes.add(m.box);
+      expect(m.over, `${key} spills sideways at ${w}px`).toBeLessThanOrEqual(0);
+    }
+    expect([...sizes]).toHaveLength(1);
+    await page.getByRole("button", { name: "Close" }).first().click();
+  }
+  // The bell's own line leads to its page.
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.getByRole("button", { name: /^Notices/ }).first().click();
+  await page.getByRole("button", { name: "Options → Notices" }).click();
+  await expect(optionsPage(page, "notices")).toHaveAttribute("aria-selected", "true");
+  expect(errors).toEqual([]);
+});
+
+test("options: Journals and install has the install's facts and Copy diagnostics", async ({
   page,
   context,
 }) => {
@@ -1795,10 +1922,8 @@ test("options: opens on the settings, the install facts folded at the bottom wit
   await page.goto("/");
   await expect(page.locator(".body-pane")).toBeVisible({ timeout: 60_000 });
   await openFromMenu(page, "Options");
-  const about = page.locator(".options-about");
-  await expect(about).toBeVisible();
-  await expect(about).not.toHaveAttribute("open", "");
-  await about.locator("summary").click();
+  await optionsPage(page, "journals").click();
+  await expect(page.getByTestId("options-install")).toBeVisible();
   await page.getByRole("button", { name: "Copy diagnostics" }).click();
   const box = page.locator(".options-diagnostics-text");
   await expect(box).toBeVisible();
@@ -1811,15 +1936,79 @@ test("options: opens on the settings, the install facts folded at the bottom wit
   expect(errors).toEqual([]);
 });
 
-test("notify me: Send a test notice puts one on the bell", async ({ page }) => {
+test("header picture: the ground is drawn, wears the scheme's colours when asked, and Off takes it away", async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto("/");
+  await expect(page.locator(".body-pane")).toBeVisible({ timeout: 60_000 });
+  /** The colour of a piece of the ground's lower edge, or null until its picture is there. */
+  const ground = () =>
+    page.locator(".header-art canvas").nth(1).evaluate((el) => {
+      const cv = el as HTMLCanvasElement;
+      const { data } = cv.getContext("2d")!.getImageData(Math.round(cv.width * 0.6), cv.height - 8, 40, 4);
+      const sum = [0, 0, 0, 0];
+      data.forEach((v, i) => (sum[i % 4]! += v));
+      return sum[3]! < 255 * (data.length / 4) ? null : sum.slice(0, 3).map((v) => Math.round((v * 4) / data.length)).join(",");
+    });
+  await expect(page.locator(".header-art canvas")).toHaveCount(2);
+  await expect.poll(ground).not.toBeNull();
+  const real = await ground();
+  // A right-click on it saves the landscape alone, the stamp under it; in a window of half the screen too.
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 960, height: size.height });
+  const saved = page.waitForEvent("download");
+  await page.locator("header.top").click({ button: "right", position: { x: 900, y: 120 } });
+  await page.getByRole("menuitem", { name: "Save this landscape as a PNG" }).click();
+  const picture = await saved;
+  expect(picture.suggestedFilename()).toMatch(/^EDEXO-(.*-)?landscape-\d{8}-\d{4}\.png$/);
+  await picture.saveAs(`${OUT}/landscape.png`);
+  const png = readFileSync(`${OUT}/landscape.png`);
+  expect(png.readUInt32BE(16)).toBe(1920);
+  expect(png.readUInt32BE(20)).toBeGreaterThan(640);
+  // A blank one packs to a few kB.
+  expect(png.length).toBeGreaterThan(300_000);
+  // The ground is in it, not only the sky: brighter than space all along the lower edge.
+  const darkest = await page.evaluate(async (data) => {
+    const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const cv = new OffscreenCanvas(img.width, img.height);
+    const cx = cv.getContext("2d")!;
+    cx.drawImage(img, 0, 0);
+    const parts = Array.from({ length: 8 }, (_, i) => cx.getImageData(i * 240, 560, 240, 60).data);
+    return Math.min(...parts.map((d) => d.reduce((sum, v, i) => (i % 4 === 3 ? sum : sum + v), 0) / ((d.length / 4) * 3)));
+  }, png.toString("base64"));
+  expect(darkest).toBeGreaterThan(35);
+  await page.setViewportSize(size);
+  await openFromMenu(page, "Options");
+  const colours = page.getByRole("radiogroup", { name: "Header picture colours" });
+  await expect(colours.getByRole("radio", { name: "Real colours" })).toBeChecked();
+  await colours.getByRole("radio", { name: "Colour scheme" }).click();
+  await expect(colours.getByRole("radio", { name: "Colour scheme" })).toBeChecked();
+  await page.screenshot({ path: `${OUT}/options-header-picture.png` });
+  await expect
+    .poll(async () => {
+      const now = await ground();
+      return now !== null && now !== real;
+    })
+    .toBe(true);
+  // Kept for the next start.
+  await page.reload();
+  await expect(page.locator(".header-art canvas")).toHaveCount(2);
+  expect(await page.evaluate(() => localStorage.getItem("edexo.headerArt.colours"))).toBe("scheme");
+  await openFromMenu(page, "Options");
+  const how = page.getByRole("radiogroup", { name: "Header picture", exact: true });
+  await how.getByRole("radio", { name: "Off" }).click();
+  await expect(page.locator(".header-art canvas")).toHaveCount(0);
+  await expect(colours).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("notices: Send a test notice puts one on the bell", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/");
   await expect(page.locator(".body-pane")).toBeVisible({ timeout: 60_000 });
   await openFromMenu(page, "Options");
-  const fold = page.locator(".fold-toggle", { hasText: "Notify me" });
-  if ((await fold.getAttribute("aria-expanded")) !== "true") await fold.click();
+  await optionsPage(page, "notices").click();
   await page.getByRole("button", { name: "Send a test notice" }).click();
-  await expect(page.getByText(/Sent: look at the mail icon/)).toBeVisible();
+  await expect(page.getByText(/Sent: look at the bell/)).toBeVisible();
   const items = await page.request.get("/api/state?channel=app").then((r) => r.json());
   expect(JSON.stringify(items)).toContain("Test notice");
   expect(errors).toEqual([]);
@@ -1924,8 +2113,8 @@ test("boxels: Add a boxel by any system of it, filter its systems, and the scree
   expect(total).toBeGreaterThanOrEqual(6);
   // One search bar, and what it looks at. "d3-5" also takes -50 .. -59, -500 .. -599 … when the boxel is that long.
   await screen.getByRole("button", { name: "What the search looks at" }).click();
-  await page.getByRole("option", { name: "System name" }).click();
-  await screen.getByLabel("Filter by system name").fill("d3-5");
+  await page.getByRole("option", { name: "a name" }).click();
+  await screen.getByLabel("Show only systems with a name").fill("d3-5");
   const expected = Array.from({ length: total }, (_, n) => String(n)).filter((n) => n.startsWith("5")).length;
   await expect(table).toHaveAttribute("aria-rowcount", String(expected + 1));
   await expect(screen.locator(".boxel-filter")).toContainText(
@@ -1988,7 +2177,8 @@ test("system map: opens from the system card and draws the fixture body", async 
   await expect.poll(() => legend.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(!wasOpen);
   await legend.locator("summary").click();
   // A body on the map opens its facts.
-  await page.locator("g.system-map-node-g").last().click();
+  // A click event, not a mouse position: rings and markers may lie over the middle of the group.
+  await page.locator("g.system-map-node-g").last().dispatchEvent("click");
   await expect(page.locator(".body-detail-kv-label").first()).toBeVisible();
   // Its tab's × closes the map (Escape, as a pop-up, with Tab view off).
   await closeScreen(page, "System map");

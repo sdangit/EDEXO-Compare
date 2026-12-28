@@ -7,12 +7,31 @@
   flex-direction: column;
   gap: 0.6rem;
 }
+/*
+  As a pop-up (tab view off) as wide as the Session log's frame says, min(96vw, 80rem): the base .modal-panel rule
+  capped it at 640 px, which left the module list 238 px wide beside the ship (Fable review 2026-12-15 G7). In a tab
+  it fills the tab (tabs.css).
+*/
+.modal-panel--eng {
+  max-width: min(96vw, 80rem);
+}
 .eng-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
+}
+/* A change to the shopping list the PC did not take: on every view until it is saved. */
+.eng-savefailed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+  margin: 0;
+  padding: 0.45rem 0.7rem;
+  color: var(--text);
+  border: 1px solid var(--warn);
 }
 .eng-shippick {
   display: flex;
@@ -50,15 +69,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.4rem;
-}
-.eng-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  margin: 0.3rem 0 0.6rem;
-}
-.eng-chips .is-fitted {
-  border-color: var(--accent);
 }
 .eng-h4 {
   margin: 0.8rem 0 0.35rem;
@@ -101,7 +111,7 @@
   /* Solid under the tint: nothing shows through while it stays in view. */
   background: linear-gradient(var(--accent-a06), var(--accent-a06)), var(--panel);
 }
-/* Modules → Plan from EDSY. */
+/* Modules → Paste an EDSY build. */
 .eng-plan {
   display: grid;
   gap: 0.5rem;
@@ -123,6 +133,42 @@
 .eng-plan__table tr.is-done td {
   color: var(--text-dim);
 }
+/* Paste an EDSY build → side by side (BuildCompare). */
+.eng-cmp {
+  display: grid;
+  gap: 0.4rem;
+}
+.eng-cmp__scroll {
+  overflow-x: auto;
+}
+.eng-cmp__table td {
+  vertical-align: top;
+}
+.eng-cmp__table td:first-child {
+  white-space: nowrap;
+}
+.eng-cmp__name,
+.eng-cmp__eng {
+  display: block;
+}
+.eng-cmp__row.is-same:not(.is-values) td {
+  color: var(--text-dim);
+}
+.eng-cmp__row.is-engineering td:nth-child(n + 2),
+.eng-cmp__row.is-module td:nth-child(n + 2),
+.eng-cmp__row.is-buildOnly td:nth-child(3),
+.eng-cmp__row.is-shipOnly td:nth-child(2) {
+  background: var(--accent-a06);
+}
+.eng-cmp__table .eng-badge {
+  margin-left: 0.4rem;
+}
+.eng-cmp__values td {
+  padding: 0.2rem 0.5rem 0.6rem 1.6rem;
+}
+.eng-cmp__mods {
+  max-width: 40rem;
+}
 /* Under the ship: EDSY / SLEF export. */
 .eng-shipexport {
   display: flex;
@@ -137,19 +183,27 @@
 .eng-shipexport__err {
   color: var(--warn);
 }
+/*
+  The right column is the container its two parts are laid out by (Fable review 2026-12-15 G7): the dialog is
+  min(96vw, 80rem), so a breakpoint on the window gave one dialog width two layouts and put the panel under the list at
+  1,366 px with 966 px free.
+*/
 .eng-ship__right {
+  min-width: 0;
+  container: eng-right / inline-size;
+}
+.eng-ship__cols {
   display: grid;
   gap: 0.8rem;
-  min-width: 0;
   align-items: start;
 }
 .eng-ship__detail {
   min-width: 0;
   scroll-margin-top: 0.5rem;
 }
-/* A wide window: the module's panel beside the list, in view while the list scrolls (Fable review E1). */
-@media (min-width: 1400px) {
-  .eng-ship__right {
+/* Room for both (20 + 26 rem and the gap): the module's panel beside the list, in view while the list scrolls (Fable review E1). */
+@container eng-right (min-width: 47rem) {
+  .eng-ship__cols {
     grid-template-columns: minmax(20rem, 1fr) minmax(26rem, 1.25fr);
   }
   .eng-ship__detail {
@@ -281,6 +335,28 @@
 .eng-detail__head h3 {
   margin: 0;
 }
+/* The panel's close (Nimblor 2026-12-19): last in the head, at its right end. */
+.eng-detail__close {
+  order: 9;
+  margin-left: auto;
+  padding: 0 0.4rem;
+  border: 1px solid var(--accent-a20);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: var(--fs-md);
+  line-height: 1.3;
+  cursor: pointer;
+}
+.eng-detail__close:hover,
+.eng-detail__close:focus-visible {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.eng-detail__build {
+  margin: 0.15rem 0 0.35rem;
+  color: var(--accent-bright);
+}
 .eng-now p {
   margin: 0.25rem 0;
 }
@@ -338,31 +414,6 @@
   fill: var(--accent-bright);
   stroke: var(--accent-bright);
 }
-.eng-bp__grades {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.3rem;
-  margin-bottom: 0.4rem;
-}
-.eng-grade {
-  min-width: 2.4rem;
-  padding: 0.15rem 0.4rem;
-  border: 1px solid var(--accent-a25);
-  border-radius: 4px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.eng-grade.is-on {
-  border-color: var(--accent-bright);
-  background: var(--accent-a22);
-}
-.eng-grade.is-done {
-  opacity: 0.45;
-  cursor: default;
-}
 .eng-add {
   margin-left: auto;
 }
@@ -383,6 +434,21 @@
 }
 .eng-badge.is-dim {
   color: var(--text-faint);
+}
+/* A blueprint that charges Merc Coin a roll (Operations' currency): the accent, so it reads as a cost, not a state. */
+.eng-badge.is-merc {
+  color: var(--accent);
+  cursor: help;
+}
+/* A ship stored on a carrier: a fleet carrier outlined, a squadron's filled. */
+.eng-badge.is-carrier {
+  margin-left: 0;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.eng-badge.is-squadron {
+  background: var(--accent);
+  color: var(--surface-0);
 }
 .eng-ingr {
   display: grid;
@@ -421,7 +487,6 @@
 .eng-fx li.is-fitted {
   background: var(--accent-a06);
 }
-.eng-fx__head,
 .eng-synth__gh,
 .eng-card__title {
   display: flex;
@@ -590,6 +655,16 @@
   align-items: center;
   gap: 0.3rem;
 }
+.eng-inv__search {
+  width: min(16rem, 100%);
+}
+/* The Engineers search (owner 2026-12-20): beside the mode chips, the rest of the row; fields are themed in
+   primitives.css. */
+.eng-engineers__bar .eng-search {
+  flex: 1 1 14rem;
+  max-width: 24rem;
+  min-width: 0;
+}
 
 /* On foot, list. */
 .eng-gear {
@@ -662,6 +737,13 @@
 .eng-shiphead .eng-shipexport {
   margin-top: 0;
 }
+/* The kept build's line (shipBuilds.ts): its own row under the counts and buttons. */
+.eng-shiphead__build {
+  flex-basis: 100%;
+}
+.eng-plan__refused {
+  color: var(--warn);
+}
 .eng-ship--nopic {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -671,12 +753,16 @@
 .eng-modrow--ship {
   grid-template-columns: minmax(8rem, 1fr) auto minmax(7.5rem, auto);
 }
+/*
+  One line where the row has room; wrapped where it has not (a phone, a narrow list column): kept on one line it ran over
+  the blueprint and its grade ("G4: short 3 materials after the ones above", 2026-12-15).
+*/
 .eng-modrow__state {
   justify-self: end;
   color: var(--text-dim);
   font-size: var(--fs-2xs);
   text-align: right;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 .eng-modrow__state.is-ready {
   color: var(--ok-bright);
@@ -691,6 +777,20 @@
   color: var(--accent-bright);
 }
 .eng-modrow__state.is-never {
+  color: var(--text-faint);
+}
+/* Against a kept build (buildTemplate.ts). */
+/* At the build's grade, or past it on the same blueprint: fine (owner 2026-12-20). */
+.eng-modrow__state.is-match,
+.eng-modrow__state.is-above {
+  color: var(--accent-bright);
+}
+.eng-modrow__state.is-fit,
+.eng-modrow__state.is-flag,
+.eng-shiphead__flag {
+  color: var(--warn);
+}
+.eng-modrow__state.is-extra {
   color: var(--text-faint);
 }
 .eng-modsbox {
@@ -729,6 +829,55 @@
 }
 .eng-engs tr.is-pick td {
   background: var(--accent-a06);
+}
+/* "up to G5" on one line (it wrapped to "up to / G5" on a wide window; Fable review 2026-12-13 R4). */
+.eng-engs--offers td:nth-child(2) {
+  white-space: nowrap;
+}
+/*
+  A phone (Fable review 2026-12-15 G6: at 420 px the names wrapped a word a line and the distance left the screen):
+  each engineer on two lines, the name and the distance, then the grade, the standing and the base.
+*/
+@media (max-width: 600px) {
+  .eng-engs--offers,
+  .eng-engs--offers tbody {
+    display: block;
+  }
+  .eng-engs--offers tr {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 0.1rem 0.5rem;
+    padding: 0.3rem 0.5rem;
+    border-bottom: 1px solid var(--accent-a06);
+  }
+  .eng-engs--offers tr.is-pick {
+    background: var(--accent-a06);
+  }
+  .eng-engs--offers td,
+  .eng-engs--offers tr.is-pick td {
+    min-width: 0;
+    padding: 0;
+    border-bottom: 0;
+    background: none;
+  }
+  .eng-engs--offers td:nth-child(1) {
+    grid-area: 1 / 1 / 2 / 4;
+    overflow-wrap: anywhere;
+  }
+  .eng-engs--offers td:nth-child(5) {
+    grid-area: 1 / 4;
+  }
+  .eng-engs--offers td:nth-child(2) {
+    grid-area: 2 / 1;
+  }
+  .eng-engs--offers td:nth-child(3) {
+    grid-area: 2 / 2;
+  }
+  .eng-engs--offers td:nth-child(4) {
+    grid-area: 2 / 3 / 3 / 5;
+    overflow-wrap: anywhere;
+  }
 }
 .eng-star {
   color: var(--accent-bright);
@@ -838,4 +987,215 @@
 }
 .eng-bpnote.is-merc {
   border-left-color: var(--info);
+}
+
+/* Engineers (EngineersView.tsx): one card an engineer (Nimblor 2026-12-19). */
+.eng-kinds {
+  flex-wrap: wrap;
+}
+.eng-engcards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+.eng-engcards--unlocks {
+  grid-template-columns: repeat(auto-fill, minmax(min(22rem, 100%), 1fr));
+}
+.eng-engcard {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--accent-a15);
+  border-radius: 6px;
+  background: var(--panel);
+  min-width: 0;
+}
+.eng-engcard.is-unlocked {
+  border-color: var(--accent-a30, var(--accent-a20));
+}
+.eng-engcard__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.3rem;
+  margin-bottom: 0.3rem;
+}
+.eng-engcard__name {
+  color: var(--accent-bright);
+}
+.eng-engcard__head .eng-badge {
+  margin-left: 0.2rem;
+}
+.eng-engcard__where {
+  flex-basis: 100%;
+}
+.eng-engcard__mods {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-sm);
+}
+.eng-engcard__mods li {
+  padding: 0.05rem 0;
+}
+.eng-engcard__grade {
+  display: inline-block;
+  min-width: 1.7rem;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+.eng-engcard__grade.g5 {
+  color: var(--ok-bright);
+}
+.eng-engcard__grade.g4 {
+  color: var(--accent-bright);
+}
+.eng-engcard__steps {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.2rem 0.6rem;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.eng-engcard__steps dt {
+  color: var(--text-dim);
+}
+.eng-engcard__steps dd {
+  margin: 0;
+}
+.eng-engcard__steps .eng-ingr {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 0 0.2rem;
+}
+/* A phone: the kinds in one row that scrolls sideways, not 14 chips stacked above the cards. */
+@media (max-width: 600px) {
+  .eng-kinds {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .eng-kinds .fdb-chip {
+    flex: none;
+  }
+}
+
+/* Side by side in sections (BuildCompare SideBySide, owner 2026-12-20): one card a section, the same rows dimmed. */
+.eng-cmp__legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 1.2rem;
+  margin: 0 0 0.4rem;
+}
+.eng-cmpcards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(23rem, 100%), 1fr));
+  gap: 0.6rem;
+  align-items: start;
+}
+.eng-cmpcard {
+  min-width: 0;
+  padding: 0.35rem 0.5rem 0.4rem;
+  border: 1px solid var(--accent-a15);
+  border-radius: 6px;
+  background: var(--panel);
+}
+.eng-cmpcard__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.eng-cmpcard__table thead th {
+  padding: 0.15rem 0.35rem 0.3rem;
+  border-bottom: 1px solid var(--accent-a20);
+  color: var(--text-dim);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.eng-cmpcard__table thead th:first-child {
+  color: var(--accent-bright);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: normal;
+}
+.eng-cmpcard__table thead th.eng-num {
+  text-align: right;
+}
+.eng-cmpcard__table tbody th,
+.eng-cmpcard__table td {
+  padding: 0.15rem 0.35rem;
+  border-bottom: 1px solid var(--accent-a06);
+}
+.eng-cmpcard__table tbody th {
+  font-weight: 400;
+  text-align: left;
+}
+.eng-cmpcard__table td {
+  white-space: nowrap;
+}
+.eng-cmpcard__table tr:last-child th,
+.eng-cmpcard__table tr:last-child td {
+  border-bottom: 0;
+}
+.eng-cmpcard__table .eng-cmp__sub th {
+  padding-left: 1.2rem;
+  color: var(--text-dim);
+}
+.eng-cmpcard__table tr.is-same th,
+.eng-cmpcard__table tr.is-same td {
+  color: var(--text-faint);
+}
+/* The Save bar (PlanFromEdsy). */
+.eng-plan__save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.6rem;
+  margin: 0.2rem 0 0.5rem;
+}
+@media (max-width: 600px) {
+  .eng-cmpcard__table td {
+    white-space: normal;
+  }
+  .eng-cmpcard__table tbody th,
+  .eng-cmpcard__table td,
+  .eng-cmpcard__table thead th {
+    padding-left: 0.2rem;
+    padding-right: 0.2rem;
+  }
+}
+.eng-plan__saved {
+  color: var(--ok-bright);
+  font-weight: 600;
+}
+
+/* The build editor (BuildEditor.tsx, owner 2026-12-20). */
+.eng-editor__table select {
+  max-width: 100%;
+  font-size: var(--fs-sm);
+}
+.eng-editor__table td {
+  vertical-align: middle;
+}
+.eng-editor__table tr.is-changed td {
+  background: var(--accent-a06);
+}
+.eng-editor__table tr.is-changed td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.eng-editor__save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  margin: 0.6rem 0;
+}
+.eng-editor__save input[type="text"] {
+  width: min(16rem, 60vw);
+}
+.eng-editor__target {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
 }

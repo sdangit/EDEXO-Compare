@@ -50,7 +50,6 @@ export interface RemoteViewDTO {
   state: "loading" | "ready" | "error";
   error?: string;
   fetchedAt?: string;
-  sourceUpdatedAt?: string | null;
   bodyCount?: number;
   bioBodyCount?: number;
   /** See {@link RemoteSystemRecord.signalBodyCount}. */
@@ -62,4 +61,6 @@ export interface RemoteViewDTO {
    * (Fable review 2026-12-13 P2). Absent once it lands, or when nothing is missing.
    */
   filling?: boolean;
+  /** That fill failed and a field the species chances read is still missing (tried again after 10 minutes). */
+  fillFailed?: boolean;
 }

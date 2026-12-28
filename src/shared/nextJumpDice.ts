@@ -14,7 +14,7 @@ import type { RankBand } from "./galacticRanks.js";
 export type NextJumpDiceSource = "scan" | "honk" | "others" | "boxel" | "dice" | "list";
 
 export interface NextJumpDiceCell {
-  /** What the cell shows ("4,210 My", "≈ 10", "High", "1.19 M☉"). */
+  /** What the cell shows ("4,210 My", "≈ 16 · 28 % none", "High", "1.19 M☉"). */
   text: string;
   /** The hover text: what the value is and where it comes from. */
   title: string;
@@ -37,7 +37,17 @@ export interface NextJumpDiceDTO {
   birthMass: NextJumpDiceCell | null;
   /**
    * A planetary nebula (shared/planetaryNebula.ts): known (EDAstro's list, from "list") or possible (the arrival
-   * star's age, from "scan" / "others"); null when neither. Absent from an older server.
+   * star's age, from "scan" / "others"; with no age known, the system's dice, from "dice"); null when none of them.
+   * Absent from an older server.
    */
   nebula?: NextJumpDiceCell | null;
+  /**
+   * How often a system like it holds biology, and an Earth-like, water or ammonia world (shared/systemHolds.ts): by its
+   * main star, the boxel's metallicity and its dice, and by its body count once a honk has it. Null once every body of
+   * it is scanned, or without dice. Absent from an older server.
+   */
+  biology?: NextJumpDiceCell | null;
+  worlds?: NextJumpDiceCell | null;
+  /** Stratum Tectonicas, the same way: only where one system in ten or more like it holds it. */
+  tectonicas?: NextJumpDiceCell | null;
 }

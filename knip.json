@@ -3,6 +3,7 @@
   "entry": [
     "src/server/devEntry.ts",
     "src/server/finderWorker.ts",
+    "src/server/journalRebuildWorker.ts",
     "src/client/aim/readerWorker.ts",
     "src/client/headerArt/skyWorker.ts",
     "src/feeder/*.ts",
@@ -12,5 +13,5 @@
     "src/client/*.html"
   ],
   "project": ["src/**/*.{ts,tsx}", "electron/**/*.cjs", "scripts/**/*.{ts,mjs,cjs}"],
-  "ignore": ["docs/**", "tests/tmpdbg/**", "**/*.gen.ts"]
+  "ignore": ["docs/**", "**/*.gen.ts"]
 }

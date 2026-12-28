@@ -24,7 +24,10 @@
  * always looks the same; its statistics (band count, contrast, eddies, storms) follow the class.
  *
  * Nudged giants: an always-nudged giant builds its ladder from a hidden temperature in its class's nudge range; the
- * look uses the middle of that range (class II: no green predicted until the nudge is solved).
+ * look uses the middle of that range, or the hidden temperature itself where it is known: a catalogued green class II
+ * (shared/classIIGreenLooks.ts) takes its measured one, 270 K (bottom layer green) or 258.333344 K (second layer green),
+ * and, like every giant green on rung 1, 2, 4 or 5, is drawn by the game's palette spline (GAME_CURVE); on rungs 1-2
+ * its overshoot above the green stop is the pink of those discs.
  */
 import {
   gasGiantDensity,
@@ -35,6 +38,7 @@ import {
   cracksOf,
   type LadderClass,
 } from "./gggLadder";
+import { classIIGreenTempK } from "./classIIGreenLooks";
 import {
   BAND_SHAPE,
   CLASS_III_SWITCH,
@@ -69,6 +73,10 @@ export interface GasGiantLookInput {
   seed?: string | number;
   /** False when the temperature is EDSM's rounded one: no default green from it (a rung "on" a crack by rounding). */
   tempPrecise?: boolean;
+  /** The body's name: a catalogued green class II takes its measured hidden temperature (shared/classIIGreenLooks.ts). */
+  bodyName?: string | null;
+  /** An always-nudged giant's hidden temperature when known (overrides the catalogue); outside the nudge range: ignored. */
+  hiddenTempK?: number | null;
 }
 
 export interface GasGiantLook {
@@ -78,6 +86,15 @@ export interface GasGiantLook {
   nudge: "none" | "maybe" | "always";
   /** For a nudged giant: the range its hidden temperature lies in. */
   nudgeRangeK: readonly [number, number] | null;
+  /** The known hidden temperature the ladder was built from (a catalogued green class II); null: none known. */
+  hiddenTempK: number | null;
+  /**
+   * How the field reads the stops: "kernel" (the Gaussian mix fitted on his photos), or "spline" (the game's palette rule,
+   * GAME_CURVE) for a giant green on rung 1, 2, 4 or 5; on rungs 1-2 its overshoot above the green stop is the pink.
+   */
+  blend: "kernel" | "spline";
+  /** For blend "spline": the field's reach along the stops (s = FIELD.centre - splineSpread * z); else null. */
+  splineSpread: number | null;
   rungs: number[];
   /** Crack interval of each rung (0 = below the first crack). */
   layers: number[];
@@ -190,6 +207,91 @@ export function setGreenKernel(k: number): void {
 export const GREEN_KERNEL_UP: Record<string, number> = { IV: 2.7 };
 
 /**
+ * Research only (1.4.9 plan item 9): how the field reads the seven stops. "kernel" (the shipped look) = the Gaussian
+ * mix above; "spline" = the game's own palette rule (docs/perf/1.4.9/c2/c2_lib.py spline_W: cubic Hermite pieces
+ * between neighbouring stops, tangent = next stop minus previous, the ends their own piece) read at the field's stop
+ * position, smoothed by a Gaussian `width` stops wide (0 = the bare spline), with no green reach of its own.
+ */
+let STOP_BLEND: { mode: "kernel" | "spline"; width: number } = { mode: "kernel", width: 0 };
+export function setStopBlend(mode: "kernel" | "spline", width = 0): void {
+  STOP_BLEND = { mode, width };
+}
+/**
+ * The game's own palette rule (look.blend "spline") for a giant green on rung 1, 2, 4 or 5 (green stop 0, 1, 3, 4):
+ * the stops mixed by the game's cubic spline in sRGB, the palette texture's own encoding, with the game's green stop
+ * (gameGreenLab) and the field reaching GAME_CURVE[green stop] along the stops (s = FIELD.centre - reach * z); null:
+ * the kernel draws that stop. The spline's overshoot above a low green stop is the pink of those discs; the photo green
+ * of DEFAULT_GREEN_LAB is too dim to make any.
+ *  - Rungs 1-2, reach 0.65. Class II (shared/classIIGreenLooks.ts, ED-GGG's 15 pictures, fable-ggg-breakdown §15.7;
+ *    docs/perf/1.4.9/c2look/c2look_fit.ts): the nine bottom-green discs at 0-0.21 % pink and no green (pictures
+ *    0-0.49 %), the six second-layer ones at 2.8-10.9 % pink (median 7.0; pictures 6.8-18.9); on ED-GGG's own pixel
+ *    rules green error 0.004, pink 0.021 (spline/sp_measure_low.out). #59 (class III, rung 2): pink 0.10 against the
+ *    shot's 0.39, the kernel none.
+ *  - Rung 3: the kernel. On the six System map shots a wide curve (reach 1.6) is closer on lightness spread and
+ *    saturation (5 of 6) but further on hue (5 of 6) and green share (4 of 6): not shown better.
+ *  - Rung 4, reach 0.25: the four discs green all over (#1, #6, #21, #62). Against ED-GGG's System map shots (disc
+ *    medians) the kernel's mix with the stop above dulls them, hue 98 / saturation 0.50 / value 0.54 / lightness spread
+ *    5.3, the curve 110 / 0.72 / 0.65 / 11.0, the shots 116 / 0.80 / 0.65 / 11.9; green share 0.93 (kernel 1.00, shots
+ *    0.99), pink 0.01 (close-ups 0.004). Closer on 3-4 of the 4 discs per measure.
+ *  - Rung 5, reach 0.65 (11 GGGs): against the System map shots the kernel draws them 20° too yellow and flat (hue
+ *    86 / lightness spread 3.0 against 106 / 13.7), the curve 104 / 7.6, closer on spread for 11 of 11 and on hue for
+ *    9 of 11; green share the same (0.72, shots 0.72), pink 0.008.
+ *  - Rung 6 (class IV, two GGGs): the kernel; its reach above the field's middle (GREEN_KERNEL_UP) paints their polar
+ *    green, the curve at any reach 0.65-1.4 leaves 0.10-0.26 of the disc green against 0.61.
+ * docs/ggg-class2-looks-shaders-21122026.md §3-§4.
+ */
+export const GAME_CURVE: (number | null)[] = [0.65, 0.65, null, 0.25, 0.65, null, null];
+/** Research: the curve's reach per green stop (index = green stop; null = the kernel). */
+export function setGameCurve(reach: (number | null)[]): void {
+  for (let k = 0; k < 7; k++) GAME_CURVE[k] = reach[k] ?? null;
+}
+/**
+ * The game's green stop, sRGB (4, 248, 4) before the layer's strength, at layer k's strength 1 - 0.05 (k + 1) (k = 0 the
+ * bottom layer: 0.95, as Braisoo's palette reads 3.8, 235.6, 4.1; ggg-class2-look §9.11, §9.24-§9.25), in CIELAB.
+ */
+export function gameGreenLab(k: number): Lab {
+  return srgbToLab([4, 248 * (1 - 0.05 * (k + 1)), 4]);
+}
+/** The game's palette rule: the seven stop weights at stop position s (1 = bottom rung ... 7 = top). */
+function splineWeights(s: number, out: number[]): void {
+  out.fill(0);
+  const x = Math.min(6, Math.max(0, s - 1));
+  const k = Math.min(5, Math.floor(x));
+  const t = x - k;
+  const h00 = 2 * t ** 3 - 3 * t ** 2 + 1;
+  const h10 = t ** 3 - 2 * t ** 2 + t;
+  const h01 = -2 * t ** 3 + 3 * t ** 2;
+  const h11 = t ** 3 - t ** 2;
+  out[k]! += h00;
+  out[k + 1]! += h01;
+  for (const [node, hh] of [
+    [k, h10],
+    [k + 1, h11],
+  ] as const) {
+    const a = node === 0 ? 0 : node === 6 ? 5 : node - 1;
+    const b = node === 0 ? 1 : node === 6 ? 6 : node + 1;
+    out[b]! += hh;
+    out[a]! -= hh;
+  }
+}
+const SPLINE_TAPS = Array.from({ length: 13 }, (_, i) => (i - 6) / 2); // -3 .. 3 widths
+const SPLINE_TAP_W = SPLINE_TAPS.map((o) => Math.exp(-0.5 * o * o));
+const SPLINE_TAP_SUM = SPLINE_TAP_W.reduce((a, b) => a + b, 0);
+function stopWeightsSpline(s: number, width: number): number[] {
+  const w = [0, 0, 0, 0, 0, 0, 0];
+  const one = [0, 0, 0, 0, 0, 0, 0];
+  if (width <= 0) {
+    splineWeights(s, w);
+    return w;
+  }
+  for (let i = 0; i < SPLINE_TAPS.length; i++) {
+    splineWeights(s + SPLINE_TAPS[i]! * width, one);
+    for (let k = 0; k < 7; k++) w[k]! += (SPLINE_TAP_W[i]! / SPLINE_TAP_SUM) * one[k]!;
+  }
+  return w;
+}
+
+/**
  * Texture per class: eddies (how far band edges are stirred, in latitude radians), streaks (fine along-band noise),
  * storms (oval spots per hemisphere-facing disc, their size as a share of the radius, light or dark). From the class
  * medians of his photos (giant_texture.json: spots, fine, coherence), as statistics only.
@@ -250,8 +352,10 @@ export const LAYER_ARRANGE: {
   remap: boolean;
   poleFade: Record<string, number>;
 } = {
-  // docs/perf/1.4.7/layers (2026-12-14, variant f2): on the half of his photos it was tuned on, the arrangement score
-  // 7.95 -> 6.17; on the other half 7.27 -> 5.81; colour quantiles unchanged (dE 9.26 -> 9.31, 9.82 -> 9.84)
+  // docs/perf/1.4.7/layers (2026-12-14, variant f2 / hf2), the final score (with peakedness and the equator share):
+  // on the half of his photos it was tuned on 10.72 -> 7.87, on the other half 9.37 -> 7.76; colour quantiles
+  // unchanged (dE 9.26 -> 9.31, 9.82 -> 9.84). (7.95 -> 6.17 and 7.27 -> 5.81 were the same variant on the earlier
+  // score, before those two terms; review 2026-12-15 §5.)
   bands: 0.8,
   sharp: 5,
   streak: 1.25,
@@ -259,6 +363,152 @@ export const LAYER_ARRANGE: {
   remap: true,
   poleFade: { I: 1, ammonia: 1, water: 0.6, V: 1 },
 };
+
+/**
+ * The wind's footprint: how drawn-out, level and smooth-edged the pattern is. Measured on his System map photos
+ * unrolled to latitude x longitude at the map's own view and on this model's pattern the same way
+ * (docs/ggg-wind-research-18122026.md §6, docs/perf/1.4.9/wind/w9_score.py):
+ *  - eddy[class], streak[class]: scale on the class's eddies (how far band edges wander) and fine streaks;
+ *  - calm: how strongly the body's own draw moves its pattern. The game gives each giant its own level of turbulence,
+ *    which nothing in the journal sets (45 numbers tested) and which the cloud layers explain only in part. Two parts,
+ *    both from the body's seed (gasGiantWindDraw): the game's c4.x, which sets the streaks' length (GAS_GIANT_C4X),
+ *    and the rest of the game's per-body numbers, which no one has tied down yet (a normal draw). Not the planet's real
+ *    values: the spread of a class's looks is the game's;
+ *  - mix: how much of each part goes into the eddies' and blotches' strength (turbC, turbR) and into the length of the
+ *    features along the band (lenC, lenR);
+ *  - warp: how far the fine streaks are bent by the eddies, as a share of the class's own (unscaled) eddy. His photos
+ *    show straight band edges under slanted streaks: the streaks follow the stirring, the band edges hardly do.
+ */
+export const WIND_SHAPE: {
+  eddy: Record<string, number>;
+  streak: Record<string, number>;
+  calm: number;
+  mix: { turbC: number; turbR: number; lenC: number; lenR: number };
+  hotMix: { turbR: number; lenR: number } | null;
+  warp: number;
+  c4xScale: number;
+  hotOwn: boolean;
+  c4yAcross: number;
+} = {
+  // docs/perf/1.4.9/wind (2026-12-19), tuned on a quarter of his ringless photos, checked on two other quarters, then
+  // run on all 847: the six measures' mean distance from the photos (w9_score.py "shape") 0.450 -> 0.186, the wind
+  // axis's gap over the class-and-layer groups 0.41 -> 0.33.
+  // eddy: the band edges as straight as his photos' (ripple of class I / II / V: photos 0.26 / 0.29 / 0.16 deg, drawn
+  // 0.69 / 0.76 / 0.51 before, 0.38 / 0.28 / 0.21 with these). Class III keeps its own (0.73 against 0.67 deg). The
+  // owner's choice 2026-12-19, by eye on photo sheets, knowing that the 1.4.7 arrangement score, whose banding and
+  // edge terms were measured side-on, goes from 7.96 to 10.74 with it (docs/ggg-wind-research-18122026.md §9).
+  eddy: { I: 0.3, II: 0.25, IV: 0.4, V: 0.3, ammonia: 0.5, water: 0.4, waterGiant: 0.4, heliumRich: 0.4, helium: 0.4 },
+  streak: { II: 0.85, V: 0.7, ammonia: 0.7 },
+  // The game's own per-body numbers (1.4.9 plan items 1 and 5; docs/ggg-wind-research-18122026.md §11), tuned on
+  // half of his photos and run on all 847: shape 0.186 -> 0.187 (the same), the wind axis over the class-and-layer
+  // groups r +0.82 -> +0.85, and each body now follows the game's numbers as his photos do: per unit of c4.x, ln along
+  // +0.35 (photos +0.36), ln smear +0.38 (+0.44), the wind axis +0.71 (+0.68); per unit of c4.y's own part, ln across
+  // -0.31 (-0.31), ln smear +0.40 (+0.34), ln along +0.10 (+0.03).
+  calm: 0.45,
+  // c4.x sets the length along the band only (his photos: ln across -0.04 per unit c4.x); the rest of the draw the
+  // eddies' strength and a little of the length; from 650 K up, where c4.x has no spread, the rest carries the length
+  mix: { turbC: 0, turbR: 1, lenC: 1.5, lenR: 0.2 },
+  hotMix: { turbR: 1, lenR: 0.5 },
+  warp: 0.6,
+  // The per-body draw is the game's c4.x (GAS_GIANT_C4X): its distance from the class's middle in units of c4xScale
+  // takes the place of a normal score; hotOwn: from C4X_HOT_K up the middle is C4X_HOT itself (those bodies keep the
+  // look they were tuned to), else the class's.
+  c4xScale: 0.73,
+  hotOwn: true,
+  // c4.y (GAS_GIANT_C4Y): how much a body's own part of it makes the fine streaks thinner across the band, as a factor
+  // exp(c4yAcross x part) on their across-band frequency (on the eddies too it shortened the streaks along the band,
+  // which his photos do not show)
+  c4yAcross: 2,
+};
+
+/**
+ * The game's own per-body wind draw (docs/ggg-wind-research-18122026.md §10.5-10.6, 1.4.9 plan item 1): the number
+ * c4.x the game hands its planet-picture shader. It sets how far the streaks run along the band: inside a class +0.66
+ * against the streak length in his photos (131 bodies), and the game's own 256 px pictures
+ * agree. From 650 K up it is about -0.9 on every body (short streaks: class III's hot end, IV, V); below that it is a
+ * draw from -1 to +1 that no Scan number sets. Measured on 1,321 giants (w13_refit.py, after the seventh System map
+ * pass; first fitted on 382): per class the 10 / 25 / 50 / 75 / 90 % points below 650 K, and the share at exactly +1.
+ * The look draws it from the body's seed with its class's spread: the spread of looks inside a class is the game's,
+ * one planet's own value stays unknown.
+ */
+export const GAS_GIANT_C4X: Readonly<Record<string, { q: readonly [number, number, number, number, number]; top: number }>> = {
+  I: { q: [-0.3, 0.09, 0.42, 0.79, 1], top: 0.15 },
+  II: { q: [-0.29, 0.15, 0.54, 0.88, 1], top: 0.19 },
+  III: { q: [-0.31, -0.06, 0.27, 0.58, 0.94], top: 0.09 },
+  water: { q: [-0.19, 0.19, 0.56, 1, 1], top: 0.29 },
+  ammonia: { q: [0.19, 0.39, 0.69, 0.95, 1], top: 0.25 },
+  heliumRich: { q: [-0.34, -0.04, 0.33, 0.72, 1], top: 0.14 },
+};
+/** Classes with no spread of their own measured: the nearest one's (IV and V are hot, so C4X_HOT, all but rarely). */
+const C4X_LIKE: Readonly<Record<string, string>> = { waterGiant: "water", helium: "heliumRich", IV: "III", V: "III" };
+/** From this temperature up c4.x is about -0.9 on every body (105 of 106 between -0.99 and -0.80, median -0.89). */
+export const C4X_HOT_K = 650;
+export const C4X_HOT = -0.88;
+
+const c4xSpread = (cls: string) => GAS_GIANT_C4X[cls] ?? GAS_GIANT_C4X[C4X_LIKE[cls] ?? "I"]!;
+
+/** c4.x at the share `u` (0..1) of the class's spread: through the measured points, the top share at +1. */
+export function c4xAt(cls: string, u: number): number {
+  const { q, top } = c4xSpread(cls);
+  return u >= 1 - top ? 1 : Math.min(1, throughPoints(q, u, -1, 1));
+}
+
+/** The value at the share u (0..1) through the 10 / 25 / 50 / 75 / 90 % points q, lo and hi at the ends. */
+function throughPoints(q: readonly number[], u: number, lo: number, hi: number): number {
+  const us = [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1];
+  const vs = [lo, ...q, hi];
+  for (let i = 1; i < us.length; i++)
+    if (u <= us[i]!) return vs[i - 1]! + ((vs[i]! - vs[i - 1]!) * (u - us[i - 1]!)) / (us[i]! - us[i - 1]!);
+  return hi;
+}
+
+/**
+ * The game's second per-body wind number, c4.y (docs/ggg-wind-research-18122026.md §12, 1.4.9 plan item 5): with c4.x
+ * held, it goes with the smear (+0.46 in his photos, +0.38 on the game's own 256 px pictures) through the length across
+ * the band (photos: ln across -0.31 per unit of c4.y, ln along +0.03). Unlike c4.x it follows the temperature: class I
+ * rises from about -0.7 below 80 K to +0.3 at 120-140 K, class III sits at -0.9, class V at +1. The look model already
+ * draws that part through its layers (its across falls with temperature in class I as the photos' does), so only the
+ * body's own part is drawn here: per class the 10 / 25 / 50 / 75 / 90 % points of c4.y around its middle (class I:
+ * around its line on the temperature, c4.y = 0.0109 T - 1.24), measured on 1,321 giants (w13_refit.py; first 595).
+ * Below 650 K only: its tie to the photos was measured there; from 650 K up (class III's hot end, IV, V) the body has
+ * no own part here.
+ */
+export const GAS_GIANT_C4Y: Readonly<Record<string, readonly [number, number, number, number, number]>> = {
+  I: [-0.46, -0.25, 0, 0.25, 0.43],
+  II: [-0.35, -0.18, 0, 0.24, 0.4],
+  III: [-0.11, -0.07, 0, 0.07, 0.12],
+  water: [-0.47, -0.23, 0, 0.27, 0.47],
+  ammonia: [-0.3, -0.13, 0, 0.19, 0.39],
+  heliumRich: [-0.57, -0.22, 0, 0.18, 0.35],
+};
+const C4Y_LIKE: Readonly<Record<string, string>> = { waterGiant: "water", helium: "heliumRich" };
+const c4yPart = (cls: string, u: number): number => {
+  const q = GAS_GIANT_C4Y[cls] ?? GAS_GIANT_C4Y[C4Y_LIKE[cls] ?? "I"]!;
+  return throughPoints(q, u, q[0] - (q[1] - q[0]), q[4] + (q[4] - q[3]));
+};
+
+/**
+ * The body's wind draw: its c4.x (from the seed, or C4X_HOT from 650 K up) with the score the pattern uses (z: 0 = the
+ * class's middle; above 0 calmer, longer streaks; below, more stirred, shorter), its own part of c4.y (y: 0 = the
+ * middle; above 0 thinner across the band), and the rest of the game's per-body draw as a normal score (r). Each from
+ * a stream of its own.
+ */
+export function gasGiantWindDraw(look: Pick<GasGiantLook, "cls" | "ladderTempK" | "seed">): {
+  c4x: number;
+  z: number;
+  y: number;
+  r: number;
+  hot: boolean;
+} {
+  const W = WIND_SHAPE;
+  const hot = look.ladderTempK >= C4X_HOT_K;
+  // each draw from a stream of its own (the waves, storms and envelope keep their numbers)
+  const c4x = hot ? C4X_HOT : c4xAt(look.cls, rand((look.seed ^ 0x7f4a7c15) >>> 0)());
+  const mid = hot && W.hotOwn ? C4X_HOT : c4xSpread(look.cls).q[2];
+  const r = normInv(0.02 + 0.96 * rand((look.seed ^ 0x3c6ef372) >>> 0)());
+  const y = hot ? 0 : c4yPart(look.cls, rand((look.seed ^ 0x6a09e667) >>> 0)());
+  return { c4x, z: (c4x - mid) / W.c4xScale, y, r, hot };
+}
 
 /** Inverse of the standard normal CDF (Acklam's rational approximation, |error| < 1.2e-9 relative). */
 function normInv(p: number): number {
@@ -294,7 +544,9 @@ export const GAS_GIANT_LAYER_TEXTURE: Record<string, { shade?: number; storms?: 
   "I:111": { shade: 1, storms: 2.07, bands: 0.94, mottle: 0.17 },
   "I:112": { shade: 0.764, storms: 4.0, bands: 0.86, mottle: 0.0 },
   "I:1:111": { shade: 0.667, storms: 2.83, bands: 0.96, mottle: 0.13 },
-  "II:333": { shade: 1.188, storms: 0.07, bands: 1.02, mottle: 0.97 },
+  // mottle 0.97 until 2026-12-19: at the map's view a class II is as drawn-out as any class (across 1.08 deg, smear
+  // 5.0 on his photos; drawn 1.83 and 2.5 with the blotches, 1.09 and 4.6 without), docs/perf/1.4.9/wind
+  "II:333": { shade: 1.188, storms: 0.07, bands: 1.02, mottle: 0.3 },
   "III:444": { shade: 1, storms: 1.72, bands: 1.12, mottle: 0.64 },
   "III:455": { shade: 1.103, storms: 0.73, bands: 0.95, mottle: 0.55 },
   "III:4:444": { shade: 1.035, storms: 1.48, bands: 1.05, mottle: 0.68 },
@@ -302,6 +554,9 @@ export const GAS_GIANT_LAYER_TEXTURE: Record<string, { shade?: number; storms?: 
   "III:555": { shade: 0.618, storms: 4.0, bands: 0.79, mottle: 1.72 },
   "III:566": { shade: 1, storms: 4.0, bands: 1.1, mottle: 1.72 },
   "III:5:566": { shade: 0.856, storms: 4.0, bands: 1.34, mottle: 1.8 },
+  // 784-799 K: the game keeps the mottled look to the class's end (6 photos; none was drawn before 2026-12-19)
+  "III:5:666": { shade: 0.7, storms: 4.0, bands: 1.34, mottle: 1.8 },
+  "III:666": { shade: 0.7, storms: 4.0, bands: 1.1, mottle: 1.72 },
   "IV:5:666": { shade: 0.789, storms: 2.15, bands: 0.63, mottle: 1.14 },
   "IV:666": { shade: 1, storms: 1.79, bands: 0.78, mottle: 0.96 },
   "IV:667": { shade: 1.025, storms: 0.03, bands: 0.79, mottle: 0.01 },
@@ -316,12 +571,30 @@ export const GAS_GIANT_LAYER_TEXTURE: Record<string, { shade?: number; storms?: 
   "water:333": { shade: 0.799, storms: 1.55, bands: 0.96, mottle: 0.82 },
 };
 
-/** The System map's band slant: bands rise to the right by this angle (radians), whatever the axial tilt. */
-export const MAP_BAND_SLANT = (11.5 * Math.PI) / 180;
+/**
+ * The System map's view of a gas giant, the same for every giant whatever its axial tilt: the bands rise to the right
+ * by MAP_BAND_SLANT and the planet is seen from MAP_VIEW_LAT above its equator, so the bands show as slight arcs
+ * (lower in the middle). Fitted on 153 well-banded photos of all classes: 12.5 deg (spread 1.0) and 7.5 deg (nine in
+ * ten between 4 and 10), docs/perf/1.4.9/wind/w7_view.py. Until 2026-12-19: 11.5 deg and side-on.
+ */
+export const MAP_BAND_SLANT = (12.5 * Math.PI) / 180;
+export const MAP_VIEW_LAT = (7.5 * Math.PI) / 180;
 
 // ---- colour maths (CIELAB D65 ↔ sRGB) ----
 const XN = 0.95047;
 const ZN = 1.08883;
+/** sRGB 0-255 to CIELAB (D65). */
+function srgbToLab([r, g, b]: Rgb): Lab {
+  const lin = (c: number) => ((c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const R = lin(r);
+  const G = lin(g);
+  const B = lin(b);
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f((0.4124564 * R + 0.3575761 * G + 0.1804375 * B) / XN);
+  const fy = f(0.2126729 * R + 0.7151522 * G + 0.072175 * B);
+  const fz = f((0.0193339 * R + 0.119192 * G + 0.9503041 * B) / ZN);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
 function labToLinear([L, a, b]: Lab): Rgb {
   const fy = (L + 16) / 116;
   const fx = fy + a / 500;
@@ -359,11 +632,34 @@ function fieldLab(
   greenStop: number | null = null,
   tail: Lab | null = null,
   greenUp: number | null = null,
+  splineSpread: number | null = null,
 ): Lab {
-  const s = FIELD.centre - FIELD.spread * z;
+  const s = FIELD.centre - (splineSpread ?? FIELD.spread) * z;
+  const zt = tail && z > 0 ? z : 0;
+  const t = tail ?? ([0, 0, 0] as Lab);
+  if (splineSpread != null) {
+    // A green on the game's curve (GAME_CURVE): its spline over the stops as sRGB, the palette texture's own encoding.
+    const sw = stopWeightsSpline(s, 0);
+    const rgb = [0, 0, 0];
+    for (let k = 0; k < 7; k++) {
+      const c = labToRgb(stops[k]!, null);
+      for (let i = 0; i < 3; i++) rgb[i]! += sw[k]! * c[i]!;
+    }
+    const m = srgbToLab(rgb.map((v) => Math.min(255, Math.max(0, v))) as Rgb);
+    return [0, 1, 2].map((i) => m[i]! + shade[i]! * z * shadeScale + t[i]! * zt) as Lab;
+  }
   const out: Lab = [0, 0, 0];
   let sum = 0;
+  const sw = STOP_BLEND.mode === "spline" ? stopWeightsSpline(s, STOP_BLEND.width) : null;
   for (let k = 0; k < 7; k++) {
+    if (sw) {
+      const st = stops[k]!;
+      sum += sw[k]!;
+      out[0] += sw[k]! * st[0];
+      out[1] += sw[k]! * st[1];
+      out[2] += sw[k]! * st[2];
+      continue;
+    }
     const off = k + 1 - s;
     const d = off / (k === greenStop ? (off < 0 ? GREEN_KERNEL : (greenUp ?? FIELD.kernel)) : FIELD.kernel);
     const w = Math.exp(-0.5 * d * d);
@@ -373,8 +669,6 @@ function fieldLab(
     out[1] += w * st[1];
     out[2] += w * st[2];
   }
-  const zt = tail && z > 0 ? z : 0;
-  const t = tail ?? ([0, 0, 0] as Lab);
   return [
     out[0] / sum + shade[0] * z * shadeScale + t[0] * zt,
     out[1] / sum + shade[1] * z * shadeScale + t[1] * zt,
@@ -487,7 +781,10 @@ export function predictGasGiantLook(input: GasGiantLookInput): GasGiantLook | nu
   if (!cls || t == null || !(t > 0)) return null;
   const nudge = nudgeOf(cls, t);
   const range = nudge === "none" ? null : nudgeRange(cls);
-  const ladderTempK = nudge === "always" && range ? (range[0] + range[1]) / 2 : t;
+  // A known hidden temperature (a catalogued green class II, or given): the ladder is built from it, not the middle.
+  const known = cls === ladderCls ? (input.hiddenTempK ?? (cls === "II" ? classIIGreenTempK(input.bodyName) : null)) : null;
+  const hiddenTempK = nudge === "always" && range && known != null && known >= range[0] && known <= range[1] ? known : null;
+  const ladderTempK = hiddenTempK ?? (nudge === "always" && range ? (range[0] + range[1]) / 2 : t);
   const density =
     input.massEM && input.radiusM && input.massEM > 0 && input.radiusM > 0 ? gasGiantDensity(input.massEM, input.radiusM) : null;
   const rungs = ladderRungs(cls, ladderTempK, density);
@@ -501,7 +798,9 @@ export function predictGasGiantLook(input: GasGiantLookInput): GasGiantLook | nu
     land a rung on a crack; a catalogued GGG's own exact 610 K stays green).
   */
   let greenIdx = -1;
-  if (input.tempPrecise !== false) {
+  // From a known hidden temperature the surface value's rounding does not matter.
+  if (hiddenTempK != null) greenIdx = rungs.findIndex((r) => cracks.includes(r));
+  else if (input.tempPrecise !== false) {
     if (ladderCls && ladderCls !== cls) {
       const ln = nudgeOf(ladderCls, t);
       const lrange = ln === "none" ? null : nudgeRange(ladderCls);
@@ -512,6 +811,8 @@ export function predictGasGiantLook(input: GasGiantLookInput): GasGiantLook | nu
     } else greenIdx = nudge === "always" ? -1 : rungs.findIndex((r) => cracks.includes(r));
   }
   const greenStop = greenIdx >= 0 ? greenIdx : null;
+  const splineSpread = greenStop != null ? (GAME_CURVE[greenStop] ?? null) : null;
+  const blend = splineSpread != null ? "spline" : "kernel";
   // colour borders at the surface the ladder does not explain (class I: lighter from 140 K, cream below 25.4 K), on
   // every layer stop
   const lift: Lab = [0, 0, 0];
@@ -548,7 +849,9 @@ export function predictGasGiantLook(input: GasGiantLookInput): GasGiantLook | nu
   for (let c = 0; c < 3; c++) lift[c] = lift[c]! + so[c]!;
   const stopsLab: Lab[] = placed.map((p, k) =>
     k === greenStop
-      ? ([...DEFAULT_GREEN_LAB] as Lab)
+      ? blend === "spline"
+        ? gameGreenLab(k)
+        : ([...DEFAULT_GREEN_LAB] as Lab)
       : ([Math.min(95, Math.max(4, p.lab[0] + lift[0])), p.lab[1] + lift[1], p.lab[2] + lift[2]] as Lab),
   );
   // the lightness swing of the cloud layers under the field (stops 3-6: the dark end reaches stop 6), else the class's
@@ -558,9 +861,9 @@ export function predictGasGiantLook(input: GasGiantLookInput): GasGiantLook | nu
   const tintStep = tintStepOf(input.mainStar?.starType, input.mainStar?.subclass);
   const gain = tintStep ? (STAR_TINT_GAIN[tintStep] ?? null) : null;
   // disc = the field's middle (z 0); light / dark bands = the top / bottom 15 % of the disc's lightness (z ±1.04)
-  const disc = labToRgb(fieldLab(stopsLab, shadeLab, 0, 1, null, tailLab), gain);
-  const light = labToRgb(fieldLab(stopsLab, shadeLab, 1.04, 1, null, tailLab), gain);
-  const dark = labToRgb(fieldLab(stopsLab, shadeLab, -1.04, 1, null, tailLab), gain);
+  const disc = labToRgb(fieldLab(stopsLab, shadeLab, 0, 1, null, tailLab, null, splineSpread), gain);
+  const light = labToRgb(fieldLab(stopsLab, shadeLab, 1.04, 1, null, tailLab, null, splineSpread), gain);
+  const dark = labToRgb(fieldLab(stopsLab, shadeLab, -1.04, 1, null, tailLab, null, splineSpread), gain);
   const shape = BAND_SHAPE[cls] ?? { at: 2, slope: 0, bands: 6 };
   // Band strength against the class's middle density (BAND_REF_DENSITY): only the density's own effect, the class's
   // level is the layers' shade (review 2026-12-11 C4).
@@ -572,6 +875,9 @@ export function predictGasGiantLook(input: GasGiantLookInput): GasGiantLook | nu
     ladderTempK,
     nudge,
     nudgeRangeK: range,
+    hiddenTempK,
+    blend,
+    splineSpread,
     rungs,
     layers,
     greenStop,
@@ -695,12 +1001,26 @@ export function gasGiantField(look: GasGiantLook): GasGiantField {
     { f: 2 + 2 * re(), p: re() * Math.PI * 2, a: 1 },
     { f: 4 + 3 * re(), p: re() * Math.PI * 2, a: 0.6 },
   ];
+  // the wind (WIND_SHAPE): the body's own draw, the game's c4.x and the rest (gasGiantWindDraw)
+  const W = WIND_SHAPE;
+  const wd = gasGiantWindDraw(look);
+  // from 650 K up c4.x has no spread: the rest of the draw may carry its own share there (hotMix)
+  const mix = wd.hot && W.hotMix ? { ...W.mix, ...W.hotMix } : W.mix;
+  const turb = W.calm > 0 ? Math.exp(-W.calm * (mix.turbC * wd.z + mix.turbR * wd.r)) : 1;
+  // along-band frequency: a body with a low c4.x has shorter streaks
+  const hf = W.calm > 0 ? Math.exp(-W.calm * (mix.lenC * wd.z + mix.lenR * wd.r)) : 1;
+  // across-band frequency: a body with a high own part of c4.y has thinner features across the band
+  const vf = Math.exp(W.c4yAcross * wd.y);
+  const eddyAmp = tex.eddy * (W.eddy[look.cls] ?? 1) * turb;
+  const mottle = tex.mottle * turb;
+  const streakAmp = tex.streak * A.streak * (W.streak[look.cls] ?? 1);
+  const warp = tex.eddy * turb * W.warp * 2;
   const raw = (x: number, y: number, z: number): number => {
     const lat = Math.asin(Math.max(-1, Math.min(1, z)));
     // eddies: the latitude the bands are read at is pushed about by a smooth field
     // sheared, not marbled: the stirring changes slowly along a band and quickly across it
-    const e = fbm3(nSeed, x * 1.6, y * 1.6, z * 7, 3) + 0.6 * fbm3(nSeed + 11, x * 5, y * 5, z * 16, 2);
-    const latW = lat + tex.eddy * e * 2;
+    const e = fbm3(nSeed, x * 1.6 * hf, y * 1.6 * hf, z * 7, 3) + 0.6 * fbm3(nSeed + 11, x * 5 * hf, y * 5 * hf, z * 16, 2);
+    const latW = lat + eddyAmp * e * 2;
     let v = 0;
     for (const w of waves) v += w.a * Math.sin(w.f * T.bands * tex.bands * A.bands * latW + w.p);
     v /= norm;
@@ -711,9 +1031,9 @@ export function gasGiantField(look: GasGiantLook): GasGiantField {
     if (fade) v *= 1 - fade * s2;
     // mottle: near-round blotches, so the layers round the field's middle show as patches, not bands (the bands fade
     // as the blotches take over)
-    if (tex.mottle > 0) v = v / (1 + tex.mottle) + tex.mottle * 1.6 * fbm3(nSeed + 41, x * 6, y * 6, z * 7, 4);
+    if (mottle > 0) v = v / (1 + mottle) + mottle * 1.6 * fbm3(nSeed + 41, x * 6, y * 6, z * 7, 4);
     // streaks: thin in latitude, long in longitude
-    v += tex.streak * A.streak * fbm3(nSeed + 29, x * 2, y * 2, z * 55, 3);
+    v += streakAmp * fbm3(nSeed + 29, x * 2 * hf, y * 2 * hf, (z * vf + warp * e) * 55, 3); // vf thins the streaks, not their bend (the bend sets their length)
     for (const s of storms) {
       const dx = x - s.x;
       const dy = y - s.y;
@@ -769,7 +1089,10 @@ export function gasGiantField(look: GasGiantLook): GasGiantField {
   */
   const shadeScale = tex.shade * look.bandShade;
   const colour = (v: number): Rgb =>
-    labToRgb(fieldLab(look.stopsLab, look.shadeLab, v, shadeScale, look.greenStop, look.tailLab, GREEN_KERNEL_UP[look.cls] ?? null), look.tintGain);
+    labToRgb(
+      fieldLab(look.stopsLab, look.shadeLab, v, shadeScale, look.greenStop, look.tailLab, GREEN_KERNEL_UP[look.cls] ?? null, look.splineSpread),
+      look.tintGain,
+    );
   return { at, colour };
 }
 
@@ -782,6 +1105,8 @@ export function renderGasGiantDisc(look: GasGiantLook, size: number): Uint8Clamp
   const px = new Uint8ClampedArray(size * size * 4);
   const c = Math.cos(MAP_BAND_SLANT);
   const s = Math.sin(MAP_BAND_SLANT);
+  const vc = Math.cos(MAP_VIEW_LAT);
+  const vs = Math.sin(MAP_VIEW_LAT);
   const R = size / 2;
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
@@ -790,12 +1115,13 @@ export function renderGasGiantDisc(look: GasGiantLook, size: number): Uint8Clamp
       const rr = sx * sx + sy * sy;
       const o = (j * size + i) * 4;
       if (rr > 1) continue;
-      // screen → planet: undo the slant (bands rise to the right), the axis is screen-up after that
+      // screen → planet: undo the slant (bands rise to the right), the axis' picture is screen-up after that
       const ux = sx * c + sy * s;
       const uy = -sx * s + sy * c;
       const depth = Math.sqrt(Math.max(0, 1 - rr));
-      // planet coordinates: z = axis (up), x towards the viewer, y to the right
-      const v = field.at(depth, ux, uy);
+      // planet coordinates: z = axis, x towards the viewer at the equator, y to the right; the axis' upper end leans
+      // towards the viewer by the view's latitude
+      const v = field.at(depth * vc - uy * vs, ux, uy * vc + depth * vs);
       const col = field.colour(v);
       const limb = 1 - 0.38 * Math.pow(1 - depth, 1.6);
       const edge = Math.min(1, (1 - Math.sqrt(rr)) * R * 1.5); // anti-aliased rim

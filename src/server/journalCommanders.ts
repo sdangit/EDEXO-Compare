@@ -1,5 +1,5 @@
 /*
-  Whose journal is this (per-commander profiles, 1.3.1; plan docs/plan-25102026-commander-profiles.md). A player with
+  Whose journal is this (per-commander profiles, 1.3.1; plan-25102026-commander-profiles). A player with
   more than one account has every commander's logs in one folder; the app shows one commander at a time, built from
   that commander's files only.
 
@@ -183,10 +183,11 @@ export function filesOfCommander(files: readonly string[], fid: string): string[
 /**
  * A live line's file names another commander. The lists leave other commanders' files out, but a file the game has
  * only just started names nobody until its Commander line: the live tail can be following it when that line arrives.
- * From then on its lines are not this run's (read again as the file grows, so the answer is current).
+ * From then on its lines are not this run's. A file that names nobody yet is read again as it grows; a commander once
+ * found is final.
  */
 export function isOtherCommandersJournal(file: string, fid: string): boolean {
-  const h = readJournalHead(file);
+  const h = readJournalHead(file, true);
   return !!h?.fid && h.fid !== fid;
 }
 

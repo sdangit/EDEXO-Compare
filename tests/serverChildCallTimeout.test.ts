@@ -64,6 +64,35 @@ describe("calls into the server process", () => {
     await expect(backup).rejects.toThrow(/whenBackupDone/);
   });
 
+  it("tell what the game has in front (GuiFocus) for as long as somebody listens", async () => {
+    const proc = fakeChild(() => undefined);
+    const rt = (await start(proc)) as unknown as { onGuiFocus: (cb: (focus: number) => void) => () => void };
+    const seen: number[] = [];
+    const say = (value: unknown) => proc.child.emit("message", { type: "event", name: "guiFocus", value });
+    say(3); // said before anybody listened
+    const stop = rt.onGuiFocus((focus) => seen.push(focus));
+    say(6);
+    say(0);
+    say(undefined);
+    stop();
+    say(2);
+    expect(seen).toEqual([3, 6, 0, 0]);
+  });
+
+  it("tell whether the commander drives a Rhino for as long as somebody listens", async () => {
+    const proc = fakeChild(() => undefined);
+    const rt = (await start(proc)) as unknown as { onRhino: (cb: (inside: boolean) => void) => () => void };
+    const seen: boolean[] = [];
+    const say = (value: unknown) => proc.child.emit("message", { type: "event", name: "rhino", value });
+    const stop = rt.onRhino((inside) => seen.push(inside));
+    say(true);
+    say(false);
+    stop();
+    say(true);
+    rt.onRhino((inside) => seen.push(inside)); // told at once what was said before
+    expect(seen).toEqual([false, true, false, true]);
+  });
+
   it("fail at once when the server process ends", async () => {
     const proc = fakeChild(() => undefined);
     const rt = await start(proc);

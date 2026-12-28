@@ -3,14 +3,16 @@
  * filters"): the bodies his keep rules kept, filtered by text and rule, sorted by any field, each opening to every
  * field the collector knows of it and the codex entries heard on it.
  */
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { EDDN_FIELDS, type EddnBodyRowDTO, type EddnCollectStatusDTO } from "@shared/eddnCollect";
 import { CopySystemButton } from "../CopySystemButton";
-import { csvFileName, downloadCsv, toCsv } from "../csv";
+import { ShowOnMapButton } from "../ShowOnMapButton";
 import { useConfirm, useToast } from "../ui/feedback";
-import { eddnBodySummary, eddnCollect, eddnValueText, nextEddnSort, type EddnBodyDetail, type EddnSort } from "./eddnCollectClient";
+import { EDDN_GROUPS, eddnBodySummary, eddnCollect, eddnValueText, nextEddnSort, type EddnBodyDetail, type EddnSort } from "./eddnCollectClient";
+import { EddnCsvButton, everyRow } from "./EddnCsvButton";
 import { EddnSortHead } from "./EddnSortHead";
+import { useTabInFront } from "../tabs/TabHost";
 
 const SIZE = 100;
 
@@ -40,16 +42,7 @@ const SORTS: readonly [string, string][] = [
   ["rules", "Rules"],
 ];
 
-const GROUP_TEXT: Record<string, string> = {
-  place: "Place",
-  planet: "Planet",
-  atmosphere: "Atmosphere",
-  signals: "Signals",
-  life: "Life",
-  finds: "Finds",
-  star: "Stars",
-  meta: "Upload",
-};
+const GROUP_TEXT: Record<string, string> = Object.fromEntries(EDDN_GROUPS);
 
 const CSV = [
   { label: "Kept (UTC)", value: (r: EddnBodyRowDTO) => r.keptAt },
@@ -65,6 +58,7 @@ const when = (iso: string) => (iso ? `${iso.slice(5, 10)} ${iso.slice(11, 16)}` 
 
 export function EddnKeptView({ status }: { status: EddnCollectStatusDTO | null }) {
   const [draft, setDraft] = useState("");
+  const inFront = useTabInFront();
   const [q, setQ] = useState("");
   const [rule, setRule] = useState("");
   const [sort, setSort] = useState<EddnSort>({ key: "keptAt", dir: -1 });
@@ -73,27 +67,29 @@ export function EddnKeptView({ status }: { status: EddnCollectStatusDTO | null }
   // Every kept body, not what the filter shows (an older server sends no `all`: the filtered count stands in).
   const all = data ? (data.all ?? data.total) : 0;
   const [open, setOpen] = useState<string | null>(null);
-  const [detail, setDetail] = useState<EddnBodyDetail | null>(null);
+  // null: still being read; "none": the read gave nothing.
+  const [detail, setDetail] = useState<EddnBodyDetail | "none" | null>(null);
 
+  const seq = useRef(0);
   const load = useCallback(async () => {
+    const n = ++seq.current;
     const d = await eddnCollect.bodies({ q, rule, sort: sort.key, dir: sort.dir, page, size: SIZE });
-    if (d) setData(d);
+    if (d && n === seq.current) setData(d);
   }, [q, rule, sort, page]);
 
   useEffect(() => {
+    if (!inFront) return;
     void load();
     const t = setInterval(() => void load(), 5000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [inFront, load]);
 
   useEffect(() => {
-    if (!open) {
-      setDetail(null);
-      return;
-    }
+    setDetail(null);
+    if (!open) return;
     let alive = true;
     void eddnCollect.body(open).then((b) => {
-      if (alive) setDetail(b);
+      if (alive) setDetail(b ?? "none");
     });
     return () => {
       alive = false;
@@ -198,13 +194,11 @@ export function EddnKeptView({ status }: { status: EddnCollectStatusDTO | null }
           </button>
         </label>
         {data && data.rows.length ? (
-          <button
-            type="button"
-            className="btn-top-neutral ui-btn ui-btn--secondary ui-btn--sm"
-            onClick={() => downloadCsv(csvFileName("EDDN kept bodies"), toCsv(data.rows, CSV))}
-          >
-            Export CSV
-          </button>
+          <EddnCsvButton
+            name="EDDN kept bodies"
+            columns={CSV}
+            rows={() => everyRow((n, size) => eddnCollect.bodies({ q, rule, sort: sort.key, dir: sort.dir, page: n, size }), (r) => r.key)}
+          />
         ) : null}
         {all > 0 ? (
           <button type="button" className="btn-top-neutral ui-btn ui-btn--secondary ui-btn--sm" onClick={() => void removeAll()}>
@@ -263,6 +257,7 @@ export function EddnKeptView({ status }: { status: EddnCollectStatusDTO | null }
                   {r.system ? (
                     <span onClick={(ev) => ev.stopPropagation()}>
                       <CopySystemButton system={r.system} />
+                      <ShowOnMapButton system={r.system} {...r.pos} body={r.body} source="Kept by your EDDN rules" />
                     </span>
                   ) : null}
                 </span>
@@ -299,6 +294,8 @@ export function EddnKeptView({ status }: { status: EddnCollectStatusDTO | null }
                   <div role="cell">
                     {!detail ? (
                       <p className="dim tiny">Reading…</p>
+                    ) : detail === "none" ? (
+                      <p className="dim tiny">Its details could not be read. Close and open it to try again.</p>
                     ) : (
                       <>
                         <dl className="eddn-kept__fields">
