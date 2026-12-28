@@ -145,7 +145,7 @@ export function createHttpServer(opts: HttpServerOptions): {
   });
   if (!platformFeatures().hud) {
     app.use((req, res, next) => {
-      if (/^\/api\/hud(?:\/|$)/.test(req.path) || req.path === "/api/settings/hud-prefs" ||
+      if (/^\/api\/(?:hud(?:-|\/|$)|game-hud-colour$)/.test(req.path) || req.path === "/api/settings/hud-prefs" ||
           req.path === "/api/elite-display-mode" || /^\/hud(?:\/|\.|$)/.test(req.path) ||
           /-overlay\.html$/.test(req.path)) {
         res.status(404).json({ ok: false, error: "HUD overlays are not included on macOS." });

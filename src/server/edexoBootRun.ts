@@ -85,7 +85,7 @@ export function startBootRun(ctx: BootContext): { ready: Promise<void>; booted: 
       if (shouldOpenMainUI) openUrlInBrowser(url);
 
       readyResolve();
-      ctx.hudDllAuto.start((cb) => ctx.gamePresence.onChange(cb));
+      if (process.platform !== "darwin") ctx.hudDllAuto.start((cb) => ctx.gamePresence.onChange(cb));
 
       await journal.restart();
 

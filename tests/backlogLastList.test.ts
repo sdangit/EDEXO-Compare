@@ -65,11 +65,16 @@ describe("the window's list", () => {
 
     addBody(st, 5);
     const passes = backlogPassesFinished();
-    const again = await firstDiscoveryBacklogWithDistance(st);
+    // Give the new list a distinct timestamp and poll before a tiny pass can finish in one slice.
+    await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(Date.parse(first.computedAt)));
+    const [again, pending] = await Promise.all([
+      firstDiscoveryBacklogWithDistance(st),
+      firstDiscoveryBacklogWithDistance(st, first.computedAt),
+    ]);
     expect(again.rows).toHaveLength(2);
     expect(again).toMatchObject({ refreshing: true, computedAt: first.computedAt });
     // Looking whether it is ready costs no rows and starts nothing.
-    expect(await firstDiscoveryBacklogWithDistance(st, first.computedAt)).toMatchObject({ refreshing: true, rows: [] });
+    expect(pending).toMatchObject({ refreshing: true, rows: [] });
     await passDone(passes);
     const newer = await firstDiscoveryBacklogWithDistance(st, first.computedAt);
     expect(newer.rows).toHaveLength(3);

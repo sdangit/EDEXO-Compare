@@ -67,6 +67,9 @@ describe("platform boundaries in the shared HTTP server", () => {
     for (const route of [
       "/api/hud",
       "/api/hud/overlay",
+      "/api/hud-dll",
+      "/api/hud-colours/edhm",
+      "/api/game-hud-colour",
       "/api/elite-display-mode",
       "/hud",
       "/hud.css",

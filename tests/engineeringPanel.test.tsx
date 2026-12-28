@@ -85,6 +85,7 @@ describe("picking the same module again", () => {
     view.render(<EngineeringScreen rev={1} onClose={() => {}} />);
     await settle();
     const fsd = () => [...view.host.querySelectorAll(".eng-modrow--ship")].find((b) => b.textContent?.includes("FSD"));
+    await vi.waitFor(() => expect(fsd()).toBeDefined());
     await click(fsd());
     await click(fsd());
     expect(scrolled).toHaveBeenCalledTimes(2);

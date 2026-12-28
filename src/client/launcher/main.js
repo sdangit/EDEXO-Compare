@@ -1,4 +1,5 @@
 // @ts-check
+import "./platformUi.js";
 import { hudEnabled } from "./platform.js";
 /*
   The launcher's page script (launcher.html), built by Vite since 1.3.1 (discuss item 19): minified, cached for a year

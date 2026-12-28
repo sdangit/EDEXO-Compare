@@ -250,7 +250,7 @@ describe("EDEXO's DLL named by hand in ED-UP's settings", () => {
 
   it("in a folder of its own inside the game folder: that is not the game's file either", () => {
     put(`EDEXO/${HUD_DLL}`, OURS);
-    put("edup.ini", `[advanced]\r\nreal_dll = ${inGame(`EDEXO\\${HUD_DLL}`)}\r\n`);
+    put("edup.ini", `[advanced]\r\nreal_dll = ${inGame(path.join("EDEXO", HUD_DLL))}\r\n`);
     expect(uninstallHudDll(game, NOW).ok).toBe(true);
     expect(existsSync(inGame(`EDEXO/${HUD_DLL}`))).toBe(true);
     expect(read(inGame("edup.ini"))).toBe(clear);
