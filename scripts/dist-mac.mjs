@@ -12,11 +12,24 @@ const { version } = JSON.parse(readFileSync("package.json", "utf8"));
 const folder = `EDExoCompare-${version}-macos-${arch}`;
 const out = join("dist", "mac", folder);
 stageMacResources(out);
-const { server, client } = writeCliLaunchers();
+const { server } = writeCliLaunchers();
 // Source packaging avoids executing the target Node during bytecode generation (including cross-arch).
 const target = `node26-macos-${arch}`;
 runPkg("dist:mac", "Server", server, join(out, "edexo-server"), target, ["--no-bytecode", "--public"]);
-runPkg("dist:mac", "Client", client, join(out, "edexo-client"), target, ["--no-bytecode", "--public"]);
+// The browser client runs the same server, defaulting to loopback unless explicitly overridden.
+writeFileSync(
+  join(out, "edexo-client"),
+  `#!/bin/bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+for arg in "$@"; do
+  case "$arg" in
+    --host|--local|--lan) exec ./edexo-server --open "$@" ;;
+  esac
+done
+exec ./edexo-server --local --open "$@"
+`,
+);
 for (const mode of ["client", "server"]) {
   const file = join(out, `edexo-${mode}.command`);
   writeFileSync(
