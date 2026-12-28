@@ -43,6 +43,13 @@ const anyLine = (st: GameStateStore, at: string) => {
 };
 const passDone = (after: number) => vi.waitFor(() => expect(backlogPassesFinished()).toBeGreaterThan(after));
 
+// The pass completes before its atomic save. Wait for the replacement before removing the fixture.
+const savedAgain = (file: string, previous: string) =>
+  vi.waitFor(() => {
+    const saved = JSON.parse(readFileSync(file, "utf8")) as { value: { computedAt: string } };
+    expect(saved.value.computedAt).not.toBe(previous);
+  });
+
 let dir: string;
 beforeEach(() => {
   loadSpeciesDatabase();
@@ -103,6 +110,7 @@ describe("the window's list", () => {
     expect(at).toMatchObject({ refreshing: true, computedAt: made.computedAt });
     expect(at.rows).toHaveLength(2);
     await passDone(passes);
+    await savedAgain(file, made.computedAt);
   });
 
   it("is worked out anew when the file cannot be read", async () => {
@@ -141,6 +149,7 @@ describe("while the journals are being read", () => {
     reading = false;
     expect(await asked).toMatchObject({ computedAt: made.computedAt, rows: [{ x: 100 }, { x: 100 }] });
     await passDone(passes);
+    await savedAgain(file, made.computedAt);
     expect(JSON.parse(before)).toMatchObject({ who: "F1", value: { computedAt: made.computedAt } });
   });
 
