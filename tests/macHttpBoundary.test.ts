@@ -62,6 +62,15 @@ describe("platform boundaries in the shared HTTP server", () => {
     else expect(await hud.json()).toEqual(payload);
   });
 
+  it("blocks game settings reads and writes on macOS", async () => {
+    const { base } = await start("darwin");
+    for (const route of ["/api/game-keys", "/api/game-settings", "/api/game-settings/put-back"]) {
+      const response = await fetch(base + route, { method: route.endsWith("put-back") ? "POST" : "GET" });
+      expect(response.status).toBe(404);
+      expect(await response.text()).toContain("Game settings are not supported on macOS");
+    }
+  });
+
   it("blocks all HUD entry points and preference writes on macOS", async () => {
     const { base, setHudPrefs } = await start("darwin");
     for (const route of [
@@ -70,6 +79,7 @@ describe("platform boundaries in the shared HTTP server", () => {
       "/api/hud-dll",
       "/api/hud-colours/edhm",
       "/api/game-hud-colour",
+      "/api/game-hud-colour/by",
       "/api/elite-display-mode",
       "/hud",
       "/hud.css",

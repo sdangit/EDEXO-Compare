@@ -2,7 +2,7 @@ import { hudEnabled } from "./platform.js";
 
 // Apply capabilities before launcher modules capture their controls.
 if (!hudEnabled) {
-  for (const id of ["btnOverlayMenu", "overlayPickModal", "btnKeybinds", "keybindsModal", "wzOpenHud", "journalHealth", "trayPrefRow"]) {
+  for (const id of ["btnOverlayMenu", "overlayPickModal", "btnKeybinds", "keybindsModal", "btnGame", "gameModal", "gameShotsRow", "gameShotsNote", "wzOpenHud", "journalHealth", "trayPrefRow"]) {
     document.getElementById(id)?.remove();
   }
   document.getElementById("wzHud")?.closest("li")?.remove();

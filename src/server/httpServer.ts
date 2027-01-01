@@ -145,8 +145,11 @@ export function createHttpServer(opts: HttpServerOptions): {
     res.type("application/javascript").send(`window.edexoPlatform = ${JSON.stringify(platformFeatures())};`);
   });
   if (!platformFeatures().hud) {
+    app.use(["/api/game-settings", "/api/game-keys"], (_req, res) => {
+      res.status(404).json({ ok: false, error: "Game settings are not supported on macOS." });
+    });
     app.use((req, res, next) => {
-      if (/^\/api\/(?:hud(?:-|\/|$)|game-hud-colour$)/.test(req.path) || req.path === "/api/settings/hud-prefs" ||
+      if (/^\/api\/(?:hud(?:-|\/|$)|game-hud-colour(?:\/|$))/.test(req.path) || req.path === "/api/settings/hud-prefs" ||
           req.path === "/api/elite-display-mode" || /^\/hud(?:\/|\.|$)/.test(req.path) ||
           /-overlay\.html$/.test(req.path)) {
         res.status(404).json({ ok: false, error: "HUD overlays are not included on macOS." });

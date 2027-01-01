@@ -101,7 +101,7 @@ test("extracted Mac release serves predictions and its launcher without HUDs", a
   await page.goto("/launcher.html");
   await expect(page.locator("#main")).toHaveClass(/ready/);
   await expect(
-    page.locator("#btnOverlayMenu, #overlayPickModal, #wzOpenHud, #wzHud, #btnKeybinds, #keybindsModal"),
+    page.locator("#btnOverlayMenu, #overlayPickModal, #wzOpenHud, #wzHud, #btnKeybinds, #keybindsModal, #btnGame, #gameModal, #gameShotsRow"),
   ).toHaveCount(0);
   const update = await (await request.get("/api/app/update")).json();
   expect(update.form).toBe("macos-browser");

@@ -118,6 +118,7 @@ describe("the window's list", () => {
     writeFileSync(file, "{ not json");
     keepBacklogIn(file);
     expect((await firstDiscoveryBacklogWithDistance(store([3]))).rows).toHaveLength(1);
+    await vi.waitFor(() => expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ formatVersion: 1, who: "F1" }));
   });
 });
 

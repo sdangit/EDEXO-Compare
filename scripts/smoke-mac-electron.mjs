@@ -75,7 +75,7 @@ try {
   if (update.pageUrl)
     assert.ok(update.pageUrl.startsWith("https://github.com/sdangit/EDEXO-Compare/releases/tag/"));
   assert.equal(
-    await launcher.locator("#btnOverlayMenu, #wzOpenHud, #btnKeybinds, #keybindsModal").count(),
+    await launcher.locator("#btnOverlayMenu, #wzOpenHud, #btnKeybinds, #keybindsModal, #btnGame, #gameModal, #gameShotsRow").count(),
     0,
   );
   const [appWindow] = await Promise.all([

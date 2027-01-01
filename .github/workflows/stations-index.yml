@@ -26,6 +26,8 @@ concurrency:
 
 jobs:
   build:
+    # The app downloads galaxy-index from upstream. Forks do not host that release.
+    if: github.repository == 'bahuckel/EDEXO'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:

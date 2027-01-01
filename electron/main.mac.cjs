@@ -109,7 +109,9 @@ else {
       dialog.showErrorBox("ED Exo Compare — startup failed", String(error?.stack || error));
       app.quit();
     });
-  app.on("window-all-closed", () => app.quit());
+  app.on("window-all-closed", () => {
+    if (!quitting) app.quit();
+  });
   app.on("before-quit", (event) => {
     if (quitting || !runtime) return;
     event.preventDefault();

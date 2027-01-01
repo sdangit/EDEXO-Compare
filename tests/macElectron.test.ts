@@ -199,6 +199,7 @@ describe("macOS Electron shell", () => {
     h.app.emit("before-quit", event);
     expect(event.preventDefault).toHaveBeenCalled();
     expect(h.runtime.whenBackupDone).toHaveBeenCalled();
+    h.app.emit("window-all-closed");
     expect(h.runtime.shutdown).not.toHaveBeenCalled();
     expect(h.app.quit).not.toHaveBeenCalled();
     finishBackup();
