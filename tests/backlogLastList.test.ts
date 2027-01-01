@@ -5,7 +5,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   backlogPassesFinished,
   clearFirstDiscoveryBacklogCache,
@@ -72,16 +72,16 @@ describe("the window's list", () => {
 
     addBody(st, 5);
     const passes = backlogPassesFinished();
-    // Give the new list a distinct timestamp and poll before a tiny pass can finish in one slice.
     await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(Date.parse(first.computedAt)));
-    const [again, pending] = await Promise.all([
-      firstDiscoveryBacklogWithDistance(st),
-      firstDiscoveryBacklogWithDistance(st, first.computedAt),
-    ]);
+    // However fast this PC is, the pass takes more than one slice.
+    let clock = 0;
+    const slow = vi.spyOn(performance, "now").mockImplementation(() => (clock += 100));
+    onTestFinished(() => slow.mockRestore());
+    const again = await firstDiscoveryBacklogWithDistance(st);
     expect(again.rows).toHaveLength(2);
     expect(again).toMatchObject({ refreshing: true, computedAt: first.computedAt });
     // Looking whether it is ready costs no rows and starts nothing.
-    expect(pending).toMatchObject({ refreshing: true, rows: [] });
+    expect(await firstDiscoveryBacklogWithDistance(st, first.computedAt)).toMatchObject({ refreshing: true, rows: [] });
     await passDone(passes);
     const newer = await firstDiscoveryBacklogWithDistance(st, first.computedAt);
     expect(newer.rows).toHaveLength(3);

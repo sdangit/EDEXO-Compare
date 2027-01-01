@@ -10,7 +10,8 @@ import type { HttpServerOptions, RouteContext } from "../httpServerTypes.js";
 import { linuxCheckForThisMachine } from "../linuxProbes.js";
 import { perfCount } from "../perf.js";
 import { readEdhmColours } from "../edhmColours.js";
-import { effectiveHudMatrix, gameHudColourStatus, setGameHudColour } from "../gameHudColour.js";
+import { edhmChoice, switchHudColours } from "../edhmSwitch.js";
+import { effectiveHudMatrix, forgetGameColour, gameColourNow, gameHudColourStatus, previewGameHudColour, setGameHudColour } from "../gameHudColour.js";
 import { hudColourSupport } from "../../shared/hudColourMatrix.js";
 import { localOnly } from "../lanAuth.js";
 import { systemAbout } from "../systemAbout.js";
@@ -91,7 +92,8 @@ export function registerSystemInfoRoutes(
     res.json({ ...view, hudMatrix: eff.matrix, hudColour: hudColourSupport(eff.matrix), hudColourManaged: eff.managed });
   });
 
-  // The game's own HUD colour from EDEXO's palette (gameHudColour.ts, owner 2026-12-20): status, and set or back to Off.
+  // The game's own HUD colour from EDEXO's palette (gameHudColour.ts): status, and set or back to Off. `preview`: only in
+  // the running game, while the colour is still being picked.
   app.get("/api/game-hud-colour", localOnly, (_req, res) => {
     const journalDir = opts.getSnapshot().journalDir;
     res.json(gameHudColourStatus(eliteDisplaySettingsPath(journalDir), journalDir));
@@ -100,12 +102,41 @@ export function registerSystemInfoRoutes(
     const raw = (req.body as { hex?: unknown })?.hex;
     if (raw !== null && (typeof raw !== "string" || !/^#[0-9a-f]{6}$/i.test(raw)))
       return void res.status(400).json({ ok: false, message: "hex: #RRGGBB, or null for the game's own colours." });
-    const journalDir = opts.getSnapshot().journalDir;
     try {
+      if (raw && (req.body as { preview?: unknown }).preview === true) {
+        previewGameHudColour(raw);
+        return void res.json({ ok: true });
+      }
+      const journalDir = opts.getSnapshot().journalDir;
       res.json(setGameHudColour(eliteDisplaySettingsPath(journalDir), journalDir, raw));
+      forgetGameColour();
     } catch (e) {
       res.status(500).json({ ok: false, message: e instanceof Error ? e.message : String(e) });
     }
+  });
+
+  // Who colours it where EDHM is installed: `{ to: "edhm" | "edexo" }` (edhmSwitch.ts).
+  app.post("/api/game-hud-colour/by", localOnly, (req, res) => {
+    const to = (["edhm", "edexo"] as const).find((x) => x === (req.body as { to?: unknown })?.to);
+    if (!to) return void res.status(400).json({ ok: false, message: "to: edhm or edexo." });
+    try {
+      const journalDir = opts.getSnapshot().journalDir;
+      const file = eliteDisplaySettingsPath(journalDir);
+      const at = edhmChoice();
+      const r = at ? switchHudColours(at.dir, to, bundledHudDll(ctx.root)) : { ok: false, message: "EDHM is not in the game folder.", backup: null };
+      // EDHM draws over the game's own colours: EDEXO's go out of the game's file.
+      if (r.ok && to === "edhm") setGameHudColour(file, journalDir, null);
+      forgetGameColour();
+      res.json({ ...gameHudColourStatus(file, journalDir), ...r });
+    } catch (e) {
+      res.status(500).json({ ok: false, message: e instanceof Error ? e.message : String(e) });
+    }
+  });
+
+  // The colour of the game's HUD, for the app and the HUDs set to "Same as the game" (client/gameColour.ts).
+  app.get("/api/game-colour", (_req, res) => {
+    const journalDir = opts.getJournalDir?.() ?? opts.getStatus().journalDir;
+    res.json({ hex: gameColourNow(eliteDisplaySettingsPath(journalDir), journalDir, opts.getJournalStore?.()?.gameRunning ?? null) });
   });
 
   // EDHM's HUD colours from its own ini (edhmColours.ts), hints for the screen marker's pitch and distance readers; null without EDHM.
@@ -139,7 +170,9 @@ export function registerSystemInfoRoutes(
   app.post("/api/hud-dll/uninstall", localOnly, (req, res) => {
     const dir = knownDir(req.body);
     if (!dir) return void res.status(404).json({ ok: false, message: "Not one of this PC's game folders." });
-    res.json(uninstallHudDll(dir));
+    const r = uninstallHudDll(dir);
+    if (r.ok) opts.hudDllUninstalled?.(dir);
+    res.json(r);
   });
   // The system map fix and the antialiasing on or off (a line of the DLL's own files, read by it within a second).
   const dllSwitch = (file: string | null, write: (file: string) => void, res: Response): void => {

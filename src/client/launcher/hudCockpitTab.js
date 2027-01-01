@@ -231,6 +231,8 @@ function render(s) {
   if (mode) mode.checked = s.slotMode;
   const hide = /** @type {HTMLInputElement | null} */ (el("ckHideFocus"));
   if (hide) hide.checked = s.hideFocus !== false;
+  const light = /** @type {HTMLInputElement | null} */ (el("ckGameLight"));
+  if (light) light.checked = s.gameLight === true;
   renderSlotBar(s);
   // slot 1 may follow the windows; another slot always has its own pick
   const follow = /** @type {HTMLInputElement | null} */ (el("ckFollow"));
@@ -257,6 +259,11 @@ function render(s) {
     }
     if (out) out.textContent = fmt(v);
   }
+  // as bright as the game's own HUD: the slider rests, its value stays
+  const own = /** @type {HTMLInputElement | null} */ (el("ckBrightness"));
+  if (own) own.disabled = s.gameLight === true;
+  const ownOut = el("ckBrightnessOut");
+  if (ownOut && s.gameLight) ownOut.textContent = "the game's";
   // the angle: swing, slant or 3D rotate, the picked one's sliders shown; a hint when swing / slant lack the Elite Style
   const tiltMode = /** @type {HTMLSelectElement | null} */ (el("ckTiltMode"));
   const angle = slot.tiltMode === "slant" || slot.tiltMode === "rotate" ? slot.tiltMode : "turn";
@@ -326,6 +333,8 @@ export async function load() {
         "#ckOn, #ckSlotMode, #ckFollow, #ckSlotAdd, #ckSlotRemove, #ckPosReset, .ck-arrow, .ck-pad-arrow, .ck-knob, input[id^=ck], select[id^=ck]",
       )
       .forEach((c) => (/** @type {HTMLInputElement} */ (c).disabled = !ee));
+  const giants = /** @type {HTMLInputElement | null} */ (el("ckGiants")); // in Settings, Game
+  if (giants) giants.disabled = !ee;
   if (!ee) return;
   try {
     const s = await ee.getCockpitHud();
@@ -340,22 +349,21 @@ export async function load() {
   }
 }
 
-/** @param {Record<string, unknown>} patch */
+/** @param {Record<string, unknown>} patch @returns {Promise<string>} what went wrong; empty when it is saved */
 async function send(patch) {
   const ee = bridge();
-  if (!ee) return;
+  if (!ee) return "";
+  let wrong = "";
   try {
     const r = await ee.setCockpitHud(patch);
-    if (r && r.ok && r.settings) {
-      showError("");
-      render({ ...r.settings, file: current ? current.file : null, fileFound: true });
-    } else if (r && r.error) {
-      showError("Not saved: " + r.error);
-    }
+    if (r && r.ok && r.settings) render({ ...r.settings, file: current ? current.file : null, fileFound: true });
+    else if (r && r.error) wrong = "Not saved: " + r.error;
   } catch (e) {
     caught("save the cockpit settings", e);
-    showError("Could not save the cockpit HUD's settings.");
+    wrong = "Could not save the cockpit HUD's settings.";
   }
+  showError(wrong);
+  return wrong;
 }
 
 /** By slot: when its changes go out, when the last one did, and whether it is still being answered. @type {Record<number, { timer?: ReturnType<typeof setTimeout>, at?: number, busy?: boolean }>} */
@@ -391,6 +399,14 @@ function sendSoon(slot, ms) {
       if (!s.timer) sendSoon(slot, nextStep(slot));
     } else if (current) render(current);
   }, ms);
+}
+
+/** What waits to be sent, sent and answered now: before the settings are read, or are another profile's. */
+export async function flush() {
+  while (unsent.size || Object.values(sending).some((s) => s.busy)) {
+    for (const slot of [...unsent.keys()]) if (!sending[slot]?.busy) sendSoon(slot, 0);
+    await new Promise((r) => setTimeout(r, 5));
+  }
 }
 
 /**
@@ -544,7 +560,14 @@ export function start() {
   const on = /** @type {HTMLInputElement | null} */ (el("ckOn"));
   if (on) on.addEventListener("change", () => void send({ enabled: on.checked }));
   const giants = /** @type {HTMLInputElement | null} */ (el("ckGiants"));
-  if (giants) giants.addEventListener("change", () => void send({ giants: giants.checked }));
+  if (giants)
+    giants.addEventListener("change", async () => {
+      const wrong = await send({ giants: giants.checked });
+      const line = el("gameDllMsg"); // this dialog's own (hudDllInstall.js writes there too)
+      if (!line) return;
+      line.textContent = wrong;
+      line.hidden = !wrong;
+    });
   const mode = /** @type {HTMLInputElement | null} */ (el("ckSlotMode"));
   if (mode)
     mode.addEventListener("change", function () {
@@ -604,6 +627,8 @@ export function start() {
   if (place) place.addEventListener("change", () => void send({ place: place.value }));
   const hide = /** @type {HTMLInputElement | null} */ (el("ckHideFocus"));
   if (hide) hide.addEventListener("change", () => void send({ hideFocus: hide.checked }));
+  const light = /** @type {HTMLInputElement | null} */ (el("ckGameLight"));
+  if (light) light.addEventListener("change", () => void send({ gameLight: light.checked }));
   const behind = /** @type {HTMLInputElement | null} */ (el("ckBehind"));
   if (behind) behind.addEventListener("change", () => void send({ slot: picked, behind: behind.checked }));
   const surface = /** @type {HTMLSelectElement | null} */ (el("ckSurface"));

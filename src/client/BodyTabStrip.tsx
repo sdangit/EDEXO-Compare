@@ -2,7 +2,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { BodyComputed, NotableBodyInfo, ShipProximityDTO } from "@shared/types";
 import { bodyBestPrice, EMPTY_EXO_FILTER, exoFilterView, type ExoFilter } from "@shared/exoFilter";
-import { BODY_SORT_OPTIONS, type BodySortMode } from "./bodySort";
+import { BODY_SORT_OPTIONS, type BodySortMode, type BodyTabSection } from "@shared/bodySort";
+import { notableKey, withNotables } from "./notableTabs";
 import { fmtCrExact, fmtCrShort, fmtLs } from "@shared/format";
 import { journalSurfaceGravityToG } from "@shared/journalPhysics";
 
@@ -33,12 +34,7 @@ import { Select } from "./ui/Select";
  * only when there is something to scroll to, and Ctrl+K to jump by name.
  */
 
-export type TabSection = {
-  key: string;
-  /** Orbit-group label, or null when the whole system is one group (then no separator is drawn). */
-  label: string | null;
-  hostCards: BodyComputed[][];
-};
+export type TabSection = BodyTabSection;
 
 const SCROLL_STEP_PX = 260;
 
@@ -47,6 +43,8 @@ function sortTitle(mode: BodySortMode, proximity: ShipProximityDTO | null): stri
   if (mode === "profit")
     return "Tab order: most valuable first (×5 when a first footfall is expected). Re-sorts when a value changes, on a jump or a landing.";
   if (mode === "alpha") return "Tab order: by name";
+  if (mode === "route")
+    return "Tab order: as the Scan route flies them, from where the ship is, with its minimums and skipped stops. Bodies that are no stop of it follow.";
   if (!proximity?.originLabel) return "Tab order: nearest first";
   return proximity.basis === "arrival"
     ? `Tab order: nearest to ${proximity.originLabel}, the arrival star — the game's own distances. After you land, nearest to that body.`
@@ -69,6 +67,7 @@ export const BodyTabStrip = memo(function BodyTabStrip({
   onNotableClick,
   onNotableHover,
   notableValue,
+  route,
 }: {
   sections: TabSection[];
   /** The exobiology filter: a tab's price and marks are about what it shows. */
@@ -81,10 +80,9 @@ export const BodyTabStrip = memo(function BodyTabStrip({
   onSortChange: (mode: BodySortMode) => void;
   proximity: ShipProximityDTO | null;
   /*
-    Notable bodies in the strip (guild tester report, 2026-09-30: "expand the notable bodies in the
-    same manner as the exobio planets … indicate notable, bio, or both"). Off by default. A bio tab
-    that is also notable gets an N; the notable bodies without biology follow in a section of their
-    own and open the same quick facts as the Notable card.
+    Notable bodies in the strip, off by default. A bio tab that is also notable gets an N; the notable bodies
+    without biology stand among the others, each at its place in the order (notableTabs.ts), say NOTABLE where
+    those say how many BIO, and open the same quick facts as the Notable card.
   */
   notables?: NotableBodyInfo[];
   notableTabs?: boolean;
@@ -94,12 +92,18 @@ export const BodyTabStrip = memo(function BodyTabStrip({
   onNotableHover?: (n: NotableBodyInfo | null, at?: { x: number; y: number }) => void;
   /** A notable body's scan value, when the system map has it. */
   notableValue?: (bodyId: number) => number | null;
+  /** The Scan route's stops by body key, while the tabs are in its order. */
+  route?: readonly string[];
 }) {
-  const notableByKey = new Map(notables.map((n) => [`${n.systemAddress}:${n.bodyId}`, n]));
+  const notableByKey = new Map(notables.map((n) => [notableKey(n), n]));
   const bioKeys = new Set(sections.flatMap((s) => s.hostCards.flat().map((b) => b.state.key)));
-  const notableOnly = notableTabs
-    ? notables.filter((n) => !bioKeys.has(`${n.systemAddress}:${n.bodyId}`))
-    : [];
+  const strip = withNotables(sections, notableTabs ? notables.filter((n) => !bioKeys.has(notableKey(n))) : [], {
+    mode: sortMode,
+    route,
+    proximity,
+    value: notableValue,
+    matches: (b) => exoFilterView(b, filter).match,
+  });
   const distances = sortMode === "closest" ? (proximity?.distanceLsByBodyKey ?? null) : null;
   const estimate = proximity?.basis === "orbits";
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -235,19 +239,22 @@ export const BodyTabStrip = memo(function BodyTabStrip({
             }
           }}
         >
-          {sections.map((sec) => (
+          {strip.map((sec) => (
             <div key={sec.key} className="tabs-orbit-section">
               {sec.label ? <span className="tabs-orbit-label">{sec.label}</span> : null}
-              {sec.hostCards.map((grp) => (
+              {sec.cards.map((card) => (
                 <div
-                  key={grp.map((b) => b.state.key).join("|")}
+                  key={"notable" in card ? `n-${card.notable.bodyId}` : card.bodies.map((b) => b.state.key).join("|")}
                   className="tabs-strip-host-card"
                   role="presentation"
                 >
-                  {grp.map((b) => {
+                  {"notable" in card ? (
+                    <NotableTab n={card.notable} value={notableValue?.(card.notable.bodyId) ?? null} onClick={onNotableClick} onHover={onNotableHover} />
+                  ) : null}
+                  {("bodies" in card ? card.bodies : []).map((b) => {
                     const on = b.state.key === selectedBodyKey;
-                    // The micro-summary (WEBUI-REDESIGN 2.4): bio count, best list price, a dot when a
-                    // species here has been analysed. Enough to choose a body without opening it.
+                    // Enough to choose a body without opening it, one thing a line so the card stays narrow: its name
+                    // (and how far, in that order), the best price, the signals and the marks.
                     const bio = b.state.biologicalSignals;
                     const view = exoFilterView(b, filter);
                     const rows = view.shown;
@@ -257,16 +264,16 @@ export const BodyTabStrip = memo(function BodyTabStrip({
                     // body is worth a detour exactly when something it might grow is worth sampling.
                     const focus = !done && rows.some((x) => !x.unlikely && x.collectionFocus === true);
                     const dist = distances?.[b.state.key];
-                    // CX: something here would be a new codex entry for this region (owner, 2026-09-26).
+                    // CX: something here would be a new codex entry for this region.
                     const cx = rows.some((x) => !x.unlikely && x.codexNew === true);
                     // FCX: and nobody has logged it in this region at all, the [CODEX FIRST] of the species
-                    // rows (owner, 2026-10-01). It replaces CX, which it implies.
+                    // rows. It replaces CX, which it implies.
                     const fcx = rows.some(
                       (x) => !x.unlikely && x.codexNew === true && x.codexFirst === true,
                     );
                     const nb = notableTabs ? notableByKey.get(b.state.key) : undefined;
                     const rare = bodyRarest(rows);
-                    // Known only from the ship's arrival AutoScan: no signal count yet (owner, 2026-10-02).
+                    // Known only from the ship's arrival AutoScan: no signal count yet.
                     const auto = b.state.autoScanOnly === true;
                     const g = bodyGravityG(b);
                     const heavy = g != null && g >= HIGH_GRAVITY_G;
@@ -286,7 +293,7 @@ export const BodyTabStrip = memo(function BodyTabStrip({
                             : `${b.tabLabel}: ${bio ?? "?"} biological signal${bio === 1 ? "" : "s"}${view.match ? "" : ", nothing here matches your filter"}${best > 0 ? `, best candidate ${fmtCrExact(best)} ${x5 ? "with the first footfall (×5)" : "list"}` : ""}${done ? ", a species analysed here" : ""}${focus ? ", carries a species worth sampling" : ""}${fcx ? ", a FIRST codex entry: nobody has logged it in this region yet (FCX)" : cx ? ", a new codex entry for this region (CX)" : ""}${nb ? `, notable: ${nb.tag}` : ""}${rare ? `, ${rare.title}` : ""}${heavy ? `, ${g!.toFixed(2)} g: too heavy to disembark (over ${HIGH_GRAVITY_G} g)` : ""}${typeof dist === "number" ? `, ${fmtLs(dist, estimate)} from ${proximity?.originLabel ?? "the ship"}` : ""}`
                         }
                       >
-                        {/* In the tab's left padding: the tab keeps its size (owner, 2026-09-30). */}
+                        {/* In the tab's left padding: the tab keeps its size. */}
                         {rare ? (
                           <RarityGem
                             rarity={rare.m.entry.rarity}
@@ -295,42 +302,46 @@ export const BodyTabStrip = memo(function BodyTabStrip({
                             title={rare.title}
                           />
                         ) : null}
-                        <span className="tab-label">{b.tabLabel}</span>
+                        <span className="tab-top">
+                          <span className="tab-label">{b.tabLabel}</span>
+                          {typeof dist === "number" ? (
+                            <span className="tab-dist">{fmtLs(dist, estimate)}</span>
+                          ) : null}
+                          {done ? <span className="tab-dot" aria-hidden="true" /> : null}
+                          {focus ? (
+                            <span className="tab-focus" aria-hidden="true">
+                              ⌖
+                            </span>
+                          ) : null}
+                        </span>
                         {auto ? (
-                          <span className="tab-meta tab-fss-required">AutoScan only · FSS required</span>
+                          <>
+                            <span className="tab-price tab-fss-required">FSS required</span>
+                            <span className="tab-meta">AutoScan only</span>
+                          </>
                         ) : (
-                          <span className="tab-meta">
-                            {bio ?? "?"}
-                            <small>bio</small>
-                            {best > 0 ? <> · {fmtCrShort(best)}{x5 ? " ×5" : ""}</> : null}
-                            {typeof dist === "number" ? (
-                              <span className="tab-dist"> · {fmtLs(dist, estimate)}</span>
-                            ) : null}
-                            {fcx ? (
-                              <>
-                                {" · "}
-                                <span className="tab-fcx">FCX</span>
-                              </>
-                            ) : cx ? (
-                              <span className="tab-cx"> · CX</span>
-                            ) : null}
-                            {nb ? <span className="tab-n"> · N</span> : null}
-                            {heavy ? (
-                              <span
-                                className="tab-heavy"
-                                title={`${g!.toFixed(2)} g: above ${HIGH_GRAVITY_G} g you cannot disembark`}
-                              >
-                                {" · !G!"}
+                          <>
+                            {best > 0 ? (
+                              <span className="tab-price">
+                                {fmtCrShort(best)}
+                                {x5 ? <span className="tab-x5">×5</span> : null}
                               </span>
                             ) : null}
-                          </span>
+                            <span className="tab-meta">
+                              <span className="tab-bio">{bio ?? "?"} BIO</span>
+                              {fcx ? <span className="tab-fcx">FCX</span> : cx ? <span className="tab-cx">CX</span> : null}
+                              {nb ? <span className="tab-n">N</span> : null}
+                              {heavy ? (
+                                <span
+                                  className="tab-heavy"
+                                  title={`${g!.toFixed(2)} g: above ${HIGH_GRAVITY_G} g you cannot disembark`}
+                                >
+                                  !G!
+                                </span>
+                              ) : null}
+                            </span>
+                          </>
                         )}
-                        {done ? <span className="tab-dot" aria-hidden="true" /> : null}
-                        {focus ? (
-                          <span className="tab-focus" aria-hidden="true">
-                            ⌖
-                          </span>
-                        ) : null}
                       </button>
                     );
                   })}
@@ -338,34 +349,6 @@ export const BodyTabStrip = memo(function BodyTabStrip({
               ))}
             </div>
           ))}
-          {notableOnly.length ? (
-            <div className="tabs-orbit-section tabs-notable-section">
-              <span className="tabs-orbit-label">Notable</span>
-              <div className="tabs-strip-host-card" role="presentation">
-                {notableOnly.map((n) => {
-                  const v = notableValue?.(n.bodyId) ?? null;
-                  return (
-                    <button
-                      key={`n-${n.bodyId}`}
-                      type="button"
-                      className={`tab tab--notable${n.dssMapped ? " tab--done" : ""}`}
-                      tabIndex={-1}
-                      onClick={(ev) => onNotableClick?.(n, ev)}
-                      onMouseEnter={(ev) => onNotableHover?.(n, { x: ev.clientX, y: ev.clientY })}
-                      onMouseLeave={() => onNotableHover?.(null)}
-                      aria-label={`${n.bodyLabelShort}: ${n.tag}, ${n.dssMapped ? "mapped" : "not mapped yet"}, no biology: quick facts`}
-                    >
-                      <span className="tab-label">{n.bodyLabelShort}</span>
-                      <span className="tab-meta">
-                        <span className="tab-n">N</span>
-                        {v != null ? <> · {fmtCrShort(v)}</> : null}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
         </div>
         <button
           type="button"
@@ -393,3 +376,36 @@ export const BodyTabStrip = memo(function BodyTabStrip({
     </nav>
   );
 });
+
+/** A notable body without biology: a click opens its quick facts, hovering shows them. */
+function NotableTab({
+  n,
+  value,
+  onClick,
+  onHover,
+}: {
+  n: NotableBodyInfo;
+  value: number | null;
+  onClick?: (n: NotableBodyInfo, ev: ReactMouseEvent) => void;
+  onHover?: (n: NotableBodyInfo | null, at?: { x: number; y: number }) => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`tab tab--notable${n.dssMapped ? " tab--done" : ""}`}
+      tabIndex={-1}
+      onClick={(ev) => onClick?.(n, ev)}
+      onMouseEnter={(ev) => onHover?.(n, { x: ev.clientX, y: ev.clientY })}
+      onMouseLeave={() => onHover?.(null)}
+      aria-label={`${n.bodyLabelShort}: ${n.tag}, ${n.dssMapped ? "mapped" : "not mapped yet"}, no biology: quick facts`}
+    >
+      <span className="tab-top">
+        <span className="tab-label">{n.bodyLabelShort}</span>
+      </span>
+      {value != null ? <span className="tab-price">{fmtCrShort(value)}</span> : null}
+      <span className="tab-meta">
+        <span className="tab-n">NOTABLE</span>
+      </span>
+    </button>
+  );
+}

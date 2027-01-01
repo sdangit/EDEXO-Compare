@@ -54,6 +54,8 @@ type SpeciesList = readonly { id: string; displayName: string }[];
 
 interface Catalogue {
   signature: string;
+  /** The completions the sets were built with, and later ones that changed nothing in them. */
+  doneThen: Set<string>;
   source: string;
   entries: Map<string, PlantEntry>;
   sets: AchievementSet[];
@@ -159,6 +161,25 @@ export function chooseRegionSights(
   return out;
 }
 
+/**
+ * Whether the sets built for the completions of then are the ones of now. A plant done in a region counts as found there
+ * (shared/achievements.ts), so a completion changes the sets only when its region's set did not hold it yet.
+ */
+function setsHold(m: Catalogue, done: ReadonlyMap<string, string>): boolean {
+  if (done.size < m.doneThen.size) return false;
+  for (const k of m.doneThen) if (!done.has(k)) return false;
+  if (done.size === m.doneThen.size) return true;
+  for (const k of done.keys()) {
+    if (m.doneThen.has(k)) continue;
+    const bar = k.indexOf("|");
+    const region = k.slice(0, bar);
+    const entry = k.slice(bar + 1);
+    if (bar > 0 && m.regionNames.has(region) && m.entries.has(entry) && !m.byId.get(`region:${region}`)?.entries.includes(entry)) return false;
+    m.doneThen.add(k);
+  }
+  return true;
+}
+
 function catalogue(
   projectRoot: string,
   done: ReadonlyMap<string, string>,
@@ -167,10 +188,9 @@ function catalogue(
   const data = codexRegionsData(projectRoot);
   if (!data) return null;
   const poi = poiStateNow();
-  // Completions add entries to region sets (done there = found there), so their count is in the key;
-  // so is the POI file, which the commander can download at any time.
-  const signature = `${projectRoot}|${done.size}|${matchCacheEpoch()}|${species.length}|${poi.have ? poi.fetchedAtMs : "-"}`;
-  if (memo?.signature === signature) return memo;
+  // The POI file is in the key: the commander can download it at any time.
+  const signature = `${projectRoot}|${matchCacheEpoch()}|${species.length}|${poi.have ? poi.fetchedAtMs : "-"}`;
+  if (memo?.signature === signature && setsHold(memo, done)) return memo;
 
   const entries = new Map<string, PlantEntry>();
   const typeIndex: (string | null)[] = [];
@@ -330,6 +350,7 @@ function catalogue(
   });
   memo = {
     signature,
+    doneThen: new Set(done.keys()),
     source: data.source.note,
     entries,
     sets,
@@ -342,18 +363,30 @@ function catalogue(
   return memo;
 }
 
-let visitedMemo: { from: ReadonlyMap<number, string>; size: number; value: Set<string> } | null = null;
+/** The names of the systems visited, as they came, and as the sets compare them. */
+let visitedMemo: { names: string[]; keys: Set<string> } = { names: [], keys: new Set() };
+
+/** A jump adds one name to thousands; after another start (a re-read, another commander) all are taken anew. */
+function visitedKeys(systems: ReadonlyMap<number, string>): Set<string> {
+  let i = 0;
+  for (const name of systems.values()) {
+    if (i < visitedMemo.names.length && visitedMemo.names[i] !== name) break;
+    if (i === visitedMemo.names.length) {
+      visitedMemo.names.push(name);
+      visitedMemo.keys.add(systemNameKey(name));
+    }
+    i++;
+  }
+  if (i < systems.size || i < visitedMemo.names.length) {
+    const names = [...systems.values()];
+    visitedMemo = { names, keys: new Set(names.map(systemNameKey)) };
+  }
+  return visitedMemo.keys;
+}
 
 /** Everything the sets read progress from, off the store. */
 export function progressOf(store: AchievementStoreView): AchievementProgress {
-  const v = store.visitedSystems;
-  let visited: Set<string> = new Set();
-  if (v) {
-    if (visitedMemo?.from !== v || visitedMemo.size !== v.size) {
-      visitedMemo = { from: v, size: v.size, value: new Set([...v.values()].map(systemNameKey)) };
-    }
-    visited = visitedMemo.value;
-  }
+  const visited = store.visitedSystems ? visitedKeys(store.visitedSystems) : new Set<string>();
   return achievementProgress(store.achievementDone, store.codexMapLogged ?? new Set(), visited);
 }
 

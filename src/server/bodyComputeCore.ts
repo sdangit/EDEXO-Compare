@@ -22,6 +22,7 @@ import type {
   BodyExoState,
   ExplorationScanRecord,
   SpeciesDatabase,
+  SpeciesEntry,
   SpeciesMatch,
 } from "../shared/types.js";
 import { getProjectRoot } from "./paths.js";
@@ -56,7 +57,7 @@ import {
   hasExomasteryProfileFile,
   resolveExomasteryExportBasename,
 } from "./exomasteryProfile.js";
-import { collectResolvedOrganicLockSpeciesIds } from "./organicLocks.js";
+import { collectOwnOrganicLockSpeciesIds, collectResolvedOrganicLockSpeciesIds } from "./organicLocks.js";
 import { predictedColourFor, profileForBody } from "./colourProfiles.js";
 import { computeExoDataAlertsForBody } from "./exoDataConsistencyAlerts.js";
 import { recordExoOutliersForBody } from "./exoOutlierLog.js";
@@ -143,6 +144,15 @@ onSpeciesReload(() => computeBodyCache.clear());
 /** Bounded so bodies from systems left behind cannot accumulate for a whole session. */
 const COMPUTE_BODY_CACHE_MAX = 256;
 
+/**
+ * Which species he has finished on this body: "unsold" while its samples wait for a sale, "sold" after it. The ledger of
+ * unsold ones forgets a plant at its sale; the body's own mark (`analysed`) stays.
+ */
+function finishedOn(b: BodyExoState, store: GameStateStore, db: SpeciesDatabase): (entry: SpeciesEntry) => "unsold" | "sold" | null {
+  const analysed = new Set(collectOwnOrganicLockSpeciesIds((b.organicGenusLocks ?? []).filter((l) => l.analysed), db));
+  return (entry) => (store.isOrganicAnalysisCompleteForEntry(b.key, entry) ? "unsold" : analysed.has(entry.id) ? "sold" : null);
+}
+
 /** Organic sample/analyse progress for this body only — feeds `isOrganicAnalysisCompleteForEntry`. */
 export function organicProgressSignature(store: GameStateStore, bodyKey: string): string {
   const prefix = `${bodyKey}::`;
@@ -195,7 +205,7 @@ export function computeBodyCacheSignature(
       (collectionFocus); the first-footfall answer follows the system (populated, colony); the species split reads the
       system's stars (their classes and distances from arrival) — a new star scan re-ranks a cached body.
     */
-    focus: [...collectionFocusCached(store.bodies.withLife(), db, root).keys()].sort().join(","),
+    focus: [...collectionFocusCached(store, db, root).keys()].sort().join(","),
     system: `${store.systemKind(b.systemAddress) ?? ""}/${store.noFirstFootfallInSystem(b.systemAddress)}`,
     stars: store
       .liveScansInSystem(b.systemAddress)
@@ -237,7 +247,12 @@ function cachedBody(
 
 /** What the journal and his own landing say of the first footfall. */
 function footfallOf(b: BodyExoState, store: GameStateStore): NonNullable<BodyComputed["footfallFacts"]> {
-  return { journalWasFootfalled: store.bodyDetailedFootfallState.get(b.key) ?? null, commanderFirstFootfall: store.firstFootfallBodies.has(b.key) };
+  const kind = store.noFirstFootfallInSystem(b.systemAddress) ? store.systemKind(b.systemAddress) : null;
+  return {
+    journalWasFootfalled: store.bodyDetailedFootfallState.get(b.key) ?? null,
+    commanderFirstFootfall: store.firstFootfallBodies.has(b.key),
+    ...(kind && kind !== "empty" ? { noFootfallSystemKind: kind } : {}),
+  };
 }
 
 /**
@@ -380,7 +395,9 @@ export function computeBodyUncached(
   );
   /** Candidates whose habitat detail is attached last, built when read: species id → its profile. */
   const lazyDetails = new Map<string, ExomasteryProfileV1>();
+  const finished = finishedOn(b, store, db);
   let matches: SpeciesMatch[] = raw.map((m) => {
+    const done = finished(m.entry);
     const { photoUrl, photoNote, photoUrls, photoVariants, photoCreditByUrl } = resolveSpeciesPhoto(
       m.entry,
       root,
@@ -401,7 +418,8 @@ export function computeBodyUncached(
       ...(photoVariants.length ? { photoVariants } : {}),
       ...(photoCreditByUrl ? { photoCreditByUrl } : {}),
       priceCredits,
-      organicAnalysisComplete: store.isOrganicAnalysisCompleteForEntry(b.key, m.entry),
+      organicAnalysisComplete: done !== null,
+      ...(done === "sold" ? { organicSold: true } : {}),
       ...(compScanOnly.has(m.entry.id) ? { confirmedByCompositionScan: true } : {}),
       ...(loggedByYou.has(m.entry.id)
         ? { loggedBy: "you" as const }
@@ -438,7 +456,7 @@ export function computeBodyUncached(
       db,
       prices,
       root,
-      (entry) => store.isOrganicAnalysisCompleteForEntry(b.key, entry),
+      (entry) => finished(entry) !== null,
       explorationRec,
       journalHost,
       speciesMatchCtx,
@@ -463,7 +481,7 @@ export function computeBodyUncached(
     costs one map lookup. See `collectionFocus.ts` for why none of it is ever shipped.
   */
   {
-    const focus = collectionFocusCached(store.bodies.withLife(), db, root);
+    const focus = collectionFocusCached(store, db, root);
     if (focus.size > 0) {
       for (const m of matches) {
         if (m.unlikely) continue;
@@ -542,10 +560,7 @@ export function computeBodyUncached(
           payout.found,
         )
       : null;
-  if (exoPayoutRange && store.noFirstFootfallInSystem(b.systemAddress)) {
-    const kind = store.systemKind(b.systemAddress);
-    if (kind && kind !== "empty") exoPayoutRange.noFootfallSystemKind = kind;
-  }
+  if (exoPayoutRange && footfall.noFootfallSystemKind) exoPayoutRange.noFootfallSystemKind = footfall.noFootfallSystemKind;
 
   // Evidence for the next gate fix: a species the commander confirmed here that we never offered.
   // Writes once per (body, species) and never throws.

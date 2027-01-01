@@ -1,22 +1,22 @@
 /**
- * Routes planned on Spansh, brought into EDEXO (plan 1.3.6 S-1, owner 2026-11-02). The commander pastes a Spansh
- * results link or job id; this asks Spansh for that one result (`/api/results/<job>`, the same JSON its own pages
+ * Routes planned on Spansh, brought into EDEXO. The commander pastes a Spansh results link or job id, or has EDEXO ask
+ * for the route (spanshPlan.ts); this asks Spansh for that one result (`/api/results/<job>`, the same JSON its own pages
  * read) and turns its five shapes into one {@link SpanshRouteDTO}:
  *
  * - exobiology: `result[]` systems with bodies and their `landmarks` (species, value)
  * - riches (road to riches and its ammonia / earth-like / rocky and metal-rich variants): the same, bodies valued by
  *   `estimated_mapping_value` + `estimated_scan_value`
- * - neutron: `result.system_jumps[]`, `neutron_star` per stop
+ * - neutron: `result.system_jumps[]`, `neutron_star` per stop; `result.every_jump[]`, the stars between them too
  * - galaxy plotter: `result.jumps[]`, one per jump, `has_neutron` / `must_refuel` / `must_inject`
  * - fleet carrier: `result.jumps[]` with `tritium_stored` on the result
  *
  * Flying it reuses the neutron route's live follow (neutronLive.ts): the next stop on the clipboard after each jump
  * onto one, the HUD's next-jump line, the galaxy map's line. A carrier route follows the commander's carrier instead of
- * the ship (owner, 2026-11-02): the next stop is copied when the carrier arrives at one, for its own galaxy map.
- * Nothing is fetched until a link is pasted.
+ * the ship: the next stop is copied when the carrier arrives at one, for its own galaxy map.
  */
 import type { LiveHop } from "./neutronLive.js";
 import type { SpanshRouteAnswer, SpanshRouteBodyDTO, SpanshRouteDTO, SpanshRouteKind, SpanshRouteStopDTO } from "../shared/dto/spanshRoute.js";
+import { spanshWays } from "../shared/spanshWays.js";
 import { APP_USER_AGENT } from "./appVersion.js";
 import { errorText } from "./errorText.js";
 
@@ -26,6 +26,9 @@ const RESULTS_URL = "https://spansh.co.uk/api/results/";
 const JOB_RE = /[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}/i;
 /** A route this long is not a Spansh route (its plotters stop far below). */
 const MAX_STOPS = 5000;
+/** Jumps between two stops, and in all: past these a file is no route either. */
+const MAX_JUMPS_BETWEEN = 10_000;
+const MAX_JUMPS = 50_000;
 
 /** The job id in a pasted link or the id itself; null when there is none. */
 export function spanshJobFromText(text: string): string | null {
@@ -97,6 +100,33 @@ function stop(r: Record<string, unknown>, name: unknown, extra: Partial<SpanshRo
   return { name: n, id64: id64(r.id64), x, y, z, jumps: 0, neutron: false, refuel: false, inject: false, valueCr: 0, bodies: [], ...extra };
 }
 
+const jumpsOf = (v: unknown): number => Math.min(MAX_JUMPS_BETWEEN, Math.max(0, Math.round(num(v) ?? 0)));
+
+/**
+ * The stars between the stops, from the neutron plotter's list of every jump (`every_jump`: all systems in order, the
+ * stops among them). A stretch whose number of jumps does not agree keeps none, nor does any after a stop not in it.
+ */
+function starsBetween(raw: unknown, stops: SpanshRouteStopDTO[]): void {
+  if (!Array.isArray(raw)) return;
+  const all = (raw as Record<string, unknown>[]).slice(0, MAX_JUMPS).map((r) => (r && typeof r === "object" ? stop(r, r.system, {}) : null));
+  const isAt = (k: number, s: SpanshRouteStopDTO) => all[k]?.name === s.name;
+  if (!isAt(0, stops[0]!)) return;
+  let at = 0;
+  for (const s of stops.slice(1)) {
+    let end = at + 1;
+    while (end < all.length && !isAt(end, s)) end++;
+    if (end >= all.length) return;
+    const stars = all.slice(at + 1, end);
+    if (stars.length && stars.length === s.jumps - 1 && stars.every((p) => p != null)) {
+      s.way = stars.map((p, k) => {
+        const before = all[at + k]!;
+        return { name: p.name, x: p.x, y: p.y, z: p.z, ly: Math.round(Math.hypot(p.x - before.x, p.y - before.y, p.z - before.z) * 100) / 100 };
+      });
+    }
+    at = end;
+  }
+}
+
 /** Spansh's result JSON as one route; null when it is none of the shapes above. */
 export function parseSpanshResult(job: string, data: unknown): SpanshRouteDTO | null {
   const d = data as { result?: unknown; parameters?: Record<string, unknown> } | null;
@@ -115,7 +145,7 @@ export function parseSpanshResult(job: string, data: unknown): SpanshRouteDTO | 
     for (const r of rows.slice(0, MAX_STOPS)) {
       if (!r || typeof r !== "object") continue;
       const bodies = bodiesOf(r.bodies, kind);
-      const s = stop(r, r.name, { jumps: Math.max(0, Math.round(num(r.jumps) ?? 0)), bodies, valueCr: bodies.reduce((a, b) => a + b.valueCr, 0) });
+      const s = stop(r, r.name, { jumps: jumpsOf(r.jumps), bodies, valueCr: bodies.reduce((a, b) => a + b.valueCr, 0) });
       if (s) stops.push(s);
     }
   } else if (res && typeof res === "object") {
@@ -123,9 +153,10 @@ export function parseSpanshResult(job: string, data: unknown): SpanshRouteDTO | 
     if (Array.isArray(o.system_jumps)) {
       kind = "neutron";
       for (const r of (o.system_jumps as Record<string, unknown>[]).slice(0, MAX_STOPS)) {
-        const s = r && stop(r, r.system, { jumps: Math.max(0, Math.round(num(r.jumps) ?? 0)), neutron: truthy(r.neutron_star) });
+        const s = r && stop(r, r.system, { jumps: jumpsOf(r.jumps), neutron: truthy(r.neutron_star) });
         if (s) stops.push(s);
       }
+      if (stops.length) starsBetween(o.every_jump, stops);
     } else if (Array.isArray(o.jumps)) {
       kind = "tritium_stored" in o || "capacity_used" in o ? "carrier" : "plotter";
       for (const r of (o.jumps as Record<string, unknown>[]).slice(0, MAX_STOPS)) {
@@ -144,21 +175,24 @@ export function parseSpanshResult(job: string, data: unknown): SpanshRouteDTO | 
   if (!stops.length) return null;
   // The first stop is where the route starts: no jumps to it.
   stops[0]!.jumps = 0;
-  // The exact plotter names its ends by system address ("10477373803"): the stop with that address gives the name
-  // (owner's Sol > Colonia file, 2026-11-05: the drawer showed the numbers).
-  const named = (v: string | null): string | null => {
-    if (v == null || !/^\d+$/.test(v)) return v;
-    return stops.find((s) => s.id64 === v)?.name ?? v;
+  // The ends as Spansh was asked: a name, `{ id64, name }`, or a bare system address, which the stop there names.
+  const named = (v: unknown): string | null => {
+    const end = v && typeof v === "object" ? (v as { name?: unknown; id64?: unknown }) : null;
+    const text = end ? (str(end.name) ?? id64(end.id64)) : (str(v) ?? id64(v));
+    if (text == null || !/^\d+$/.test(text)) return text;
+    return stops.find((s) => s.id64 === text)?.name ?? text;
   };
-  const from = named(str(p.from) ?? str(p.source) ?? str(p.source_system)) ?? stops[0]!.name;
+  const from = named(p.from) ?? named(p.source) ?? named(p.source_system) ?? stops[0]!.name;
   const last = (v: unknown) => (Array.isArray(v) ? v[v.length - 1] : v);
+  const boost = num(p.supercharge_multiplier);
   const toRaw = p.to ?? p.destination ?? p.destination_system ?? last(p.destinations) ?? last(p.destination_systems);
   return {
     job,
     kind,
     from,
-    to: named(str(toRaw)),
+    to: named(toRaw),
     rangeLy: num(p.range),
+    ...(boost === 4 || boost === 6 ? { boost } : {}),
     stops,
     totalJumps: stops.reduce((a, s) => a + s.jumps, 0),
     totalValueCr: stops.reduce((a, s) => a + s.valueCr, 0),
@@ -173,30 +207,36 @@ export function parseSpanshResult(job: string, data: unknown): SpanshRouteDTO | 
  */
 export function spanshRouteHops(route: SpanshRouteDTO, keep?: ReadonlySet<number> | null): LiveHop[] | null {
   const carrier = route.kind === "carrier";
+  const ways = spanshWays(route, (i) => !keep || keep.has(i));
+  const { rangeLy } = route;
   const hops: LiveHop[] = [];
-  let jumps = 0;
   route.stops.forEach((s, i) => {
-    jumps += s.jumps;
-    if (i > 0 && keep && !keep.has(i)) return;
-    const prev = hops[hops.length - 1];
-    const prevStop = i > 0 ? route.stops[i - 1]! : null;
+    const way = ways[i];
+    if (i > 0 && !way) return;
     hops.push({
       name: s.name,
       x: s.x,
       y: s.y,
       z: s.z,
       kind: i === 0 ? "start" : s.neutron ? "neutron" : "waypoint",
-      jumps: i === 0 ? 0 : Math.max(1, jumps),
-      // The jump out of a neutron star is supercharged: only when that star is the stop just before.
-      boosted: prev && prevStop?.neutron && prev.name === prevStop.name ? 1 : 0,
+      jumps: way?.jumps ?? 0,
+      boosted: way?.boosted ? 1 : 0,
       refuel: !carrier && s.refuel,
       scoopLs: null,
       scoopOnWay: false,
       inject: null,
+      ...(way?.stars ? { way: [...way.stars] } : {}),
+      ...(rangeLy != null && rangeLy >= 1 && rangeLy <= 500 ? { rangeLy } : {}),
     });
-    jumps = 0;
   });
   return hops.length >= 2 ? hops : null;
+}
+
+/** Why Spansh gave a job up, in plain words. */
+function failedWords(error: string | null): string {
+  if (error && /\b(unable to find|could ?n[o']t find|no) (a )?route\b/i.test(error))
+    return "Spansh found no route there. That happens when it knows no system within one jump of the start, the end or a place on the way. Try another system close by, or plan it in the Neutron tab.";
+  return error ? `Spansh could not plan it: ${error}` : "Spansh could not plan it.";
 }
 
 /** One result from Spansh, asked once per paste; `fetchImpl` for the tests. */
@@ -211,16 +251,14 @@ export async function fetchSpanshRoute(text: string, fetchImpl: typeof fetch = f
       signal: AbortSignal.timeout(20_000),
     });
   } catch (e) {
-    return { state: "error", error: `Spansh did not answer (${errorText(e)}).` };
+    return { state: "error", error: `Spansh did not answer (${errorText(e)}).`, passing: true };
   }
   if (res.status === 404) return { state: "error", error: "Spansh does not have that route any more (it keeps results for a few hours only). Routes read before are under Kept routes." };
-  if (!res.ok) return { state: "error", error: `Spansh answered ${res.status}.` };
-  let data: { status?: unknown; error?: unknown };
-  try {
-    data = (await res.json()) as typeof data;
-  } catch {
-    return { state: "error", error: "Spansh's answer was not a route." };
-  }
+  const data = (await res.json().catch(() => null)) as { status?: unknown; error?: unknown } | null;
+  // A job it could not plan comes as a 500 too, with its reason: that one does not pass.
+  if (data?.status === "failed") return { state: "error", error: failedWords(str(data.error)) };
+  if (!res.ok) return { state: "error", error: `Spansh answered ${res.status}.`, ...(res.status === 429 || res.status >= 500 ? { passing: true } : {}) };
+  if (!data) return { state: "error", error: "Spansh's answer was not a route." };
   if (data.status === "queued" || data.status === "running") return { state: "pending", job };
   if (data.status !== "ok") return { state: "error", error: str(data.error) ?? `Spansh: ${String(data.status ?? "no route")}.` };
   const route = parseSpanshResult(job, data);

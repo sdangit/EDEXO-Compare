@@ -1,7 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { bmpBytes } from "../src/client/screenshotEncode";
+import type { AppSnapshot } from "../src/shared/types";
 
 /**
  * The main views, each loaded once against the fixture journal, screenshotted, and checked for
@@ -116,6 +118,178 @@ test("launcher: renders with the live strip", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Buy me a coffee" })).toHaveAttribute("href", "https://ko-fi.com/bahuckel");
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${OUT}/launcher.png`, fullPage: true });
+  expect(errors).toEqual([]);
+});
+
+test("launcher: a screenshot is saved as it is, and once more with its details in the folder Marked", async ({ page }) => {
+  page.setDefaultTimeout(15_000);
+  const errors = watchErrors(page);
+  const dir = mkdtempSync(path.join(tmpdir(), "edexo-e2e-shots-"));
+  const width = 688;
+  const height = 288;
+  const name = "HighResScreenShot_2026-12-17_00-52-07.bmp";
+  writeFileSync(path.join(dir, name), bmpBytes({ width, height, data: new Uint8Array(width * height * 4).fill(90) }));
+  await page.route("**/api/screenshots/shot-info*", (r) =>
+    r.fulfill({ json: { ok: true, shot: { commander: "Jameson", system: "Sol", body: "Earth", lat: 12.5, lon: -45.67891, atMs: Date.UTC(2026, 11, 17, 0, 52, 7), plant: "Bacterium Tela - Green", sector: "Wregoe" } } }),
+  );
+  await page.addInitScript((srcDir) => {
+    localStorage.setItem("edexo.launcher.wizardDone", "1");
+    if (!localStorage.getItem("edexo.screenshots.v1"))
+      localStorage.setItem("edexo.screenshots.v1", JSON.stringify({ format: "png", srcDir, pattern: "{system} {body}" }));
+  }, dir);
+  const convert = async () => {
+    await page.locator("#shotsAll").check();
+    await page.locator("#shotsConvert").click();
+    await expect(page.locator("#shotsProgress")).toContainText("1 saved");
+    return readdirSync(path.join(dir, "EDEXO")).sort();
+  };
+  try {
+    await page.goto("/launcher.html");
+    await page.locator("#btnSettings").click();
+    await page.locator("#btnScreenshots").click();
+    await expect(page.locator("#shotsDetailRow")).toBeHidden();
+    await expect(page.locator("#shotsQualityRow")).toBeHidden(); // a PNG has none
+    await page.locator(".shots-convert > summary").click();
+    await expect(page.locator("#shotsList li")).toHaveCount(1);
+    // One picture, until he asks for the second.
+    expect(await convert()).toEqual(["Sol Earth.png"]);
+    await page.locator("#shotsDetails").check();
+    await expect(page.locator("#shotsDetailCoords")).toBeChecked();
+    expect(await convert()).toEqual(["Marked", "Sol Earth (2).png", "Sol Earth.png"]);
+    const marked = path.join(dir, "EDEXO", "Marked");
+    expect(readdirSync(marked)).toEqual(["Sol Earth (2).png"]);
+    const size = (f: string) => {
+      const b = readFileSync(f);
+      return [b.readUInt32BE(16), b.readUInt32BE(20)];
+    };
+    expect(size(path.join(dir, "EDEXO", "Sol Earth (2).png"))).toEqual([width, height]);
+    const [w, h] = size(path.join(marked, "Sol Earth (2).png"));
+    expect(w).toBe(width);
+    expect(h).toBeGreaterThan(height + 40);
+    copyFileSync(path.join(marked, "Sol Earth (2).png"), `${OUT}/screenshot-details.png`);
+    // A folder for each sector, and the details on the picture itself: it keeps its size and is no longer the plain one.
+    await page.locator("#shotsBySector").check();
+    await page.locator("#shotsNoStrip").check();
+    await convert();
+    const own = path.join(marked, "Wregoe", "Sol Earth (3).png");
+    expect(size(own)).toEqual([width, height]);
+    expect(readFileSync(own).equals(readFileSync(path.join(dir, "EDEXO", "Sol Earth (3).png")))).toBe(false);
+    copyFileSync(own, `${OUT}/screenshot-corners.png`);
+    await page.screenshot({ path: `${OUT}/launcher-screenshots.png` });
+    // Kept for the next start.
+    await page.reload();
+    await page.locator("#btnSettings").click();
+    await page.locator("#btnScreenshots").click();
+    for (const id of ["#shotsDetails", "#shotsBySector", "#shotsNoStrip"]) await expect(page.locator(id)).toBeChecked();
+    await expect(page.locator("#shotsPlantRow")).toBeHidden(); // the key is the desktop app's
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  expect(errors).toEqual([]);
+});
+
+test("launcher: a plant shot names the plant scanned last, with the key he picked", async ({ page }) => {
+  page.setDefaultTimeout(15_000);
+  const errors = watchErrors(page);
+  const dir = mkdtempSync(path.join(tmpdir(), "edexo-e2e-plant-"));
+  const file = path.join(dir, "Screenshot_0001.bmp");
+  writeFileSync(file, bmpBytes({ width: 344, height: 144, data: new Uint8Array(344 * 144 * 4).fill(90) }));
+  let plant: string | null = "Bacterium Tela - Green";
+  await page.route("**/api/screenshots/shot-info*", (r) =>
+    r.fulfill({ json: { ok: true, shot: { commander: "Jameson", system: "Sol", body: "Earth", lat: null, lon: null, atMs: 0, plant, sector: null } } }),
+  );
+  await page.addInitScript(() => {
+    localStorage.setItem("edexo.launcher.wizardDone", "1");
+    localStorage.setItem("edexo.screenshots.v1", JSON.stringify({ format: "png", pattern: "{orig}" }));
+    const w = window as unknown as Record<string, unknown>;
+    const shot = { label: "Take a screenshot", default: "", gameOnly: true, group: "Screenshots" };
+    const binds = { binds: { screenshot: "" }, status: { screenshot: "off" }, groups: ["Screenshots"], actions: { screenshot: shot } };
+    w.sentPrefs = [];
+    w.edexoElectron = {
+      setScreenshotPrefs: async (p: { gameDir: string }) => {
+        (w.sentPrefs as unknown[]).push(p);
+        return { ...p, plantShots: true };
+      },
+      onScreenshotReady: (cb: unknown) => void (w.shotReady = cb),
+      trashFile: async (p: string) => ({ ok: true, trashed: (w.trashed = p) }),
+      getKeybinds: async () => binds,
+      pauseKeybinds: async () => binds,
+      setKeybinds: async () => binds,
+    };
+  });
+  await page.route("**/api/game-keys", (r) => r.fulfill({ json: { X: ["Throw grenade (on foot)"] } }));
+  const keySent = () => page.evaluate(() => (window as unknown as { sentPrefs: { plantKey: string }[] }).sentPrefs.at(-1)!.plantKey);
+  const take = (isPlant: boolean) =>
+    page.evaluate(([p, on]) => (window as unknown as { shotReady: (s: unknown) => Promise<void> }).shotReady({ path: p, mtimeMs: 1, plant: on }), [file, isPlant] as const);
+  try {
+    await page.goto("/launcher.html");
+    await page.locator("#btnSettings").click();
+    await page.locator("#btnScreenshots").click();
+    await expect(page.locator("#shotsDetailRow")).toBeHidden();
+    expect(await keySent()).toBe("");
+    await page.locator("#shotsPlant").check();
+    expect(await keySent()).toBe("s25");
+    await expect(page.locator("#shotsDetailRow")).toBeVisible();
+    // Its key is set in Key binds, with the one that takes a shot.
+    const inShots = page.locator("#shotsPlantKey");
+    await inShots.click();
+    await expect(page.locator("#screenshotsModal")).toBeHidden();
+    await expect(page.locator("#kbRows .kb-group")).toHaveAttribute("open", "");
+    // K is free in the game; X is not, and the row says what it does there.
+    const said = page.locator("#kbRows .kb-status").nth(1);
+    await expect(said).toContainText("Hold it while you press F10");
+    await expect(said).not.toContainText("Elite's own");
+    const key = page.locator("#kbRows .kb-key").nth(1);
+    await expect(key).toHaveText("K");
+    await key.click();
+    await page.keyboard.press("F10");
+    await expect(page.locator("#kbMsg")).toContainText("cannot be held");
+    await page.keyboard.press("Escape");
+    await expect(key).toHaveText("K");
+    await key.click();
+    await page.keyboard.press("x");
+    await expect(key).toHaveText("X");
+    expect(await keySent()).toBe("s2D");
+    await expect(said).toContainText("Elite's own key binds use it too: Throw grenade (on foot).");
+    await page.screenshot({ path: `${OUT}/launcher-plant-key.png` });
+    const button = (name: string) => page.locator("#kbRows").getByRole("button", { name, exact: true }).nth(1);
+    await button("Off").click();
+    await expect(key).toHaveText("None");
+    expect(await keySent()).toBe("");
+    await button("Default").click();
+    expect(await keySent()).toBe("s25");
+    await page.locator("#kbClose").click();
+    await page.locator("#btnScreenshots").click();
+    await expect(inShots).toHaveText("K");
+    await expect(page.locator("#shotsPlant")).toBeChecked();
+
+    await take(false);
+    await expect(page.locator("#shotsMsg")).toHaveText(/^Screenshot saved: Screenshot_0001\.png \([\d.]+ [KM]?B\)$/);
+    await take(true);
+    await expect(page.locator("#shotsMsg")).toContainText("and with its details in Marked: Bacterium Tela - Green");
+    expect(readdirSync(path.join(dir, "EDEXO", "Marked"))).toEqual(["Bacterium Tela - Green - Sol Earth.png"]);
+    plant = null;
+    await take(true);
+    await expect(page.locator("#shotsMsg")).toContainText("no plant scanned on this body yet");
+    // Only the marked one: no plain copy, and the game's own goes; a shot with nothing to say stays as it always was.
+    const plain = () => readdirSync(path.join(dir, "EDEXO")).filter((f) => f !== "Marked");
+    const trashed = () => page.evaluate(() => (window as unknown as { trashed?: string }).trashed);
+    const before = plain();
+    plant = "Bacterium Tela - Green";
+    await page.locator("#shotsOnlyMarked").check();
+    await take(false);
+    expect(plain()).toHaveLength(before.length + 1);
+    expect(await trashed()).toBeUndefined();
+    const had = readdirSync(path.join(dir, "EDEXO", "Marked")).length;
+    await take(true);
+    await expect(page.locator("#shotsMsg")).toContainText(/, only in Marked: Bacterium Tela - Green, the BMP is in the Recycle Bin/);
+    expect(plain()).toHaveLength(before.length + 1);
+    expect(readdirSync(path.join(dir, "EDEXO", "Marked"))).toHaveLength(had + 1);
+    expect(await trashed()).toBe(file);
+    await page.screenshot({ path: `${OUT}/launcher-plant-shot.png` });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   expect(errors).toEqual([]);
 });
 
@@ -396,6 +570,8 @@ test("colonize: settings live on the server, so two windows with their own stora
   // Put it back for the other tests.
   await spansh(c).click();
   await expect(spansh(c)).toHaveAttribute("aria-pressed", on(before));
+  // Left open they go on drawing, and every test after this one takes three times as long.
+  for (const p of [a, b, c]) await p.context().close();
   expect(errors).toEqual([]);
 });
 
@@ -612,6 +788,144 @@ test("hud: the merged overlay shows every section", async ({ page }) => {
     timeout: 30_000,
   });
   await page.screenshot({ path: `${OUT}/hud-merged.png`, fullPage: true });
+  expect(errors).toEqual([]);
+});
+
+/* With only the launcher running the HUD's list stayed empty until Compare was opened (src/server/bodyFocus.ts). */
+test("hud: the candidates have a body with no Compare page open to choose one", async ({ page, request }) => {
+  await page.goto("/hud-overlay.html?s=candidates");
+  const list = page.locator('[data-section="candidates"]');
+  await expect(list).toContainText("Bacterium", { timeout: 30_000 });
+  // Nothing open any more, as after a jump: the server opens the body itself.
+  const nothing = await request.post("/api/ui/selected-body", { data: { bodyKey: null } });
+  expect(nothing.ok()).toBe(true);
+  const { uiSelectedBodyKey, bodies } = (await (await request.get("/api/state")).json()) as AppSnapshot;
+  expect(uiSelectedBodyKey).toBe(bodies[0]!.state.key);
+  await page.reload();
+  await expect(list).toContainText("Bacterium");
+});
+
+/* Over a slow link the page said "no body open" before it had the first state: the HUD jumped off the one he had picked. */
+test("compare: a page still loading leaves the body open on the HUD as it is", async ({ page, request }) => {
+  const state = async () => (await (await request.get("/api/state")).json()) as AppSnapshot;
+  const picked = (await state()).bodies.at(-1)!.state.key;
+  expect((await request.post("/api/ui/selected-body", { data: { bodyKey: picked } })).ok()).toBe(true);
+  const said: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith("/api/ui/selected-body")) said.push((r.postDataJSON() as { bodyKey: unknown }).bodyKey);
+  });
+  await page.route("**/api/state*", async (route) => {
+    await new Promise((done) => setTimeout(done, 1_500));
+    await route.continue();
+  });
+  await page.routeWebSocket(/\/ws/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => server.send(m));
+    server.onMessage((m) => void setTimeout(() => ws.send(m), 1_500));
+  });
+  await page.goto("/");
+  await expect(page.locator(".body-tab.active, [role=tab][aria-selected=true]").first()).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(400);
+  expect(said).not.toContain(null);
+  expect((await state()).uiSelectedBodyKey).toBe(picked);
+});
+
+/*
+  The cockpit HUD's radar: the game's DLL turns the sweep, so the page has to say where the radar is, tilted or not, and
+  leaves its own out (src/client/hud/cockpitSweep.ts).
+*/
+test("hud: the cockpit's page says where its radar is for the game to turn the sweep", async ({ page }) => {
+  await page.setViewportSize({ width: 404, height: 700 });
+  await page.goto("/hud-overlay.html?s=jump,distance&cockpit=1");
+  type Cockpit = { __edexoCockpitLook: (o: unknown) => void; HUD: { render: (d: unknown) => void } };
+  const look = (o: unknown) => page.evaluate((v) => (window as unknown as Cockpit).__edexoCockpitLook(v), o);
+  const onSurface = (on: boolean) =>
+    page.evaluate((v) => {
+      const marks = [{ kind: "ship", northM: 120, eastM: 40, distanceM: 130, label: "Ship" }];
+      (window as unknown as Cockpit).HUD.render({
+        exoOrganicOverlay: null,
+        exoMinimap: v ? { radiusM: 500, headingDeg: 10, minSampleDistanceM: 150, near: false, marks } : null,
+      });
+    }, on);
+  const said = () => page.evaluate(() => document.documentElement.dataset.sweep ?? null);
+  const own = page.locator(".minimap-sweep");
+  await expect(page.locator(".trk")).toHaveCount(1);
+  await onSurface(true);
+  // Without a DLL that turns it, the page's own turns, and nothing is said.
+  await look({ sweep: false });
+  await expect(own).toBeVisible();
+  expect(await said()).toBeNull();
+  const flat = { hudType: "elite", tiltMode: "turn", tilt: 0, slant: 0 };
+  for (const angle of [flat, { ...flat, tilt: -25 }, { ...flat, tiltMode: "slant", slant: -10 }]) {
+    await look({ sweep: true, ...angle });
+    await expect(own).toBeHidden();
+    // Marks put on the radar by hand are where the page says its places are.
+    const off = () =>
+      page.evaluate(() => {
+        const sweep = JSON.parse(document.documentElement.dataset.sweep ?? "null") as { to: number[] } | null;
+        if (!sweep) return 9;
+        const svg = document.querySelector<SVGSVGElement>(".trk__radar")!;
+        return Math.max(
+          ...[[0, 0], [60, -30], [-70, 55], [0, 100]].map(([x, y]) => {
+            const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            for (const [k, v] of Object.entries({ cx: x, cy: y, r: 0.01 })) dot.setAttribute(k, String(v));
+            svg.append(dot);
+            const b = dot.getBoundingClientRect();
+            dot.remove();
+            const at = [(b.left + b.width / 2) / innerWidth, (b.top + b.height / 2) / innerWidth, 1];
+            const [px, py, pw] = [0, 3, 6].map((r) => at.reduce((n, v, i) => n + v * sweep.to[r + i]!, 0)) as [number, number, number];
+            return Math.hypot(px / pw - x! / 100, py / pw - y! / 100);
+          }),
+        );
+      });
+    // Turned, one side of it is farther away; slanted, across is not across any more. The panel swings there.
+    await expect
+      .poll(async () => {
+        const { to } = JSON.parse((await said()) ?? '{"to":[]}') as { to: number[] };
+        return [Math.abs(to[6]!) > 0.1, Math.abs(to[3]!) > 0.1];
+      })
+      .toEqual([angle.tilt !== 0, angle.slant !== 0]);
+    await expect.poll(off).toBeLessThan(0.005);
+  }
+  expect(JSON.parse((await said())!)).toMatchObject({ turn: 4, colour: [expect.any(Number), expect.any(Number), expect.any(Number)] });
+  expect(JSON.parse((await said())!).alpha).toBeCloseTo(0.224, 3);
+  // Folded, there is none; open again, not before the radar is all there.
+  await onSurface(false);
+  await expect.poll(said).toBeNull();
+  await onSurface(true);
+  await expect.poll(said).not.toBeNull();
+  expect(await page.evaluate(() => document.querySelector(".trk")!.getAnimations().length)).toBe(0);
+});
+
+/*
+  The cockpit HUD is seen at a third to a half of the size it is drawn at: its own heavier letters, and no text so small
+  that it disappears there (public/hud.css, html.cockpit). The HUD windows and the phone keep theirs.
+*/
+test("hud: the cockpit's copy has heavier letters and no tiny ones", async ({ page }) => {
+  const errors = watchErrors(page);
+  const look = async (query: string) => {
+    await page.goto(`/hud-overlay.html?s=jump,fss,candidates,notable,notices,datavalue${query}`);
+    await expect(page.locator('[data-section="fss"] [data-f="status"]')).not.toHaveText("Standby", { timeout: 30_000 });
+    return page.evaluate(async () => {
+      const size = (e: Element) => parseFloat(getComputedStyle(e).fontSize);
+      const seen = [...document.querySelectorAll(".shell *")].filter(
+        (e) => !e.closest("svg") && e.getClientRects().length && [...e.childNodes].some((n) => n.nodeType === 3 && n.nodeValue?.trim()),
+      );
+      await document.fonts.ready;
+      return {
+        font: getComputedStyle(document.body).fontFamily.split(",")[0].replace(/"/g, ""),
+        loaded: [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replace(/"/g, "")),
+        smallest: Math.min(...seen.map(size)) / size(document.documentElement),
+      };
+    });
+  };
+  const cockpit = await look("&cockpit=1");
+  expect(cockpit.font).toBe("EDEXO Cockpit");
+  expect(cockpit.loaded).toContain("EDEXO Cockpit");
+  expect(cockpit.smallest).toBeGreaterThan(0.65);
+  const overlay = await look("");
+  expect(overlay.font).toBe("EDEXO");
+  expect(overlay.loaded).not.toContain("EDEXO Cockpit");
   expect(errors).toEqual([]);
 });
 
@@ -861,40 +1175,6 @@ test("hud: a refuel stop shows the fuel bar in every HUD style, in the EDEXO fon
 });
 
 /*
-  The 3D galaxy map (G1, galaxy-plan-28092026): the whole index loads, region names are
-  placed, and moving close to Sol swaps the overview for precise tiles there.
-*/
-test("galaxy 3D: loads every system, names the regions, fetches close-up tiles near Sol", async ({ page }) => {
-  const errors = watchErrors(page);
-  await page.setViewportSize({ width: 1400, height: 820 });
-  await page.goto("/?screen=galaxy");
-  type G = { stats: () => { phase: string; overviewPoints: number; tilesLoaded: number } };
-  const stats = () => page.evaluate(() => (window as unknown as { __galaxy: G }).__galaxy.stats());
-  await expect
-    .poll(async () => page.evaluate(() => (window as unknown as { __galaxy?: G }).__galaxy?.stats().phase), {
-      timeout: 60_000,
-    })
-    .toBe("ready");
-  expect((await stats()).overviewPoints).toBeGreaterThan(1_000_000);
-  await expect(page.locator(".g3d-label").first()).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("g3d-status")).toContainText("systems");
-  await page.screenshot({ path: `${OUT}/galaxy-3d-top.png` });
-
-  await page.evaluate(() =>
-    (window as unknown as { __galaxy: { lookAt: (x: number, y: number, z: number, d: number) => void } }).__galaxy.lookAt(
-      0,
-      0,
-      0,
-      2500,
-    ),
-  );
-  await expect.poll(async () => (await stats()).tilesLoaded, { timeout: 30_000 }).toBeGreaterThan(0);
-  await expect(page.getByTestId("g3d-status")).toContainText("close-up");
-  await page.screenshot({ path: `${OUT}/galaxy-3d-sol.png` });
-  expect(errors).toEqual([]);
-});
-
-/*
   The Filter drawer (owner, 2026-10-04): tick a genus and the systems that have it light up; the Stars
   & bodies tab narrows further, any tick inside a group, every group that has one.
 */
@@ -931,7 +1211,13 @@ test("galaxy 3D: the game-style menus open and close, each with its help, and th
       ([cam, tgt]) => {
         const g = (window as unknown as { __galaxy: G }).__galaxy;
         g.pose(cam!, tgt!);
-        return new Promise<boolean>((r) => setTimeout(() => r(g.egg().visible), 400));
+        // Drawn in software a frame can take longer than the pause: three more have to be drawn.
+        const frame = () => new Promise((r) => requestAnimationFrame(r));
+        return new Promise((r) => setTimeout(r, 400))
+          .then(frame)
+          .then(frame)
+          .then(frame)
+          .then(() => g.egg().visible);
       },
       [c, t],
     );
@@ -1717,6 +2003,78 @@ test("launcher: Import Spansh export lives in Settings, Exomastery, behind the f
   expect(errors).toEqual([]);
 });
 
+test("launcher: Settings, Game changes the game's own files, keeps the choice, and takes it out again", async ({ page, request }) => {
+  const errors = watchErrors(page);
+  const override = path.join(tmpdir(), "edexo-e2e-elite-options", "Graphics", "GraphicsConfigurationOverride.xml");
+  const read = () => (existsSync(override) ? readFileSync(override, "utf8") : "");
+  try {
+    await page.addInitScript(() => localStorage.setItem("edexo.launcher.wizardDone", "1"));
+    await page.goto("/launcher.html");
+    const open = async () => {
+      await page.locator("#btnSettings").click();
+      await page.locator("#btnGame").click();
+      await expect(page.locator("#gameModal")).toHaveClass(/on/);
+      await expect(page.locator("#gameSky")).toBeEnabled();
+    };
+    await open();
+    await page.selectOption("#gameSky", "most");
+    await expect.poll(read).toContain("<StarInstanceCount>32000</StarInstanceCount>");
+    await page.locator("#gameCopyNow").click();
+    await expect(page.locator("#gameCopyMsg")).toHaveText("Copied.");
+    await expect(page.locator("#gameCopies li").first()).toContainText("The same as now");
+    await page.locator('#gameHudSwatches button[aria-label="Blue"]').click();
+    await expect.poll(read).toContain("<GUIColour>");
+    await page.locator("#gameHudHex").fill("#7a3cff");
+    await expect(page.locator("#gameHudHexText")).toHaveValue("#7a3cff");
+    await expect(page.locator('#gameHudSwatches button[aria-label="Your own"]')).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(async () => (await (await request.get("/api/game-hud-colour")).json()).hex).toBe("#7a3cff");
+    await page.locator("#gameModal .modal").screenshot({ path: `${OUT}/launcher-game.png` });
+    await page.reload();
+    await open();
+    await expect(page.locator("#gameSky")).toHaveValue("most");
+    await expect(page.locator("#gameHudHexText")).toHaveValue("#7a3cff");
+    await expect(page.locator("#gameCopies li").first().locator("button")).toHaveText(["Graphics"]); // the colour came after it
+    await page.selectOption("#gameSky", "off");
+    await page.locator('#gameHudSwatches button[aria-label="Game\'s orange"]').click();
+    await expect.poll(read).not.toMatch(/StarInstanceCount|GUIColour/);
+  } finally {
+    await request.post("/api/game-settings", { data: { sky: "off" } });
+    await request.post("/api/game-hud-colour", { data: { hex: null } });
+  }
+  expect(errors).toEqual([]);
+});
+
+test("colours: Same as the game follows the game's HUD colour in the app, on a HUD and in the launcher", async ({ page, request }) => {
+  const errors = watchErrors(page);
+  expect(await (await request.get("/api/game-colour")).json()).toHaveProperty("hex");
+  // The game's colour as this PC has it is not the test's to change: a stand-in answers.
+  let hex: string | null = "#3d9cff";
+  await page.route("**/api/game-colour", (r) => r.fulfill({ json: { hex } }));
+  const drawn = (name: string) => page.evaluate((n) => document.documentElement.style.getPropertyValue(n), name);
+  await page.goto("/");
+  await openFromMenu(page, "Options");
+  const same = page.getByRole("radio", { name: "Same as the game" });
+  await same.click();
+  await expect(same).toBeChecked();
+  await expect.poll(() => drawn("--accent-rgb")).toBe("61, 156, 255");
+  await page.screenshot({ path: `${OUT}/options-same-as-the-game.png` });
+  hex = "#ffd21f";
+  await expect.poll(() => drawn("--accent-rgb"), { timeout: 10_000 }).toBe("255, 210, 31");
+  await page.evaluate(() => {
+    localStorage.setItem("edexoHudTheme", JSON.stringify({ preset: "game" }));
+    localStorage.setItem("edexo.launcher.wizardDone", "1");
+  });
+  await page.goto("/hud-overlay.html?s=fss");
+  await expect.poll(() => drawn("--hud")).toBe("#ffd21f");
+  hex = "#3d9cff";
+  await expect.poll(() => drawn("--hud"), { timeout: 10_000 }).toBe("#3d9cff");
+  await page.goto("/launcher.html");
+  await page.locator("#btnSettings").click();
+  await page.locator("#btnGame").click();
+  await expect(page.locator('#gameHudSwatches button[aria-label="Same as EDEXO\'s HUD"]')).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
 test("launcher: Backups backs up into the chosen folder and lists it for restore", async ({ page, request }) => {
   const errors = watchErrors(page);
   // Never the default (the commander's Documents): a temporary folder, set before anything runs.
@@ -2074,6 +2432,29 @@ test("streamer view: shows the app as the streamer has it set up (settings mirro
   expect(errors).toEqual([]);
 });
 
+test("body order: the one a browser kept is taken over, and a pick holds in every window and after a reload", async ({ page, context }) => {
+  const errors = watchErrors(page);
+  const kept = () => page.evaluate(async () => ((await (await fetch("/api/state")).json()) as { bodySort?: string | null }).bodySort);
+  await page.addInitScript(() => localStorage.setItem("edexo.bodySort", "alpha"));
+  await page.goto("/");
+  const order = page.getByRole("button", { name: "Order of the body tabs" });
+  await expect(order).toContainText("Alphabetical", { timeout: 60_000 });
+  const second = await context.newPage();
+  await second.goto("/");
+  await order.click();
+  await page.getByRole("option", { name: "Closest" }).click();
+  await expect(order).toContainText("Closest");
+  await expect(second.getByRole("button", { name: "Order of the body tabs" })).toContainText("Closest", { timeout: 60_000 });
+  expect(await kept()).toBe("closest");
+  await page.reload(); // with the old one still in the browser
+  await expect(order).toContainText("Closest", { timeout: 60_000 });
+  await order.click();
+  await page.getByRole("option", { name: "System order" }).click();
+  await expect(order).toContainText("System order");
+  await second.close();
+  expect(errors).toEqual([]);
+});
+
 test("my discoveries: the bodies table exports as CSV", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("/");
@@ -2267,4 +2648,47 @@ test.describe("touch", () => {
     expect(hit!.h).toBeGreaterThanOrEqual(40);
     expect(errors).toEqual([]);
   });
+});
+
+/*
+  The 3D galaxy map: the whole index loads, region names are placed, and moving close to Sol swaps the overview for
+  precise tiles there.
+*/
+test("galaxy 3D: loads every system, names the regions, fetches close-up tiles near Sol", async ({ page }) => {
+  const errors = watchErrors(page);
+  // Drawn in software (playwright.config.ts) the map thins itself out (galaxy3d/capabilities.ts). Told of a graphics card
+  // it loads everything, as it does for nearly everybody. The last test on purpose: the browser stays slow after it.
+  await page.addInitScript(() => {
+    const UNMASKED_RENDERER = 0x9246;
+    const real = WebGL2RenderingContext.prototype.getParameter;
+    WebGL2RenderingContext.prototype.getParameter = function (name: number) {
+      return name === UNMASKED_RENDERER ? "a graphics card" : real.call(this, name);
+    };
+  });
+  await page.setViewportSize({ width: 1400, height: 820 });
+  await page.goto("/?screen=galaxy");
+  type G = { stats: () => { phase: string; overviewPoints: number; tilesLoaded: number } };
+  const stats = () => page.evaluate(() => (window as unknown as { __galaxy: G }).__galaxy.stats());
+  await expect
+    .poll(async () => page.evaluate(() => (window as unknown as { __galaxy?: G }).__galaxy?.stats().phase), {
+      timeout: 60_000,
+    })
+    .toBe("ready");
+  expect((await stats()).overviewPoints).toBeGreaterThan(1_000_000);
+  await expect(page.locator(".g3d-label").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("g3d-status")).toContainText("systems");
+  await page.screenshot({ path: `${OUT}/galaxy-3d-top.png` });
+
+  await page.evaluate(() =>
+    (window as unknown as { __galaxy: { lookAt: (x: number, y: number, z: number, d: number) => void } }).__galaxy.lookAt(
+      0,
+      0,
+      0,
+      2500,
+    ),
+  );
+  await expect.poll(async () => (await stats()).tilesLoaded, { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect(page.getByTestId("g3d-status")).toContainText("close-up");
+  await page.screenshot({ path: `${OUT}/galaxy-3d-sol.png` });
+  expect(errors).toEqual([]);
 });

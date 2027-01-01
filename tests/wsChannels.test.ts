@@ -144,12 +144,13 @@ describe("socket channels: slim snapshots per client kind", () => {
     expect(out.commanderName).toBe(app.commanderName);
   });
 
-  it("gives the launcher its five fields and nothing heavy", () => {
+  it("gives the launcher its few fields and nothing heavy", () => {
     const out = slimSnapshotForChannel(snap(), "launcher") as unknown as Record<string, unknown>;
     expect(Object.keys(out).sort()).toEqual(
       [
         // The feeder's Spansh import in the launcher's Exomastery menu follows it (1.2.20).
         "feederEnabled",
+        "hudVessels",
         "journalBoot",
         "journalDir",
         "journalDirConfiguredOk",
@@ -210,10 +211,12 @@ describe("socket channels: slim snapshots per client kind", () => {
     (m.entry as Record<string, unknown>).rarity = { tier: "epic", systems: 3000, share: 0.004 };
     m.regionRarity = { region: "Inner Orion Spur", found: true, tier: "rare", count: 12, share: 0.02 };
     m.codexNew = true;
+    m.organicSold = true;
     const slim = slimBodyForHud(b).matches![0]! as unknown as Record<string, unknown>;
     expect((slim.entry as Record<string, unknown>).rarity).toEqual({ tier: "epic" });
     expect(slim.regionRarity).toEqual({ region: "Inner Orion Spur", found: true, tier: "rare" });
     expect(slim.codexNew).toBe(true);
+    expect(slim.organicSold).toBe(true);
   });
 
   it("carries the body's first-footfall answer so the HUD prices rows as the app does", () => {

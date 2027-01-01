@@ -24,6 +24,8 @@ import { APP_USER_AGENT, APP_VERSION } from "./appVersion.js";
 import { buildEncyclopediaPayload, getCachedSpeciesDatabase, getCachedPrices } from "./speciesDb.js";
 import { createGamePresence } from "./gamePresence.js";
 import { createHudDllAutoUpdate } from "./hudDllAutoUpdate.js";
+import { eliteDisplaySettingsPath } from "./eliteDisplayMode.js";
+import { createGameSettings } from "./gameSettings.js";
 import { buildFieldGuide } from "./fieldGuide.js";
 import { getProjectRoot, resolveUserSettingsJsonPath } from "./paths.js";
 import { persistJournalDirPreference } from "./journalDirPreference.js";
@@ -150,6 +152,7 @@ export function createJournalServices(ctx: BootContext): void {
       canonnUploader,
       eddnUploader,
       edexoApiUploader: uploads.edexoApiUploader,
+      inaraUploader: uploads.inaraUploader,
       liveSideFiles: ctx.liveSideFiles,
       applyNavRoute: ctx.applyNavRoute,
       carrierFollow: ctx.carrierFollow,
@@ -291,6 +294,12 @@ export function createAppServices(ctx: BootContext): void {
   });
   // The cockpit HUD's DLL in the game folder, kept up to date while the game is closed (started in edexoBootRun.ts).
   ctx.hudDllAuto = createHudDllAutoUpdate();
+  // The game's settings files: the commander's choices in them, and copies (started in edexoBootRun.ts too).
+  ctx.gameSettings = createGameSettings({
+    displaySettingsFile: () => eliteDisplaySettingsPath(ctx.journalDir),
+    journalDir: () => ctx.journalDir,
+    dataDir: path.dirname(ctx.userSettingsPath),
+  });
 
   ctx.backupService = createBackupService({
     appDataDir: path.dirname(ctx.userSettingsPath),

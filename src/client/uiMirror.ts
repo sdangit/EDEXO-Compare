@@ -14,8 +14,8 @@ import { onServerChange } from "./serverChanges";
 import { sendJson, jsonOrNull } from "./http";
 
 const PREFIX = "edexo.";
-/** Not a setting of the picture: diagnostics switches. */
-const SKIP = new Set(["edexo.perf"]);
+/** Not a setting of the picture: diagnostics switches, and the game's colour as last heard (each page asks for itself). */
+const SKIP = new Set(["edexo.perf", "edexo.gameColour"]);
 const MAX_VALUE = 20_000;
 /** Storage's own read, kept before the streamer view starts recording reads (below): the mirror's reads are not the page's. */
 const rawGetItem = typeof Storage === "undefined" ? null : Storage.prototype.getItem;
@@ -35,7 +35,8 @@ function snapshot(): Record<string, string> {
   return out;
 }
 
-const isLoopback = () => ["127.0.0.1", "localhost", "[::1]", "::1"].includes(window.location.hostname);
+/** The app on this PC, not a phone on the network. */
+export const isLoopback = () => ["127.0.0.1", "localhost", "[::1]", "::1"].includes(window.location.hostname);
 
 /**
  * In the app on this PC: report the settings when they change.

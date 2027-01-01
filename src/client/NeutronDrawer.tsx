@@ -18,6 +18,7 @@ import { isBool, usePersistedState } from "./usePersistedState";
 import { onServerChange } from "./serverChanges";
 import { routeTotals, useRouteValues } from "./routeValues";
 import { sendJson, jsonOrNull } from "./http";
+import { rangeText } from "@shared/jumpRange";
 import {
   isBoost,
   isMinPct,
@@ -31,6 +32,7 @@ import {
 } from "./neutronDrawer/neutronTypes";
 import { kept } from "./neutronDrawer/neutronKept";
 import { useSystemSearch, type FoundStop } from "./neutronDrawer/useSystemSearch";
+import { NeutronCompared } from "./neutronDrawer/NeutronCompared";
 import { NeutronDownloadSection } from "./neutronDrawer/NeutronDownloadSection";
 import { NeutronStopsSection } from "./neutronDrawer/NeutronStopsSection";
 import { NeutronPlanSettings } from "./neutronDrawer/NeutronPlanSettings";
@@ -198,7 +200,7 @@ export function NeutronDrawer({
   */
   useEffect(() => {
     if (!ship) return;
-    const r = ship.rangeLy ? ship.rangeLy.toFixed(1) : null;
+    const r = ship.rangeLy ? rangeText(ship.rangeLy) : null;
     const t = ship.jumpsPerTank ? String(ship.jumpsPerTank) : null;
     if (r != null && (!range || range === kept.rangeFromShip)) setRange(r);
     if (t != null && (!tank || tank === kept.tankFromShip)) setTank(t);
@@ -206,6 +208,8 @@ export function NeutronDrawer({
     if (t != null) kept.tankFromShip = t;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ship]);
+  /** The range to plan with: the ship's own to the last digit while the field holds it, else what is typed there. */
+  const planRange = (range === kept.rangeFromShip ? ship?.rangeLy : null) || Number(range) || undefined;
   // A jump or an outfitting changed the ship (R2, 2026-10-24: was asked every 5 s).
   useEffect(() => onServerChange("neutron-status", load), []);
   const from: Stop | null = ship?.position ? { name: ship.system ?? "Your ship", ...ship.position } : null;
@@ -268,7 +272,7 @@ export function NeutronDrawer({
     try {
       const r = await sendJson("/api/neutron/plan", {
         waypoints,
-        rangeLy: Number(range) || undefined,
+        rangeLy: planRange,
         jumpsPerTank: Number(tank) || undefined,
         boost: boost ?? undefined,
         optimise,
@@ -343,7 +347,7 @@ export function NeutronDrawer({
       hops: r.hops,
       plan: {
         targets: r.waypoints.slice(1),
-        rangeLy: Number(range) || ship?.rangeLy || undefined,
+        rangeLy: planRange ?? ship?.rangeLy ?? undefined,
         boost: boost ?? undefined,
         useJumponium: r.jumponium?.on === true,
         halfTank,
@@ -390,7 +394,7 @@ export function NeutronDrawer({
     jumps"). Said on each supercharged hop, and once above the table.
   */
   const factor = boost ?? ship?.boostFactor ?? 4;
-  const fullReach = (Number(range) || ship?.rangeLy || 0) * factor;
+  const fullReach = (planRange ?? ship?.rangeLy ?? 0) * factor;
   const reachNote = (h: NeutronHopDTO) =>
     h.rangeLy
       ? `Planned with the fuel aboard as it leaves: ${h.rangeLy.toFixed(1)} ly × ${factor} = ${Math.round(h.rangeLy * factor)} ly reach${fullReach ? ` (a full tank: ${Math.round(fullReach)} ly)` : ""}.`
@@ -412,12 +416,14 @@ export function NeutronDrawer({
   // Its stops ahead, unless the table below is that same plan (made here and flown, not re-plotted since).
   const liveStops =
     live?.active && live.view && live.hops && !(route && kept.routeFlown) ? (
-      <NeutronLiveStops hops={live.hops} at={live.view.at} onFocus={onFocus} fsdWarn={ship?.fsdWarn} verdict={verdict} />
+      <NeutronLiveStops hops={live.hops} at={live.view.at} onFocus={onFocus} fsdWarn={ship?.fsdWarn} verdict={verdict} boost={factor} rangeLy={ship?.rangeLy} plotted={live.plotted} />
     ) : null;
 
   return (
     <aside className="g3d-drawer g3d-menu g3d-plan" aria-label="Neutron route" data-testid="g3d-neutron">
-      <MenuHead title="Neutron route" help={G3D_HELP.neutron} />
+      <MenuHead title="Neutron route" help={G3D_HELP.neutron}>
+        <NeutronCompared />
+      </MenuHead>
       {flying}
       {!status?.present ? (
         <>
@@ -486,6 +492,7 @@ export function NeutronDrawer({
               hopTotals={hopTotals}
               hopValues={hopValues}
               flownNext={flownNext}
+              plotted={live?.plotted ?? null}
               onFocus={onFocus}
               reachNote={reachNote}
               verdict={verdict}

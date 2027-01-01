@@ -3,8 +3,8 @@
  * and the distances "Closest" reads from `shipProximity`.
  */
 import { describe, expect, it } from "vitest";
-import { pickBodyTab,
-  stepBodyTab, sortBodies } from "../src/client/bodySort.js";
+import { pickBodyTab, stepBodyTab } from "../src/shared/bodyPick.js";
+import { sortBodies } from "../src/shared/bodySort.js";
 import { buildShipProximity, meanSeparation, orbitDistanceLs } from "../src/server/shipProximity.js";
 import type { BodyComputed, ExplorationScanRecord, ShipProximityDTO } from "../src/shared/types.js";
 
@@ -130,6 +130,9 @@ describe("ship proximity", () => {
     expect(p.basis).toBe("arrival");
     expect(p.originLabel).toBe("A");
     expect(p.distanceLsByBodyKey).toEqual({ [`${ADDR}:3`]: 100.5, [`${ADDR}:4`]: 101, [`${ADDR}:5`]: 310 });
+    // A notable body without biology stands among the tabs too.
+    expect(buildShipProximity(`${ADDR}:1`, ADDR, recs, bodies, [{ bodyId: 2 }])!.distanceLsByBodyKey[`${ADDR}:2`]).toBe(100);
+    expect(buildShipProximity(`${ADDR}:3`, ADDR, recs, bodies, [{ bodyId: 2 }])!.distanceLsByBodyKey[`${ADDR}:2`]).toBe(1);
   });
 
   it("a ship somewhere the journal cannot place (a station) counts as at the arrival star", () => {

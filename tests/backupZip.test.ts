@@ -5,9 +5,25 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { listZip, readZipEntry, ZipWriter } from "../src/server/backupZip.js";
+
+/** A file whose bytes from `at` on cannot be read: a bad sector, or a share that went away. */
+const bad = vi.hoisted(() => ({ file: "", at: 0 }));
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  const open = async (file: string, flags: string) => {
+    const fh = await fs.open(file, flags);
+    if (file !== bad.file) return fh;
+    const read = fh.read.bind(fh) as (b: Buffer, o: number, n: number, at: number) => Promise<unknown>;
+    return Object.assign(fh, {
+      read: (b: Buffer, o: number, n: number, at: number) => (at >= bad.at ? Promise.reject(Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" })) : read(b, o, n, at)),
+    });
+  };
+  return { ...fs, open, default: { ...fs, open } };
+});
 
 const dirs: string[] = [];
 const tmp = () => {
@@ -102,6 +118,65 @@ describe("backup zip", () => {
     await w.addBuffer("same.txt", "x");
     await expect(w.addBuffer("same.txt", "y")).rejects.toThrow(/duplicate/);
     await w.finish();
+  });
+
+  it("copies an entry as it is, and not one that is damaged: the archive goes on without it", async () => {
+    const d = tmp();
+    const from = path.join(d, "from.zip");
+    const first = new ZipWriter(from);
+    const big = Buffer.alloc(900_000);
+    for (let i = 0; i < big.length; i++) big[i] = (i * i) % 251;
+    await first.addBuffer("big.bin", big);
+    await first.addBuffer("small.txt", "small");
+    await first.addBuffer("nothing.txt", "");
+    await first.finish();
+    const [one, small, nothing] = await listZip(from);
+    expect(one!.packedCrc).not.toBeNull();
+
+    const copyAll = async (name: string, mark: (e: import("../src/server/backupZip.js").ZipEntry) => import("../src/server/backupZip.js").ZipEntry) => {
+      const to = path.join(d, name);
+      const w = new ZipWriter(to);
+      const took = [await w.addCopy("big.bin", from, mark(one!)), await w.addCopy("small.txt", from, mark(small!)), await w.addCopy("nothing.txt", from, mark(nothing!))];
+      if (!took[0]) await w.addBuffer("big.bin", big); // the name is still free
+      await w.finish();
+      const back = await Promise.all((await listZip(to)).map(async (e) => [e.name, await readZipEntry(to, e)] as const));
+      expect(Object.fromEntries(back.map(([n, b]) => [n, b.length]))).toEqual({ "big.bin": big.length, "small.txt": 5, "nothing.txt": 0 });
+      expect(back.find(([n]) => n === "big.bin")![1].equals(big)).toBe(true);
+      return took;
+    };
+    /** As a zip of an earlier version, which does not say what the compressed bytes come to. */
+    const old = (e: import("../src/server/backupZip.js").ZipEntry) => ({ ...e, packedCrc: null });
+    expect(await copyAll("new.zip", (e) => e)).toEqual([true, true, true]);
+    expect(await copyAll("old.zip", old)).toEqual([true, true, true]);
+    // A byte near its end: the start is in the new archive by then.
+    const buf = readFileSync(from);
+    buf[30 + "big.bin".length + one!.compressed - 40]! ^= 0xff;
+    writeFileSync(from, buf);
+    expect(await copyAll("new-damaged.zip", (e) => e)).toEqual([false, true, true]);
+    expect(await copyAll("old-damaged.zip", old)).toEqual([false, true, true]);
+  });
+
+  it("leaves an entry that cannot be read out of the copy, so that the file itself goes in", async () => {
+    const d = tmp();
+    const from = path.join(d, "from.zip");
+    const first = new ZipWriter(from);
+    const big = randomBytes(700_000);
+    await first.addBuffer("big.bin", big);
+    await first.finish();
+    const [one] = await listZip(from);
+    Object.assign(bad, { file: from, at: 200_000 });
+    try {
+      const to = path.join(d, "to.zip");
+      const w = new ZipWriter(to);
+      expect(await w.addCopy("big.bin", from, one!)).toBe(false);
+      expect(w.failed).toBeNull();
+      await w.addBuffer("big.bin", big);
+      await w.finish();
+      const [back] = await listZip(to);
+      expect((await readZipEntry(to, back!)).equals(big)).toBe(true);
+    } finally {
+      bad.file = "";
+    }
   });
 
   it("notices a damaged entry", async () => {

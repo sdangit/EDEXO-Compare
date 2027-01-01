@@ -4,6 +4,7 @@
   closure that ran later read a local defined further down, so the same closures read `ctx.<name>` when they run,
   never earlier. `journalDir`, `broadcast` and `warmUpTimer` are the ones that change after they are set.
 */
+import type { BodyKeys } from "./bodyFocus.js";
 import type { LanLink } from "../shared/lanLinks.js";
 import type { AppSnapshot, ExoLiveDTO } from "../shared/types.js";
 import type { CliOptions } from "./cliOptions.js";
@@ -31,6 +32,7 @@ import type { createJumpGuard } from "./neutronJumpGuard.js";
 import type { createBookmarksService } from "./bookmarks.js";
 import type { createGreenGiantMarks } from "./greenGiants.js";
 import type { GiantScans } from "./giantScans.js";
+import type { ScanRoutes } from "./scanRoutePlan.js";
 import type { createNoticesWiring } from "./noticesWiring.js";
 import type { createImportDumpJob } from "./importDumpJob.js";
 import type { createRemoteSystemView } from "./remoteSystemView.js";
@@ -43,6 +45,7 @@ import type { createStatusReader } from "./appStatus.js";
 import type { createSpeciesDataWatcher } from "./speciesDataWatcher.js";
 import type { createGamePresence } from "./gamePresence.js";
 import type { HudDllAutoUpdate } from "./hudDllAutoUpdate.js";
+import type { GameSettings } from "./gameSettings.js";
 import type { createBackupService } from "./backupService.js";
 import type { createHttpServer } from "./httpServer.js";
 import type { StatisticsDTO } from "../shared/statisticsWindows.js";
@@ -109,12 +112,14 @@ export type BootContext = ReturnType<typeof createPlatformUpdates> & {
   bookmarks: ReturnType<typeof createBookmarksService>;
   greenMarks: ReturnType<typeof createGreenGiantMarks>;
   giantScans: GiantScans;
+  scanRoutes: ScanRoutes;
   greenExtras: NoticesWiring["greenExtras"];
   greenSources: NoticesWiring["greenSources"];
   scanOf: NoticesWiring["scanOf"];
   mainStarTypeOf: NoticesWiring["mainStarTypeOf"];
   noticesContext: NoticesWiring["noticesContext"];
   getSnapshot: () => AppSnapshot;
+  bodyKeys: BodyKeys;
   importDump: ReturnType<typeof createImportDumpJob>;
   ensureRemoteSystem: RemoteSystemView["ensureRemoteSystem"];
   /** A no-op until the HTTP server exists (edexoBootServer.ts). */
@@ -148,6 +153,7 @@ export type BootContext = ReturnType<typeof createPlatformUpdates> & {
   scheduleWarmUp: () => void;
   gamePresence: ReturnType<typeof createGamePresence>;
   hudDllAuto: HudDllAutoUpdate;
+  gameSettings: GameSettings;
   backupService: ReturnType<typeof createBackupService>;
 
   // The HTTP server (edexoBootServer.ts).

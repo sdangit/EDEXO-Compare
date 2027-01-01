@@ -68,12 +68,13 @@ describe("a Spansh route", () => {
     expect(c.url).toContain("/fleet-carrier/results/");
   });
 
-  it("flies only the stops kept, the jumps of the dropped ones added to the next", () => {
+  it("flies only the stops kept, the jumps past a dropped one counted anew", () => {
     const r = parse("neutron");
     const hops = spanshRouteHops(r, new Set([2, 3]))!;
     expect(hops.map((h) => [h.name, h.jumps])).toEqual([
       ["Sol", 0],
-      ["Nova Aquila No 3", 13],
+      // 658 ly at 60 ly, no supercharge on the way; by the neutron star dropped it was 8 + 5.
+      ["Nova Aquila No 3", 12],
       [r.stops[3]!.name, r.stops[3]!.jumps],
     ]);
     // The neutron star before it was dropped: no supercharge planned out of it.
@@ -99,7 +100,21 @@ describe("a Spansh route", () => {
       state: "pending",
       job: "AD7B6374-D6DF-11F1-9EF1-8B05C8FD45EC",
     });
-    expect((await fetchSpanshRoute("AD7B6374-D6DF-11F1-9EF1-8B05C8FD45EC", answer(404, {}) as typeof fetch)).state).toBe("error");
+    // Gone is gone; busy or down may pass, and a wait for the route goes on.
+    const passing = async (status: number) => {
+      const a = await fetchSpanshRoute("AD7B6374-D6DF-11F1-9EF1-8B05C8FD45EC", answer(status, {}) as typeof fetch);
+      return [a.state, a.state === "error" && a.passing === true];
+    };
+    expect([await passing(404), await passing(400), await passing(429), await passing(502)]).toEqual([["error", false], ["error", false], ["error", true], ["error", true]]);
+    // A job it could not plan is a 500 with its reason: said at once, not waited for.
+    const failed = async (status: number, error?: string) =>
+      await fetchSpanshRoute("AD7B6374-D6DF-11F1-9EF1-8B05C8FD45EC", answer(status, { status: "failed", ...(error ? { error } : {}) }) as typeof fetch);
+    expect(await failed(500, "Unable to find route")).toEqual({ state: "error", error: expect.stringContaining("Spansh found no route there.") });
+    expect(await failed(200, "Unable to find route")).toEqual({ state: "error", error: expect.stringContaining("Try another system close by") });
+    expect(await failed(500, "Out of memory")).toEqual({ state: "error", error: "Spansh could not plan it: Out of memory" });
+    expect(await failed(500)).toEqual({ state: "error", error: "Spansh could not plan it." });
+    const page = (async () => new Response("<html>Bad gateway</html>", { status: 502 })) as typeof fetch;
+    expect(await fetchSpanshRoute("AD7B6374-D6DF-11F1-9EF1-8B05C8FD45EC", page)).toEqual({ state: "error", error: "Spansh answered 502.", passing: true });
     let asked = false;
     const none = await fetchSpanshRoute("no link here", (async () => {
       asked = true;

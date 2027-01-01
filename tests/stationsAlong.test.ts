@@ -3,6 +3,7 @@
  * user-defined corridor of light years"): the corridor's sums (server/routeCorridor.ts), the index's search
  * (StationsIndex.alongRoute) and `/api/stations/along` over the game's plotted route and the neutron route flown.
  */
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { corridorOf, nearRoute, routeAhead } from "../src/server/routeCorridor.js";
@@ -133,11 +134,12 @@ describe("the index's stations along a route", () => {
   });
 });
 
-describe("/api/stations/along", () => {
+describe("/api/stations/along and /nearest", () => {
   const closers: (() => Promise<void>)[] = [];
   afterEach(async () => {
     for (const c of closers.splice(0)) await c();
     vi.doUnmock("../src/server/stationsFile.js");
+    vi.unstubAllEnvs();
     vi.resetModules();
   });
 
@@ -203,5 +205,41 @@ describe("/api/stations/along", () => {
     // The corridor is held to 500 ly; the systems behind Mid sit at its start (along 0), nearer the line first.
     expect(j.corridorLy).toBe(500);
     expect(j.stations.map((s: { name: string }) => s.name)).toEqual(["Middle Port", "Near Outpost", "Behind Port", "Far Port"]);
+  });
+
+  it("answers the nearest from the file while EDEXO-API is not asked, and says so", async () => {
+    const base = await start({});
+    expect((await (await fetch(`${base}/api/stations/status`)).json()).live).toBe(false);
+    const j = await (await fetch(`${base}/api/stations/nearest?services=Refuel&limit=2&settlements=1`)).json();
+    expect(j.live).toBe(false);
+    expect(j.stations.map((s: { name: string }) => s.name).sort()).toEqual(["Near Camp", "Near Outpost"]);
+  });
+
+  it("marks the new stations in deployment in every list, by EDEXO-API's word", async () => {
+    const until = new Date(Date.now() + 86_400_000).toISOString();
+    const listed = [{ name: "Near Outpost", system: "Near" }, { name: "Far Port", system: "Far" }];
+    // A service that knows the list alone: the searches themselves fall back on the file.
+    const service = createServer((req, res) => {
+      const known = req.url === "/v1/stations/deploying";
+      res.writeHead(known ? 200 : 404, { "content-type": "application/json" }).end(JSON.stringify(known ? { until, stations: listed } : { error: "not found" }));
+    });
+    await new Promise<void>((r) => service.listen(0, "127.0.0.1", r));
+    closers.push(() => new Promise((r) => service.close(() => r())));
+    vi.stubEnv("EDEXO_API_URL", `http://127.0.0.1:${(service.address() as AddressInfo).port}`);
+    vi.stubEnv("EDEXO_API_READ", "1");
+    const base = await start({ getSessionRoute: session("Start") });
+    const { loadEngStations, nearestEngStations } = await import("../src/server/engineeringStations.js");
+    const [trader] = nearestEngStations(await loadEngStations(), { what: "trader", kind: null, from: { x: 0, y: 0, z: 0 }, limit: 1 });
+    listed.push({ name: trader!.name, system: trader!.system });
+    const marked = async (path: string) => {
+      const { stations } = (await (await fetch(`${base}/api/${path}`)).json()) as { stations: { name: string; deployingUntil?: string }[] };
+      expect(stations.length).toBeGreaterThan(1);
+      return stations.filter((s) => s.deployingUntil === until).map((s) => s.name);
+    };
+    expect(await marked("stations/nearest?limit=2&settlements=1")).toEqual(["Near Outpost"]);
+    expect(await marked("stations/search?q=port")).toEqual(["Far Port"]);
+    expect(await marked("stations/at?x=10&y=20&z=0")).toEqual(["Near Outpost"]);
+    expect(await marked("stations/along?route=game&corridor=100")).toEqual(["Near Outpost", "Far Port"]);
+    expect(await marked("engineering/nearest?what=trader&limit=3")).toEqual([trader!.name]);
   });
 });

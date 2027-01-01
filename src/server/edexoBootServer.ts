@@ -4,7 +4,6 @@
   option bodies moved unchanged; what the server returns that an option calls (`broadcastExoLive`) is read from the
   context when the option runs, as the old closure read it then.
 */
-import { setUiBodyOrder } from "./gameStateSurface.js";
 import { existsSync } from "node:fs";
 import { platformFeatures } from "./platformFeatures.js";
 import { achievementDetail, achievementExists, achievementsList } from "./achievements.js";
@@ -146,6 +145,7 @@ function greenGiantOptions(ctx: BootContext) {
       return greenGiantForRecord(rec, greenSources());
     },
     giantColours: (key) => giantScans.coloursOf(key),
+    scanRoutes: ctx.scanRoutes,
     systemPositionOf: (addr) => store.systemPositions.get(addr) ?? null,
   } satisfies Partial<HttpServerOptions>;
 }
@@ -262,14 +262,16 @@ function appActionOptions(ctx: BootContext) {
     lookupSystem: (systemAddress, starSystem) => {
       void ctx.ensureRemoteSystem(systemAddress, starSystem);
     },
-    setUiSelectedBodyKey: (key, auto) => store.setUiSelectedBodyKeyFromClient(key, auto),
+    setUiSelectedBodyKey: (key, auto) => {
+      ctx.bodyKeys.answered();
+      return store.setUiSelectedBodyKeyFromClient(key, auto);
+    },
     focusUiBody: (key) => {
       const sep = key.indexOf(":");
       const systemAddress = Number(key.slice(0, sep));
       const bodyId = Number(key.slice(sep + 1));
       if (sep > 0 && Number.isFinite(systemAddress) && Number.isFinite(bodyId)) store.requestUiAutoSelectBody(systemAddress, bodyId, true);
     },
-    setUiBodyOrder: (keys) => setUiBodyOrder(store, keys),
     setJournalDirectory: ctx.applyNewJournalDirectory,
     setJournalHistoryPreset: async (preset) => {
       if (store.journalHistoryPreset === preset) {
@@ -323,6 +325,8 @@ export function startHttpServer(ctx: BootContext): void {
     startImportDump: ctx.importDump.start,
     getImportDumpStatus: ctx.importDump.statusFor,
     hudDllAuto: (folder) => ctx.hudDllAuto.of(folder),
+    hudDllUninstalled: (dir) => ctx.hudDllAuto.uninstalled(dir),
+    gameSettings: ctx.gameSettings,
   });
   ctx.server = server;
   ctx.broadcastExoLive = broadcastExoLive;

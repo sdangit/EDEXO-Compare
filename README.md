@@ -198,14 +198,14 @@ Windows; everything the app saves lives in `%LOCALAPPDATA%\ED Exo Compare\`.
 
 |                                                                                                                |                                                                       |
 | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| **[Portable — one file](https://github.com/bahuckel/EDEXO/releases/download/v1.4.11/EDExoCompare.exe)** | Download and run. Unpacks itself somewhere temporary each time.       |
-| **[Program folder — .zip](https://github.com/bahuckel/EDEXO/releases/tag/v1.4.11-zip)**                 | Extract and keep. Starts faster, and includes the two console builds. |
+| **[Portable — one file](https://github.com/bahuckel/EDEXO/releases/download/v1.4.12/EDExoCompare.exe)** | Download and run. Unpacks itself somewhere temporary each time.       |
+| **[Program folder — .zip](https://github.com/bahuckel/EDEXO/releases/tag/v1.4.12-zip)**                 | Extract and keep. Starts faster, and includes the two console builds. |
 
 Both are the same version and the same code — [all releases](https://github.com/bahuckel/EDEXO/releases).
 
 The galaxy map's data is a separate download, offered by the map the first time you open it and left
 in place by updates: the index (every system with recorded biology, from EDAstro's codex data, about
-260 MB), the stations (15.6 MB), the neutron stars for the route planner (40 MB) and the galaxy's
+260 MB), the stations (15.6 MB), the neutron stars for the route planner (43 MB) and the galaxy's
 richest Laboratory bodies (jumponium and AFM refill materials, 55 MB), with one button that fetches whatever is
 missing or newer. The colonisation candidate search has its own (150 MB), fetched from inside its tab.
 
@@ -222,13 +222,13 @@ saying what worked and what did not — distro, desktop, X11 or Wayland — is t
 
 |                                                                                                                                         |                                                                                          |
 | --------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| **[AppImage — launcher + HUD](https://github.com/bahuckel/EDEXO/releases/download/v1.4.11-zip/EDExoCompare-1.4.11-x86_64.AppImage)** | The same app as on Windows: launcher window, tray, HUD overlays. One file, x86_64.       |
-| **[Browser build — .tar.gz](https://github.com/bahuckel/EDEXO/releases/download/v1.4.11-zip/EDExoCompare-1.4.11-linux-x64.tar.gz)** | No Electron. The app and the HUD pages open in your browser. For anything the AppImage cannot run on. |
+| **[AppImage — launcher + HUD](https://github.com/bahuckel/EDEXO/releases/download/v1.4.12-zip/EDExoCompare-1.4.12-x86_64.AppImage)** | The same app as on Windows: launcher window, tray, HUD overlays. One file, x86_64.       |
+| **[Browser build — .tar.gz](https://github.com/bahuckel/EDEXO/releases/download/v1.4.12-zip/EDExoCompare-1.4.12-linux-x64.tar.gz)** | No Electron. The app and the HUD pages open in your browser. For anything the AppImage cannot run on. |
 
-**AppImage:** `chmod +x EDExoCompare-1.4.11-x86_64.AppImage`, then run it. From 1.4.7 it carries its own FUSE
+**AppImage:** `chmod +x EDExoCompare-1.4.12-x86_64.AppImage`, then run it. From 1.4.7 it carries its own FUSE
 library, so the old libfuse2 package is no longer needed; it uses the FUSE mount tool most desktops already have
 (package `fuse3`). If it says FUSE is missing, install `fuse3` with your distro's package manager, or run
-`./EDExoCompare-1.4.11-x86_64.AppImage --appimage-extract-and-run`.
+`./EDExoCompare-1.4.12-x86_64.AppImage --appimage-extract-and-run`.
 
 On start the launcher checks your desktop and lists anything the HUD needs that is missing, with the
 install command for your distro: XWayland on a Wayland session, a compositor on a bare window
@@ -240,13 +240,13 @@ and starts again by itself; tick it to try the graphics card again later. If it 
 once with the graphics card off:
 
 ```bash
-./EDExoCompare-1.4.11-x86_64.AppImage --disable-gpu --disable-gpu-sandbox
+./EDExoCompare-1.4.12-x86_64.AppImage --disable-gpu --disable-gpu-sandbox
 ```
 
 or set `EDEXO_SAFE_GRAPHICS=1` to keep it off. Without the graphics card the 3D galaxy map draws in
 software (slower); the Classic map is unaffected.
 
-**Browser build:** `tar xzf EDExoCompare-1.4.11-linux-x64.tar.gz`, then `./edexo-client.sh` in the
+**Browser build:** `tar xzf EDExoCompare-1.4.12-linux-x64.tar.gz`, then `./edexo-client.sh` in the
 folder it makes. Its `README.txt` has the rest.
 
 **Both:** the journals are found inside the game's Proton or Wine prefix — every Steam library
@@ -317,7 +317,8 @@ updates as you jump. In the desktop app, turn on **LAN access** in Network setti
 **Backups.** **Settings → Backups** in the launcher zips your journals, the app's own data (settings, on-foot
 scans, surface marks, the miss log) and your exomastery and codex downloads — when you leave the game,
 on a timer, or when you ask. Every backup is complete; unchanged files are copied from the one before,
-so it stays quick. Saved browser passwords stay out (they can be read on this PC only). Choose a folder on another drive, a USB drive or a synced folder: the launcher warns
+so it stays quick. The cockpit HUD's logs stay out, its settings are in. A backup that fails is tried again after an
+hour, then after two, and so on. Saved browser passwords stay out (they can be read on this PC only). Choose a folder on another drive, a USB drive or a synced folder: the launcher warns
 in red when the folder shares a partition with your journals, and in yellow when it shares the physical
 drive. A restore never overwrites: app data goes back at the next start with the replaced files set
 aside, and journals go into a folder you pick.
@@ -345,7 +346,9 @@ off until you turn it on.
 - **Neutron route** card while you fly one, and a red **⚠ FSD** card when the drive is under 80 %.
 - **Body tabs**: every body with biological signals, switched when you target one in the game, plus
   AutoScanned bodies that still want an FSS. Marks for a species missing from your codex (CX) and a
-  first codex entry for the region (FCX).
+  first codex entry for the region (FCX). In system order, by value, by name, nearest first, or as the
+  Scan route flies them: one choice for every window, the phone and the HUD's Exo bodies, also with Compare closed.
+  With **+ Notable** on, bodies worth a look without plants stand among them, marked NOTABLE.
 - **Body facts**: class, atmosphere and pressure, gravity, temperature, distance from arrival,
   volcanism and its geological signal count, and the jumponium and AFM refill materials in its crust.
 - **Payout**: the least and most the body should pay, the x5 first-footfall bonus, and what you have
@@ -353,7 +356,8 @@ off until you turn it on.
   species' chance x its price, one species per genus; what a further kind of Anemone or Brain Tree would add stands below
   it, not counted in), with a _DSS first_ tag when most of it rests on one
   unlikely species a DSS would settle; the body tabs can be ordered by it.
-- **Candidates**: each species with its chance, payout, rarity and codex marks; _Why this chance_
+- **Candidates**: each species with its chance, payout, rarity and codex marks, and on a body you come back to which
+  plants you finished and sold there; _Why this chance_
   says what the percentage is made of and how often rows at that chance came true on a year of EDDN
   finds; an _Unknown plant_ row when a signal is left unfilled; Thargoid sites with their Vista prices;
   `[CODEX FIRST]` for a colour nobody has logged in the region; `[RARE]` (and a notice) for a colour
@@ -425,11 +429,16 @@ every jump, and the map pin beside a system's name shows it on the galaxy map.
   Teal ...) and by colour rarity, galaxy-wide and per region, with Bronze, Silver and Gold steps and a notice when
   you reach one; the sets **closest to the next medal** come first; track one on the HUD.
 - **Carriers & Stations** and **Points of interest**: EDAstro's lists, downloaded when you ask, searchable by
-  distance and service; carriers can refresh themselves every 12 hours and stations every 24 (or 6, 48, off). The
+  distance and service; carriers can refresh themselves every 12 hours and stations every 24 (or 6, 48, off). Carriers
+  & Stations looks around your ship, or around any system you type in. The
   **Stations** tab finds the nearest station with the services you pick (refuel, repair, Universal Cartographics,
   Vista Genomics, Interstellar Factors, material traders, technology brokers and more), by pad size and distance
   from arrival — near you, or **along your route** (the one plotted in the game or the neutron route being flown,
   within a corridor of 10 to 500 ly, with each station's distance along the route, off it, and the detour).
+  The nearest come live from EDEXO-API, as the last commander to dock there found them, with how long ago that was;
+  the downloaded station file adds the rest, and answers along a route. A new station is marked "in deployment" until
+  the game's weekly restart: some of the services it lists may still be closed. Each has a link to its page
+  on Inara; nothing in the list comes from there.
   **Looking for** lists the nearest stations that sell a commodity, a ship or a module: pick it, or type "7A power
   distributor"; with price, stock, pad and how old that news is (commodities from EDEXO-API and Spansh, ships and
   modules from Spansh). **Find Tritium** asks EDEXO-API and Spansh for the nearest rings with Tritium hotspots and
@@ -507,19 +516,26 @@ there named it (✓).
   answers at once, round all 132,580 colonised systems in a few seconds, in a thread of its own.
 - **Neutron** tab: a route through two or more stops by supercharged jumps from neutron star to
   neutron star, with refuel stops at a scoopable star near one, the order optimised if you want, and
-  FSD wear per hop learned for each ship. The supercharge is read from your ship's drive: ×6 with the Mk II
+  FSD wear per hop learned for each ship. About as many jumps as Spansh's Galaxy Plotter needs: the tab's [?] has the
+  comparison. The supercharge is read from your ship's drive: ×6 with the Mk II
   SCO drive (the Caspian Explorer's, which other ships with a size 8 slot can fit), ×4 with any other. **Predicted
   neutron stars** (a switch): neutron stars nobody has logged, from the systems' addresses, each marked with how
   sure ("≈ neutron 72 %"), checked when you target one and dropped from the route when the game shows otherwise
-  (or when you mark it ✗). No route asks for a jump out of reach: checked before it is shown, and planned again
-  when the ship's range falls under the plan's. **Fly this route** puts the next stop on the clipboard after
+  (or when you mark it ✗). A neutron star that is a **second star** near where you arrive (up to 500 ls) counts too
+  where it saves jumps, and the stop and the HUD say which star to fly to. No route asks for a jump out of reach:
+  checked before it is shown, and planned again when the ship's range falls under the plan's. **The jumps between
+  two stops are listed too**, with the fuel they take and leave in tonnes, by systems EDEXO-API knows within your
+  range; where it knows none, the next row says how many jumps it is ("2 jumps, 156 ly"). Once you plot the
+  next stop in the game, the list shows the game's own way there. **Fly this route** puts the next stop on the clipboard after
   each jump and plots again from your ship if you leave the route; **Stop** clears it everywhere. The route
   you fly has one banner in both route tabs, its stops ahead listed, progress as "jump 37 of 112 ·
   destination 1 of 2".
-- **Spansh route** tab: paste a Spansh results link (exobiology, road to riches and its variants, neutron, galaxy
+- **Spansh route** tab: have Spansh plan a route with its neutron or galaxy plotter, your ship's numbers filled
+  in and sent only when you press the button; or paste a Spansh results link (exobiology, road to riches and its variants, neutron, galaxy
   plotter, fleet carrier) or import its result JSON or CSV file, and the route is drawn on the map and kept; exobiology and riches stops show Spansh's value beside
   EDEXO's (drop the ones EDEXO values under a floor), neutron and plotter routes are compared with EDEXO's
-  own plan (jumps, supercharges, refuel stops). **Fly this route** works as in the Neutron tab; a fleet carrier route can follow
+  own plan (jumps, supercharges, refuel stops). Every jump has its row here too: the systems Spansh planned where it
+  names them, else ones EDEXO-API knows within the route's range. **Fly this route** works as in the Neutron tab; a fleet carrier route can follow
   **your carrier**, the next stop copied when it arrives at one, aboard or not. **Open in Neutron tab** hands
   a route's ends to EDEXO's planner; a kept route still flies after Spansh deleted its result.
 - **Next target** and **Plan**: the nearest system above a value you set, and up to 20 more in the
@@ -597,8 +613,16 @@ window) and
 Stacked, merged into
 one panel, or combined into panels of your choosing (two that touch get a Combine button), and placed
 anywhere, one by one, on any screen; in the original look, a title bar or an Elite-style frame angled
-toward the middle of the screen; any colour, 50–200 % scale, 0–100 % background, hidden when the game
-is not in front. Experimental, off by default: a **screen marker** over the game for each scanned plant, with
+toward the middle of the screen; in capitals (a tick in Look, on by default), any colour, 50–200 % scale,
+0–100 % background, hidden when the game is not in front. The launcher is enough for all of it: Compare can stay closed.
+
+**HUD profiles**: a set of HUDs under a name (look, size, cards, places, cockpit panels) for each ship, the Nomad, the
+SRVs and fighters; EDEXO changes to it when you get in. Also, each off until you pick a profile for it: **on foot**, for
+any suit or one suit alone, and the two **scanners** (FSS and DSS), after which your HUDs are back as they were. On foot
+the game has no cockpit, so there it is the panels over the game; in a scanner the panels in the cockpit need a place
+on the game's Comms or Info panel, and a profile you make while in a scanner starts with one there.
+
+Experimental, off by default: a **screen marker** over the game for each scanned plant, with
 an optional reader of the game's own HUD pitch and heading, and a reader of the target's distance for the Scan
 route (on your PC only, nothing kept or sent).
 
@@ -608,20 +632,23 @@ turned in 3D, closer or further, with a see-through shadow behind each (as the g
 a slider per panel), over the game's HUD or behind it (a box per panel). Two joysticks side by side place a panel: one
 moves it, one turns it. Their arrows go by 0.01 (an angle by a degree); drag the middle and it moves for as long as
 you hold it, faster the nearer to the edge. The panels fade out while one of the game's own panels, a map, the station
-menu or a scanner is open, and back in when you look ahead again (a box, on by default); a long list stops above the
-edge of the screen and says how many rows are left. In a Rhino, whose cockpit shows them smaller, the panels are drawn a
+menu or a scanner without a profile of its own is open, and back in when you look ahead again (a box, on by default); a long list stops above the
+edge of the screen and says how many rows are left. If you like, they are **as bright as the game's own HUD**: turned
+down in the game, they go down with it at once. In a Rhino, whose cockpit shows them smaller, the panels are drawn a
 third larger by themselves. At the end of both tabs, **Save or load these settings** keeps the
 settings of the HUD windows and the cockpit HUD in one file. The tab finds the game folders and installs the DLL with
 a backup first: beside EDHM (one block in its `d3dx.ini`), behind ED-UP, the ED Unofficial Patch (as
 `d3d11_edexo.dll`, named in its settings), or, without either, as the game's `d3d11.dll`; it never replaces another
 mod's DLL, and **Uninstall** puts back what was there. Once it is in, an EDEXO update brings its
-newer DLL along by itself: while the game is closed, or as soon as you close it. Folders it may not write get the
-steps to do it by hand. The same DLL carries a **System map fix** (on by default, under **Extras**) for the faint
+newer DLL along by itself: while the game is closed, or as soon as you close it. **After an EDHM update:** with the game
+closed, start EDHM and update it, then start EDEXO, wait 5 seconds while it puts its DLL back beside EDHM's, and then
+start the game. Folders it may not write get the
+steps to do it by hand. The same DLL carries a **System map fix** (on by default, in the launcher's **Settings → Game**) for the faint
 streaks beside the bodies on the system map since the game's 4.5 update, and EDEXO's own **Antialiasing** (off by
 default, there too): it puts several frames together before the game draws its HUD, so thin lines stop breaking up and
 crawling while the HUD stays sharp, in three strengths. It stays off beside ED-UP or EDAA, which have their own, and is not made for VR.
 
-And a **gas giant scanner** (off by default, under **Extras** too, works with the cockpit HUD off): as the game draws
+And a **gas giant scanner** (off by default, there too, works with the cockpit HUD off): as the game draws
 a gas giant, in the FSS, on the system map or in flight, the DLL copies the colours it is painted with. EDEXO finds
 the exact body among all you scanned, by the number the game itself draws it with, and a green one is confirmed at once,
 named **(d3d11)** wherever a codex find says (codex), with a notice. One that is not green ends the guess. Click a gas
@@ -634,16 +661,39 @@ their own, and there the guess stays. Nothing in the game is changed.
 ### Launcher and options
 
 - The main screen has what you start (Compare, Colonize, Trader, the Overlay); everything set once is behind
-  **Settings**: journal folder, key binds, screenshots, backups, network, exomastery, the tray.
+  **Settings**: journal folder, key binds, the game, screenshots, backups, network, exomastery, the tray.
 - **Options** in the app has a page for each subject: **Look** (colours, and the header's picture of the ground you are on), **Notices**, **Exobiology**, **Online data** (one table of
   the services with a Receive and a Send box each), **Phone and screens** (a QR code that opens EDEXO on your phone),
   **Journals and install** and **Developer**.
 - **Open Compare** and **Open Colonize**, each in the app window or your browser, with a view for a phone or
   tablet and a **Streamer view** for OBS; **Open Trader** opens the Trader window.
+- **Game** (in Settings): what EDEXO changes in Elite Dangerous itself, each off until you choose it, except the system
+  map fix, and each put back when you switch it off.
+  - **The game's HUD colour**: red, blue, yellow, the colour of EDEXO's own HUD, or any other. With EDEXO's DLL in the
+    game it changes while you play, also while you move about in the palette; without it, from the game's next start.
+    With EDHM installed you choose who colours the HUD, **EDHM or EDEXO**, with the game closed: for EDEXO, EDHM's
+    `d3d11.dll` is set aside in the game folder, and choosing EDHM puts it back. While EDHM does it, EDEXO can take
+    EDHM's colour (**Colour scheme**, below).
+  - **More than the graphics menu offers**: a farther **draw distance** for rocks and plants (2 to 12 times; needs the
+    Custom preset), a **sky** with more stars and nebulas, planets that are **sharp sooner**, or finer too, **less
+    glare** around stars and lights, **no lens flares** and **no star streaks** each on its own. They show from the game's next start. Values you put into `GraphicsConfigurationOverride.xml` yourself are left alone.
+  - **Antialiasing**, the **system map fix** and the **gas giant scanner**, all through the DLL.
+  - **Safe copies** of the game's key binds, graphics, gameplay options and audio, made by themselves when they have
+    changed (the first and the newest 14 are kept); each part can be put back on its own while the game is closed.
 - **Screenshots**: a key of your own takes the game's screenshot (EDEXO presses the game's F10, or Alt+F10 for high
-  resolution, so it is the game's own picture) and saves it as JPG, PNG, WebP (lossless or at a quality you set) or
-  BMP, named by system, body, date and time; **Convert** does the same for shots you already have, one or a whole
-  folder, with a before / after preview. The original BMP is kept or goes to the Recycle Bin, as you choose.
+  resolution at 4, 3 or 2 times the screen, so it is the game's own picture) and saves it as JPG, PNG, WebP (lossless or at a quality you set) or
+  BMP, named by system, body, date and time (a JPG also holds the date as "Date taken"); **Convert** does the same for shots you already have, one or a whole
+  folder, with a before / after preview. The original BMP is kept or goes to the Recycle Bin, as you choose. If you
+  like, a **second picture** is saved in the folder `Marked`, or in one folder for each sector there, with the details:
+  commander, system and body, date and time, coordinates on a planet, each with a tick. They stand in a strip under
+  the picture, or on it without the strip: the EDEXO logo at the bottom left, the details at the bottom right. Taken at
+  a notable stellar phenomenon, it also says which one, and so does the file's name. **Keep only the marked one** saves
+  no plain copy and sends the original to the Recycle Bin.
+  - **Plant shots**: hold a key of your choice (K at first; in **Key binds**, under Screenshots) with the game's F10 or Alt+F10, and the second picture also
+    names the plant you scanned last on that body, on foot or with the composition scanner, or at a phenomenon what you scanned
+    there. The file is named for it, with the system and body after it, without the date (a JPG
+    holds it as "Date taken"). Off until you tick it.
+    EDEXO then asks Windows about F10 and that one key, only while the game is in front.
 - **Download / update data**: every downloadable file (galaxy index, stations, neutron stars, jumponium, the
   Finder index, boxel facts and metallicity, species tables, EDAstro's fleet carriers, points of interest, stellar
   phenomena and galactic records) with its date here and at the source and an Update button; checked once at every start, nothing downloaded until you press it. The
@@ -673,8 +723,9 @@ their own, and there the guess stays. Nothing in the game is changed.
   — what the prediction would have been before you arrived, why, what the star was, and the planets you saw — into
   `edexo-star-checks.jsonl` beside your settings, and your older journals once in the background (5,454 systems in
   about 30 seconds on the developer's PC). It stays on your PC and is what the predictions are corrected from.
-- **Colour scheme** for the app and the HUD (a dark colour is lightened until it reads, and the text can take
-  a colour of its own); **key binds** in one place (one clears the current
+- **Colour scheme** for the app and the HUDs (a dark colour is lightened until it reads, and the text can take
+  a colour of its own). **Same as the game** takes the colour of the game's own HUD, or the one most of
+  your EDHM theme's lines, bars and icons have, and changes with it; **key binds** in one place, which also says when Elite's own key binds use the same key (one clears the current
   planet's radar marks), live only while Elite or the app is in front; **snapshot images** that render what you see without taking a screenshot of your
   screen; **About this install** for a bug report with paths masked.
 - **Opt-ins**, each off by default: EDSM look-ups and journal upload (your own API key), Canonn, EDDN upload, the EDDN watch.
@@ -752,7 +803,8 @@ service: a copy of the galaxy the developer runs on a small always-on home serve
 and fills the minutes it missed from the EDDN archive (EDGalaxyData, by CMDR Bravada Cadelanne). In December 2026 its
 copy was rebuilt from Spansh's full dump and every year of the EDDN archive: every system Spansh knows with every body
 field, plus what only EDDN carries (FSS signals, codex entries, barycentres, settlements, politics). EDEXO asks it for
-systems and their bodies, system names, boxels, the values along a route, Tritium hotspots and markets, the
+systems and their bodies, system names, boxels, the values along a route, Tritium hotspots and markets, the nearest
+stations with their services, the systems between two stops of a route, the
 **Known bodies** search and the **Trader**'s trade routes (the start's position, your hold and pad, and your limits); the values along a route come back in one answer instead of one per system. The service's code is not public;
 how it works and why it is built that way is on [its own page](https://bahuckel.com/projects/edexo-compare/api).
 

@@ -8,6 +8,7 @@ import { loadSpatialCatalogue } from "./spatialCatalogue.js";
 import type { AppSnapshot, BodyComputed, JournalBootProgressDTO } from "../shared/types.js";
 import { getProjectRoot } from "./paths.js";
 import { ownerToolsOn } from "./ownerTools.js";
+import { INARA_NOT_HERE } from "../shared/dto/inara.js";
 import { perfTime } from "./perf.js";
 import { buildShipProximity } from "./shipProximity.js";
 import { regionForSystem, regionIndexForSystem } from "./regionMapData.js";
@@ -27,7 +28,7 @@ import { buildExoMinimapDto, buildExoOrganicOverlayDto } from "./exoOrganicTrack
 import { timingFromSamples } from "../shared/systemTriage.js";
 import { exoOutlierTally } from "./exoOutlierLog.js";
 import { edsmUploadLedgerSummary } from "./edsmUploadLedger.js";
-import { edsmCredentialsStatus } from "./edsmCredentials.js";
+import { edsmCredentialsStatus, edsmSwitches } from "./edsmCredentials.js";
 import { autoScanOnlyBodies } from "./autoScanOnly.js";
 import {
   firstFootfallLookupFor,
@@ -45,6 +46,7 @@ import { contributePromptDue } from "./uploadSettingsOptions.js";
 import { currentFronts } from "./edexoApiFronts.js";
 import { edexoApiFirst } from "./lookupPolicy.js";
 import { hyperspaceJumpView } from "./hyperspaceJump.js";
+import { hudVessels } from "../shared/hudVessels.js";
 import { ownCarrierJump } from "../shared/ownAssets.js";
 // The unsold exobiology's value moved to organicValue.ts (item 30); the live strip is still importable from here.
 export { organicLiveSummary } from "./organicValue.js";
@@ -289,7 +291,7 @@ export function buildSnapshot(
     sharedExomastery: bootLoading ? null : buildSharedExomasterySummary(db),
     shipProximity: bootLoading
       ? null
-      : buildShipProximity(store.currentBodyKey, focusAddr, recsForPrimary, bodies),
+      : buildShipProximity(store.currentBodyKey, focusAddr, recsForPrimary, bodies, notableBodies),
     journalSystems,
     bodies,
     speciesCount: db.species.length,
@@ -297,11 +299,13 @@ export function buildSnapshot(
     organicDataValueCredits,
     colonizeHud: getColonizeHud(),
     shipDamage: store.shipDamage.loadoutAt ? store.shipDamage : null,
+    hudVessels: bootLoading ? null : hudVessels(store),
     carrierJump: ownCarrierJump(store.ownAssets),
     organicPendingSampleCount,
     organicPendingLines,
     fssAllBodiesFoundNoBio,
     exoFilter: store.exoFilter,
+    bodySort: store.bodySort,
     hudPrefs: store.hudPrefs,
     trackedAchievement: bootLoading ? null : trackedAchievementForSnapshot(store, bodies),
     sessionLog,
@@ -315,6 +319,7 @@ export function buildSnapshot(
       sent: store.eddnUploadSent,
       failed: store.eddnUploadFailed,
     },
+    inaraUpload: store.inaraUploadStatus?.() ?? INARA_NOT_HERE,
     // Greyed out while the service is not answering (edexoApiAvailable): shown off, the stored switch kept.
     edexoApiUpload: {
       enabled: store.edexoApiUploadEnabled && edexoApiAvailable(),
@@ -335,12 +340,12 @@ export function buildSnapshot(
     // Once per update, only while both sendings are off (owner 2026-12-10).
     contributePromptDue: contributePromptDue(store),
     edsmAutoFetch: {
-      enabled: store.edsmAutoFetchEnabled,
+      enabled: edsmSwitches().autoFetch,
       ...edsmCredentialsStatus(),
     },
     edsmUpload: {
-      enabled: store.edsmUploadEnabled,
-      live: store.edsmLiveUploadEnabled,
+      enabled: edsmSwitches().upload,
+      live: edsmSwitches().live,
       progress: store.edsmUploadProgress,
       ledger: edsmUploadLedgerSummary(),
     },
@@ -369,7 +374,6 @@ export function buildSnapshot(
     footScannedEntries,
     uiAutoSelectBodyKey,
     uiAutoSelectByHand: uiAutoSelectBodyKey != null && store.pendingUiAutoSelectByHand,
-    uiBodyOrder: bootLoading ? [] : store.uiBodyOrder,
     uiSelectedBodyKey: bootLoading ? null : store.uiSelectedBodyKey,
     exoOverlayFocusBodyKey,
     exoOverlayFocusBody,

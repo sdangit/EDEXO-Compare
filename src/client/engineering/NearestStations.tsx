@@ -1,6 +1,7 @@
 /** The nearest material traders or technology brokers of a kind, from where the commander is (/api/engineering/nearest). */
 import { useEffect, useState } from "react";
 import { CopySystemButton } from "../CopySystemButton";
+import { DeployingBadge } from "../ui/DeployingBadge";
 import { fmtLy } from "./engData";
 import { posKey, type Pos } from "./MaterialBodies";
 
@@ -13,8 +14,14 @@ export interface StationRow {
   kindConfirmed: boolean;
   distanceLy: number;
   state: string | null;
+  deployingUntil?: string | null;
 }
 
+/** How a station is doing: new and still in deployment, or damaged. */
+export function StateBadge({ r }: { r: StationRow }) {
+  if (r.deployingUntil) return <DeployingBadge until={r.deployingUntil} />;
+  return r.state ? <span className="eng-badge is-mid" title="Its services may be down">{STATE[r.state] ?? r.state}</span> : null;
+}
 const STATE: Record<string, string> = { DamagedHuman: "damaged", UnderRepairs: "under repair", UnderAttack: "under attack" };
 
 /**
@@ -76,13 +83,13 @@ export function NearestStations({ what, kind, title, limit = 5, pos = null }: { 
               <tr key={`${r.system}|${r.name}`}>
                 <td>
                   {r.name}
-                  {r.state ? <span className="eng-badge is-mid" title="Its services may be down">{STATE[r.state] ?? r.state}</span> : null}
+                  <StateBadge r={r} />
                 </td>
                 <td className="dim">
                   {r.system} <CopySystemButton system={r.system} />
                 </td>
                 <td className="dim">{r.pad ? `pad ${r.pad}` : ""}</td>
-                <td className="dim" title={r.kindConfirmed ? "Your own trade or unlock there named it" : "From the station's economy: a strong guess"}>
+                <td className="dim" title={r.kindConfirmed ? "Your own trade or unlock there named it" : "By the station's economy"}>
                   {r.kind}
                   {r.kindConfirmed ? " ✓" : ""}
                 </td>

@@ -4,6 +4,7 @@
   their original order, after GameStateJournalFields'; GameStateStore (gameState.ts) extends this class, so every field
   is still an own property of the store, initialised in the same order as before.
 */
+import { DEFAULT_BODY_ROUTE, type BodyRouteSettings, type BodySortMode } from "../shared/bodySort.js";
 import { EMPTY_EXO_FILTER, type ExoFilter } from "../shared/exoFilter.js";
 import type { BodyExoState, ExplorationScanRecord, HudPrefsDTO, PhotoStampPrefs } from "../shared/types.js";
 import { DEFAULT_SYSTEM_CARD_CHIPS, type SystemCardChipsPrefs } from "../shared/systemCardChips.js";
@@ -103,6 +104,8 @@ export class GameStateSessionFields extends GameStateJournalFields {
   exoOrganicLastFix: FootTravelFix | null = null;
   /** Latest `Status.json` `Destination` (targeted body), for the HUD; null when none is set. */
   statusDestination: StatusDestination | null = null;
+  /** What the game has in front (Status.json `GuiFocus`): 0 the view ahead, else a panel, a map or a scanner. */
+  guiFocus = 0;
   /**
    * The system locked in the nav panel (`FSDTarget`), which fires well before the countdown. Cleared
    * on arriving there. Second rung of the next-jump ladder, see {@link nextJumpTarget}.
@@ -170,17 +173,12 @@ export class GameStateSessionFields extends GameStateJournalFields {
    * is shown; it never reaches the matcher or the chances.
    */
   exoFilter: ExoFilter = EMPTY_EXO_FILTER;
+  /** The order picked under "BODY" (shared/bodySort.ts); null until one is picked: system order. */
+  bodySort: BodySortMode | null = null;
+  /** What the "Scan route" order is planned with. */
+  bodyRoute: BodyRouteSettings = DEFAULT_BODY_ROUTE;
   /** Mirrored launcher HUD settings, see AppSnapshot.hudPrefs. */
   hudPrefs: HudPrefsDTO | null = null;
-
-  /**
-   * Look the destination system up on EDSM as soon as the commander jumps into it (§50).
-   *
-   * **Default off, and it stays off until the commander stores their own EDSM key**, because turning
-   * it on sends the name of every system they enter to a third party. That is not a preference like
-   * a temperature unit; it is a standing consent to outbound traffic, so it is opt-in twice over.
-   */
-  edsmAutoFetchEnabled = false;
 
   /**
    * Send discoveries to Canonn Research (§CAPI).
@@ -199,6 +197,9 @@ export class GameStateSessionFields extends GameStateJournalFields {
    * `eddnUpload.ts`.
    */
   eddnUploadEnabled = false;
+
+  /** What the page shows of sending to Inara; set by the sender (inaraUpload.ts). */
+  inaraUploadStatus: (() => import("../shared/dto/inara.js").InaraUploadDTO) | null = null;
 
   /**
    * Send the same live events to EDEXO-API, EDEXO's own galaxy service (owner, 2026-12-06). Default off, the switch
@@ -224,31 +225,7 @@ export class GameStateSessionFields extends GameStateJournalFields {
    */
   contributePromptAnsweredIn: string | null = null;
 
-  /**
-   * Contributing the journal itself to EDSM, the way EDMC and EDDiscovery do.
-   *
-   * **Default off, and gated on the API key like auto-fetch** — but this one sends far more than the
-   * name of the system you are in. It sends the game's own journal lines, minus the ~250 event types
-   * EDSM publishes as unwanted. The Options panel says that in those words before the switch.
-   *
-   * Separate from {@link edsmAutoFetchEnabled} on purpose: reading somebody's data and handing them
-   * yours are different decisions, and a commander who wants the first is not thereby agreeing to
-   * the second.
-   */
-  edsmUploadEnabled = false;
-
-  /**
-   * Keep sending while the commander plays.
-   *
-   * A second switch under {@link edsmUploadEnabled}, because "I will contribute my journal" and "do
-   * it without asking me again" are not the same promise. It runs the ordinary catch-up on a timer
-   * rather than tailing the journal into a second queue: the catch-up already skips files whose size
-   * has not moved, so a tick with nothing new is a few hundred `stat` calls and no network at all,
-   * and one code path that is tested beats two that have to agree with each other.
-   */
-  edsmLiveUploadEnabled = false;
-
-  /** This session's view of the catch-up run, for the panel. Not persisted — it describes a run. */
+  /** This session's view of the EDSM catch-up run, for the panel. Not persisted — it describes a run. */
   edsmUploadProgress: import("./edsmCatchUp.js").EdsmCatchUpProgress | null = null;
 
   /**
@@ -319,14 +296,10 @@ export class GameStateSessionFields extends GameStateJournalFields {
   /** …he asked for that body himself (targeted it, or a notice's Show): opened even when his filter leaves it out. */
   pendingUiAutoSelectByHand = false;
 
-  /** Web client POST — which planetary body tab is active (for Exo-Candidates overlay). */
+  /** The body the HUD's list is about: the tab open in the app, or the server's own pick (server/bodyFocus.ts). */
   uiSelectedBodyKey: string | null = null;
-
-  /**
-   * The body tabs' order as the app shows them (POST /api/ui/body-order), for the HUD's body line: the sorting and the
-   * orbit groups are the app's. Empty until the app has sent one.
-   */
-  uiBodyOrder: string[] = [];
+  /** …picked by the commander (a tab, a key, a target): his exobiology filter does not close it. */
+  uiSelectedByHand = false;
 
   /**
    * Targeting a body was his last choice, over the tab picked before it (owner, 2026-12-23: "targeting a body is a

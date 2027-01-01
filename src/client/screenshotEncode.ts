@@ -4,6 +4,8 @@
   1.0 is not, png is; createImageBitmap reads the game's BMP. Only BMP is written here (24-bit, bottom-up).
 */
 
+import { stampTime, type Strip } from "./pictureStamp";
+
 export type ShotFormat = "jpg" | "png" | "webp" | "webp-lossless" | "bmp";
 
 export const FORMATS: Record<ShotFormat, { label: string; ext: string; mime: string; quality: boolean }> = {
@@ -51,16 +53,24 @@ export function bmpBytes(img: { width: number; height: number; data: Uint8Clampe
   return out;
 }
 
+/** The most pixels a side a WebP file can hold. */
+const WEBP_MAX = 16_383;
+
 /**
- * Encodes a decoded picture. `quality` 0-1 for jpg and webp.
+ * Encodes a decoded picture, with a strip under it when there is one. `quality` 0-1 for jpg and webp.
  */
-export async function encodePicture(bitmap: ImageBitmap, format: ShotFormat, quality: number): Promise<Blob> {
-  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+export async function encodePicture(bitmap: ImageBitmap, format: ShotFormat, quality: number, strip?: Strip): Promise<Blob> {
+  const { width } = bitmap;
+  const height = bitmap.height + (strip?.height ?? 0);
+  if (format.startsWith("webp") && Math.max(width, height) > WEBP_MAX)
+    throw new Error(`${width} × ${height} is more than a WebP can hold (${WEBP_MAX.toLocaleString("en-US")} a side): choose JPEG or PNG`);
+  const canvas = new OffscreenCanvas(width, height);
   const g = canvas.getContext("2d", { alpha: false });
   if (!g) throw new Error("No canvas to draw on");
   g.drawImage(bitmap, 0, 0);
+  strip?.draw(g, bitmap.height);
   if (format === "bmp") {
-    const id = g.getImageData(0, 0, bitmap.width, bitmap.height);
+    const id = g.getImageData(0, 0, width, height);
     return new Blob([bmpBytes(id) as BlobPart], { type: "image/bmp" });
   }
   const f = FORMATS[format];
@@ -69,6 +79,78 @@ export async function encodePicture(bitmap: ImageBitmap, format: ShotFormat, qua
   // Chromium falls back to PNG for a type it cannot write: never save PNG bytes under another name.
   if (blob.type !== f.mime) throw new Error(`This app cannot write ${f.label}`);
   return blob;
+}
+
+/** A JPEG with the time it was taken in its EXIF data ("Date taken"), which Chromium leaves out; other formats as they are. */
+export function dated(blob: Blob, mtimeMs: number): Blob {
+  if (blob.type !== "image/jpeg") return blob;
+  const d = new Date(mtimeMs);
+  const p2 = (n: number) => String(n).padStart(2, "0");
+  const taken = `${d.getFullYear()}:${p2(d.getMonth() + 1)}:${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}\0`;
+  const out = new Uint8Array(74);
+  const v = new DataView(out.buffer);
+  const put = (at: number, s: string) => out.set(new TextEncoder().encode(s), at);
+  /** A directory of one entry: its tag, type, count and value. */
+  const directory = (at: number, tag: number, type: number, count: number, value: number) => {
+    v.setUint16(at, 1, true);
+    v.setUint16(at + 2, tag, true);
+    v.setUint16(at + 4, type, true);
+    v.setUint32(at + 6, count, true);
+    v.setUint32(at + 10, value, true);
+  };
+  v.setUint16(0, 0xffe1);
+  v.setUint16(2, out.length - 2);
+  put(4, "Exif\0\0II*\0");
+  v.setUint32(14, 8, true); // offsets count from the "II"
+  directory(18, 0x8769, 4, 1, 26);
+  directory(36, 0x9003, 2, taken.length, 44); // DateTimeOriginal
+  put(54, taken);
+  return new Blob([blob.slice(0, 2), out as BlobPart, blob.slice(2)], { type: blob.type });
+}
+
+/** What the journal says of a shot (`Screenshot`, and whose journal it is). */
+export interface ShotDetails {
+  commander: string | null;
+  system: string | null;
+  body: string | null;
+  lat: number | null;
+  lon: number | null;
+  /** When it was taken. */
+  atMs: number;
+  /** The last plant scanned there before it; at a phenomenon, what was scanned of it. */
+  plant?: string | null;
+  /** The notable stellar phenomenon it was taken at. */
+  nsp?: string | null;
+  /** For the marked pictures' folders. */
+  sector?: string | null;
+}
+
+/** Which of them go under the picture. */
+export interface ShotDetailPrefs {
+  commander: boolean;
+  place: boolean;
+  time: boolean;
+  coords: boolean;
+}
+
+/** The lines of a marked shot: who and when, then where; above them the phenomenon it was taken at and a plant shot's plant. */
+export function shotLines(d: ShotDetails, want: ShotDetailPrefs, plantShot = false): string[] {
+  // A body's name has its system's in front; a station's, or Earth's, has not.
+  const place = d.system && d.body && !d.body.startsWith(d.system) ? `${d.system} · ${d.body}` : d.body || d.system;
+  const line = (...parts: (string | null | false)[]) => parts.filter(Boolean).join(" · ");
+  return [
+    line(d.nsp ?? null, plantShot && d.plant !== d.nsp && (d.plant ?? null)),
+    line(want.commander && d.commander && `CMDR ${d.commander}`, want.time && stampTime(new Date(d.atMs))),
+    line(want.place && place, want.coords && d.lat != null && d.lon != null && `${d.lat.toFixed(4)} / ${d.lon.toFixed(4)}`),
+  ].filter(Boolean);
+}
+
+const safe = (s: string) => s.replace(CONTROL, "").replace(BAD, "_").trim().replace(/[. ]+$/, "");
+
+/** Where a marked shot goes under the output folder: `Marked`, or `Marked\<sector>`. */
+export function markedFolders(bySector: boolean, sector: string | null | undefined): string[] {
+  const own = bySector && sector ? safe(sector) : "";
+  return own ? ["Marked", own] : ["Marked"];
 }
 
 // What Windows refuses in a file name; control characters are taken out first (CONTROL).
@@ -112,6 +194,17 @@ export function outputName(
     .replace(/^[ ._-]+|[ ._-]+$/g, "")
     .slice(0, 180);
   return (name || base) + FORMATS[format].ext;
+}
+
+/**
+ * The name of a marked picture that shows a plant or a phenomenon: that first, then where it was taken. Null for any other
+ * picture. No date: the file has it.
+ */
+export function namedFor(d: ShotDetails, plantShot: boolean, format: ShotFormat): string | null {
+  const what = (plantShot && d.plant) || d.nsp;
+  if (!what) return null;
+  const place = d.system && d.body && !d.body.startsWith(d.system) ? `${d.system} ${d.body}` : (d.body ?? d.system);
+  return [what, place].filter(Boolean).map((s) => safe(s!)).join(" - ").slice(0, 180) + FORMATS[format].ext;
 }
 
 export function sizeText(n: number): string {

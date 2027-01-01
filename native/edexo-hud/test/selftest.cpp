@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <sstream>
 #include <map>
@@ -26,6 +27,7 @@
 #include <vector>
 
 #include "../src/grow.h"
+#include "../src/light.h"
 
 namespace {
 int g_failed = 0;
@@ -255,6 +257,9 @@ struct SlotPipe {
   HANDLE done = nullptr;
   HANDLE away = nullptr, back = nullptr;
   HANDLE size = nullptr;  // then: the panels at 1.33 times their size, and as set again
+  HANDLE sweep = nullptr;  // then: a radar's sweep over slot 1 (version 6), and none
+  HANDLE many = nullptr;  // then, once each: many parts of slot 1's picture; one of another size and a part of it; slot 1's again
+  HANDLE part = nullptr;  // then: slot 1's left quarter red and its right one blue (version 5); a part of another picture
   UINT hello[2] = {};
   bool gotHello = false;
 };
@@ -276,7 +281,7 @@ DWORD WINAPI SlotPipeServer(void* arg) {
   DWORD wrote = 0;
   WriteFile(sp->pipe, one, sizeof(one), &wrote, nullptr);
   WriteFile(sp->pipe, two, sizeof(two), &wrote, nullptr);
-  for (const UINT gone : {1u, 0u, 1u, 0u}) {
+  for (const UINT gone : {1u, 0u, 1u, 0u, 1u, 0u, 1u, 0u}) {
     const HANDLE next[2] = {sp->done, gone ? sp->away : sp->back};
     if (WaitForMultipleObjects(2, next, FALSE, 8 * kWaitMs) != WAIT_OBJECT_0 + 1) break;
     const UINT say[6] = {0x48584445u, 3, gone, kFadeMs, 0, 0};
@@ -287,6 +292,62 @@ DWORD WINAPI SlotPipeServer(void* arg) {
     if (WaitForMultipleObjects(2, next, FALSE, 8 * kWaitMs) != WAIT_OBJECT_0 + 1) break;
     const UINT say[6] = {0x48584445u, 4, thousandths, 0, 0, 0};
     WriteFile(sp->pipe, say, sizeof(say), &wrote, nullptr);
+  }
+  for (const bool on : {true, false}) {
+    const HANDLE next[2] = {sp->done, sp->sweep};
+    if (WaitForMultipleObjects(2, next, FALSE, 8 * kWaitMs) != WAIT_OBJECT_0 + 1) break;
+    // Its middle that of the picture (8 x 4: half a width across, a quarter down), its rim a quarter of the width away;
+    // white, solid at the rim; a turn in 2 s, 2 steps a second.
+    const UINT say[6] = {0x48584445u, 6, 0, 0, 0xFFFFFF, on ? 48u : 0u};
+    const float where[12] = {4, 0, -2, 0, 4, -1, 0, 0, 1, 2, 2, 1};
+    WriteFile(sp->pipe, say, sizeof(say), &wrote, nullptr);
+    if (on) WriteFile(sp->pipe, where, sizeof(where), &wrote, nullptr);
+  }
+  // More changes than the DLL keeps textures for: one right of the middle, then the left quarter lighter each time. Then a picture eight times as large in
+  // columns of white and black with its left quarter red; then the first one.
+  for (int step = 0; sp->many && step < 3; ++step) {
+    const HANDLE next[2] = {sp->done, sp->many};
+    if (WaitForMultipleObjects(2, next, FALSE, 8 * kWaitMs) != WAIT_OBJECT_0 + 1) break;
+    if (step == 0) {
+      for (UINT n = 1; n <= 12; ++n) {
+        unsigned char say[44 + 32] = {};
+        const UINT h[11] = {0x48584445u, 5, 8, 4, 3, 32, 0, n == 1 ? 4u : 0u, 0, 2, 4};
+        memcpy(say, h, sizeof(h));
+        for (int i = 0; i < 8; ++i) {
+          say[44 + i * 4] = static_cast<unsigned char>(n * 20);
+          say[44 + i * 4 + 3] = 255;
+        }
+        WriteFile(sp->pipe, say, sizeof(say), &wrote, nullptr);
+      }
+    } else if (step == 1) {
+      std::vector<unsigned char> say(24 + 64 * 32 * 4), red(44 + 16 * 32 * 4);
+      const UINT h[6] = {0x48584445u, 1, 64, 32, 3, 64 * 32 * 4}, p[11] = {0x48584445u, 5, 64, 32, 3, 16 * 32 * 4, 0, 0, 0, 16, 32};
+      memcpy(say.data(), h, sizeof(h));
+      memcpy(red.data(), p, sizeof(p));
+      for (size_t i = 0; i < 64 * 32; ++i) {
+        memset(&say[24 + i * 4], i % 2 ? 0 : 255, 3);
+        say[24 + i * 4 + 3] = 255;
+      }
+      for (size_t i = 0; i < 16 * 32; ++i) red[44 + i * 4 + 2] = red[44 + i * 4 + 3] = 255;
+      WriteFile(sp->pipe, say.data(), static_cast<DWORD>(say.size()), &wrote, nullptr);
+      WriteFile(sp->pipe, red.data(), static_cast<DWORD>(red.size()), &wrote, nullptr);
+    } else {
+      WriteFile(sp->pipe, one, sizeof(one), &wrote, nullptr);
+    }
+  }
+  for (const UINT wide : {8u, 9u}) {
+    const HANDLE next[2] = {sp->done, sp->part};
+    if (WaitForMultipleObjects(2, next, FALSE, 8 * kWaitMs) != WAIT_OBJECT_0 + 1) break;
+    for (const UINT x : {0u, 6u}) {
+      unsigned char say[44 + 32] = {};
+      const UINT h[11] = {0x48584445u, 5, wide, 4, 3, 32, 0, x, 0, 2, 4};
+      memcpy(say, h, sizeof(h));
+      for (int i = 0; i < 8; ++i) {
+        say[44 + i * 4 + (x ? 0 : 2)] = 255;
+        say[44 + i * 4 + 3] = 255;
+      }
+      WriteFile(sp->pipe, say, sizeof(say), &wrote, nullptr);
+    }
   }
   WaitForSingleObject(sp->done, 8 * kWaitMs);
   DisconnectNamedPipe(sp->pipe);
@@ -432,8 +493,9 @@ struct PackedPanel {
   }
 };
 
-#include "behind_test.h"
 #include "state_test.h"
+#include "behind_test.h"
+#include "surfaces_test.h"
 
 // grow.h: panels alone, side by side and one below the other.
 void GrowTest() {
@@ -470,8 +532,31 @@ void GrowTest() {
   }
 }
 
+// light.h: B, G, R, A in pairs. Half-clear orange (255 128 0 at alpha 128) keeps its colour as light; the rest is left alone.
+void LightTest() {
+  uint8_t px[4][4] = {{0, 64, 128, 128}, {10, 128, 255, 255}, {0, 0, 0, 0}, {0, 0, 0, 90}};
+  MultiplyAsLight(px[0], 4);
+  const float a = 128 / 255.0f, green = LightOf(px[0][1] / 255.0f) / a, red = LightOf(px[0][2] / 255.0f) / a;
+  std::printf("light: half-clear orange is stored as %d %d %d, its light %.3f and %.3f of full\n", px[0][2], px[0][1], px[0][0], red, green);
+  Check(fabsf(red - 1) < 0.01f && fabsf(green - LightOf(0.5f)) < 0.01f && !px[0][0] && px[0][3] == 128,
+        "light: a half-clear pixel gives its colour's light times its alpha");
+  Check(px[1][0] == 10 && px[1][1] == 128 && px[1][2] == 255 && !px[2][1] && !px[2][3] && !px[3][0] && px[3][3] == 90,
+        "light: opaque and empty pixels and black shadows are left as they are");
+}
+
+// A 64x64 picture of white and black columns, one texel wide each.
+void WriteStripesBmp(const std::wstring& path) {
+  unsigned char b[54 + 64 * 64 * 3] = {'B', 'M'};
+  const DWORD total = sizeof(b), head[] = {54, 40, 64, 64, 1 | (24 << 16)};
+  memcpy(b + 2, &total, 4);
+  memcpy(b + 10, head, sizeof(head));
+  for (int i = 0; i < 64 * 64; ++i) memset(b + 54 + i * 3, i % 2 ? 0 : 255, 3);
+  WriteFileBytes(path, b, sizeof(b));
+}
+
 void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pipeName) {
   GrowTest();
+  LightTest();
   ID3D11Device* const dev = rig.dev;
   ID3D11DeviceContext* const ctx = rig.ctx;
   ID3D11Texture2D* const rt = rig.rt;
@@ -496,6 +581,20 @@ void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pip
   Check(Near(left, 0xFF000000) && Near(gap, 0xFF000000), "place = panel: only where the rect puts it");
   Check(Near(cut, 0xFF000000), "place = panel: cut at the rect's height");
   Check(Near(onPanel, 0xFFFF0000), "place = panel: the game's panel shows its own picture, untouched");
+  {
+    // 64 columns on 32 pixels: each pixel half white, half black, so half the light: 188 on an sRGB target, not 128.
+    WriteStripesBmp(dir + L"\\stripes.bmp");
+    const char stripes[] =
+        "overlay = 1\r\nsurface = 2200x1800\r\nplace = panel\r\nrect = -0.6 0.25 0.5 0.4\r\nimage = stripes.bmp\r\nshadow = 0\r\n";
+    WriteFileBytes(dir + L"\\edexo_hud.ini", stripes, sizeof(stripes) - 1);
+    UINT grey = 0;
+    for (ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < kWaitMs && !Near(grey, 0xFFBCBCBC); Sleep(20)) {
+      frameDraw();
+      grey = Pixel(dev, ctx, rt, 112, 124);
+    }
+    std::printf("place = panel: white and black columns two to a pixel: %08X\n", grey);
+    Check(Near(grey, 0xFFBCBCBC), "place = panel: a picture seen smaller than it is drawn is shrunk as light (thin letters stay bright)");
+  }
 
   // ---- HUD slots: two live pictures, each placed on its own; the edited one outlined; a turn; slots off again.
   // Slot 1 at u -0.6..-0.2 (x 96..121.6), v 0..0.2 (y 96..108.8): green. Slot 2 at u 1.2..1.6 (x 211.2..236.8),
@@ -506,6 +605,9 @@ void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pip
     sp.away = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     sp.back = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     sp.size = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    sp.sweep = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    sp.part = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    sp.many = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     sp.pipe = CreateNamedPipeW(pipeName, PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 1 << 20, 1 << 16, 0, nullptr);
     HANDLE th = CreateThread(nullptr, 0, &SlotPipeServer, &sp, 0, nullptr);
     const char slotsIni[] =
@@ -529,7 +631,7 @@ void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pip
     };
     std::printf("slots: slot 1 %08X, slot 2 %08X, slot 2's edge %08X (dash) %08X (gap), slot 1's edge %08X\n", s1, s2, dash,
                 gapOfDash, slot1Edge);
-    Check(sp.gotHello && sp.hello[0] == 0x43584445u && sp.hello[1] == 4, "slots: the DLL says hello (EDXC, version 4)");
+    Check(sp.gotHello && sp.hello[0] == 0x43584445u && sp.hello[1] == 6, "slots: the DLL says hello (EDXC, version 6)");
     Check(Near(s1, 0xFF00FF00), "slots: slot 1's picture where its rect puts it");
     Check(Near(s2, 0xFF0000FF), "slots: slot 2's picture (a version-2 frame) where its own rect puts it");
     Check(outline(dash) && Near(gapOfDash, 0xFF0000FF), "slots: the slot being edited has a green dotted outline");
@@ -599,12 +701,40 @@ void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pip
     Check(Near(outer, 0xFF000000) && Near(middle, 0xFF0000FF), "slots: a turn swings the slot about its middle line");
     Check(!outline(noOutline), "slots: edit = 0 takes the outline away");
 
-    // slots off: slot 2 gone, slot 1 stays
+    // slot 2 set to another of the game's panels, 32 pixels higher here; the one it leaves is still slot 1's
+    if (ID3D11ShaderResourceView* const other = Texture(dev, 1024, 1534, true)) {
+      const char moveIni[] =
+          "overlay = 1\r\nimage = live\r\nplace = panel\r\nslotmode = 1\r\nedit = 0\r\nsurface = 2200x1800\r\n"
+          "rect = -0.6 0.0 0.4 1.0\r\nslot2.surface = 1024x1534\r\nslot2.rect = 1.2 0.5 0.4 1.0\r\nslot2.turn = 0\r\n";
+      WriteFileBytes(dir + L"\\edexo_hud.ini", moveIni, sizeof(moveIni) - 1);
+      UINT there = 0;
+      for (ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < kWaitMs && !Near(there, 0xFF0000FF); Sleep(20)) {
+        frameDraw();
+        ctx->PSSetShaderResources(2, 1, &other);
+        ctx->DrawIndexedInstanced(6, 1, 0, 3, 3);
+        there = Pixel(dev, ctx, rt, 224, 100);
+      }
+      const UINT before = Pixel(dev, ctx, rt, 224, 134), first = Pixel(dev, ctx, rt, 108, 102);
+      std::printf("slots: slot 2 on another panel: %08X, where it was %08X, slot 1 %08X\n", there, before, first);
+      Check(Near(there, 0xFF0000FF) && Near(before, 0xFF000000) && Near(first, 0xFF00FF00),
+            "slots: one moves to another panel, the other stays");
+      other->Release();
+    } else {
+      Check(false, "slots: the other panel");
+    }
+
+    // slot 2 back on the first panel; then slots off: slot 2 gone, slot 1 stays
+    WriteFileBytes(dir + L"\\edexo_hud.ini", slotsIni, sizeof(slotsIni) - 1);
+    UINT gone = 0;
+    for (ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < kWaitMs && !Near(gone, 0xFF0000FF); Sleep(20)) {
+      frameDraw();
+      gone = Pixel(dev, ctx, rt, 224, 134);
+    }
+    Check(Near(gone, 0xFF0000FF), "slots: slot 2 is back where it was");
     const char offIni[] =
         "overlay = 1\r\nimage = live\r\nplace = panel\r\nslotmode = 0\r\nsurface = 2200x1800\r\n"
         "rect = -0.6 0.0 0.4 1.0\r\nslot2.surface = 2200x1800\r\nslot2.rect = 1.2 0.5 0.4 1.0\r\n";
     WriteFileBytes(dir + L"\\edexo_hud.ini", offIni, sizeof(offIni) - 1);
-    UINT gone = 0xFF0000FF;
     for (ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < kWaitMs && !Near(gone, 0xFF000000); Sleep(20)) {
       frameDraw();
       gone = Pixel(dev, ctx, rt, 224, 134);
@@ -613,7 +743,7 @@ void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pip
           "slots: slot mode off draws slot 1 alone");
 
     // EDEXO says the HUD goes (a game panel, a map), and comes back: it fades both ways, over about the time it was told.
-    auto fade = [&](HANDLE say, UINT want, DWORD pause, const char* what) {
+    auto fade = [&](HANDLE say, UINT want, DWORD pause, const char* what, bool again = false) {
       SetEvent(say);
       int between = 0;
       ULONGLONG from = 0, to = 0;
@@ -625,6 +755,8 @@ void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pip
         if (g > 5 && g < 250) {
           ++between;
           if (!from) from = GetTickCount64();
+          if (again) WriteFileBytes(dir + L"\\edexo_hud.ini", offIni, sizeof(offIni) - 1);  // the settings anew, as they are
+          again = false;
         } else if (from && Near(px, want)) {
           to = GetTickCount64();
         }
@@ -638,8 +770,47 @@ void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pip
     Check(Near(Pixel(dev, ctx, rt, 108, 102), 0xFF000000), "away: it stays gone");
     Sleep(300);  // no cockpit panel drawn meanwhile (a map): it still fades in, never in one step
     fade(sp.back, 0xFF00FF00, 5, "away: it fades back in");
+    fade(sp.away, 0xFF000000, 5, "away: it fades out as slowly while its settings are written again", true);
+    fade(sp.back, 0xFF00FF00, 5, "away: and back in after that");
     fade(sp.away, 0xFF000000, 80, "away: it fades out at 12 frames a second too");
     fade(sp.back, 0xFF00FF00, 80, "away: and back in (each step was over 50 ms and did not count: it stayed gone)");
+    // Its place changes in the middle of the fade (into a scanner, which has a profile of its own): the picture from
+    // before is not seen at the new place, x 211..237, y 128..141, and the next one is.
+    {
+      const std::string asSet(offIni);
+      std::string there = asSet;
+      const std::string was = "\nrect = -0.6 0.0 0.4 1.0";
+      const size_t at = there.find(was);
+      Check(at != std::string::npos, "away: the test's own");
+      if (at != std::string::npos) there.replace(at, was.size(), "\nrect = 1.2 0.5 0.4 1.0");
+      SetEvent(sp.away);
+      UINT px = 0xFF00FF00;
+      for (const ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < kWaitMs && ((px >> 8) & 255) > 250; Sleep(2)) {
+        frameDraw();
+        px = Pixel(dev, ctx, rt, 108, 102);
+      }
+      WriteFileBytes(dir + L"\\edexo_hud.ini", there.data(), static_cast<DWORD>(there.size()));
+      int frames = 0, seen = 0;
+      for (const ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < kFadeMs + 400; Sleep(4)) {
+        frameDraw();
+        ++frames;
+        if (((Pixel(dev, ctx, rt, 224, 134) >> 8) & 255) > 5) ++seen;
+      }
+      std::printf("away: moved in the middle of the fade: %d frames, %d with the old picture at the new place\n", frames, seen);
+      Check(frames > 40 && !seen, "away: the picture from before is not seen at a new place");
+      auto until = [&](HANDLE say, UINT x, UINT y) {
+        if (say) SetEvent(say);
+        UINT now = 0;
+        for (const ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < kWaitMs && !Near(now, 0xFF00FF00); Sleep(4)) {
+          frameDraw();
+          now = Pixel(dev, ctx, rt, x, y);
+        }
+        return Near(now, 0xFF00FF00);
+      };
+      Check(until(sp.back, 224, 134), "away: and is back at the new one");
+      WriteFileBytes(dir + L"\\edexo_hud.ini", asSet.data(), static_cast<DWORD>(asSet.size()));
+      Check(until(nullptr, 108, 102), "away: and where it was, as set again");
+    }
     // In a vehicle that shows the panels small EDEXO has them drawn larger: slot 1 (x 96..121.6, y 96..108.8) from the
     // middle of its top edge, so x 91.8..125.8, y 96..113; then as set again.
     for (const bool large : {true, false}) {
@@ -659,6 +830,93 @@ void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pip
                 Near(past, 0xFF000000),
             large ? "size: a panel grows from the middle of its top edge when EDEXO says so" : "size: and is as set again");
     }
+    // EDEXO says where the radar's sweep is, once: it turns here with no further picture, in the steps it was told, a
+    // quarter of the radar each. The picture's middle is at (108.8, 102.4), the rim 6.4 px away.
+    {
+      SetEvent(sp.sweep);
+      auto lit = [&] {  // the quarters with the sweep in them: right of the top, then clockwise
+        UINT q = 0;
+        const UINT at[4][2] = {{111, 100}, {111, 104}, {106, 104}, {106, 100}};
+        for (int i = 0; i < 4; ++i)
+          if ((Pixel(dev, ctx, rt, at[i][0], at[i][1]) & 0xFF) > 60) q |= 1u << i;
+        return q;
+      };
+      UINT was = 0;
+      for (const ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < kWaitMs && !was; Sleep(5)) {
+        frameDraw();
+        was = lit();
+      }
+      const UINT corner = Pixel(dev, ctx, rt, 98, 98), farOff = Pixel(dev, ctx, rt, 119, 102);
+      int steps = 0, wrong = 0, frames = 0;
+      ULONGLONG first = 0, last = 0;
+      for (const ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < 3300; Sleep(5)) {
+        frameDraw();
+        const UINT q = lit();
+        ++frames;
+        if (q == was) continue;
+        if (q != (was == 8 ? 1u : was << 1)) ++wrong;
+        was = q;
+        last = GetTickCount64();
+        if (!first) first = last;
+        ++steps;
+      }
+      const double each = steps > 1 ? static_cast<double>(last - first) / (steps - 1) : 0;
+      std::printf("sweep: %d steps in %d frames, one each %.0f ms, %d not to the next quarter; past the rim %08X %08X\n", steps,
+                  frames, each, wrong, corner, farOff);
+      Check(steps >= 6 && steps <= 7 && !wrong, "sweep: the radar's sweep turns clockwise, a quarter each time, with no new picture");
+      Check(each > 450 && each < 550, "sweep: in as many steps a second as it was told, evenly");
+      Check(Near(corner, 0xFF00FF00) && Near(farOff, 0xFF00FF00), "sweep: nothing past the radar's rim");
+      SetEvent(sp.sweep);
+      UINT still = 15;
+      for (const ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < kWaitMs && still; Sleep(20)) {
+        frameDraw();
+        still = lit();
+      }
+      Check(!still && Near(Pixel(dev, ctx, rt, 111, 100), 0xFF00FF00), "sweep: gone when it is told of none");
+    }
+    // Pictures made ready by the pipe's own thread (ready.h): twelve parts between two frames, more than it keeps; then a
+    // picture of another size, seen smaller than it is, so that its smaller levels show, and a part of it; then the first
+    // size again while no frame is drawn, which has to come in the old way.
+    {
+      auto parts = [&](DWORD pause) {
+        for (int i = 0; i < 3; ++i) frameDraw();
+        Sleep(pause);
+        SetEvent(sp.many);
+        Sleep(200);
+        for (int i = 0; i < 3; ++i) frameDraw();
+      };
+      parts(0);
+      const UINT last = Pixel(dev, ctx, rt, 98, 102), rest = Pixel(dev, ctx, rt, 104, 102), one = Pixel(dev, ctx, rt, 112, 102);
+      parts(0);
+      const UINT red = Pixel(dev, ctx, rt, 98, 102), columns = Pixel(dev, ctx, rt, 112, 102);
+      parts(400);
+      const UINT again = Pixel(dev, ctx, rt, 98, 102), whole = Pixel(dev, ctx, rt, 119, 102);
+      std::printf("ready: the first and last of twelve %08X %08X, the rest %08X; larger: %08X, columns %08X; the first again: %08X %08X\n", one, last,
+                  rest, red, columns, again, whole);
+      Check(Near(last, 0xFFF00000) && Near(one, 0xFF140000) && Near(rest, 0xFF00FF00),
+            "ready: many parts between two frames, the first and the last of them, and the rest of the picture");
+      const int grey = static_cast<int>(columns & 255);
+      Check(Near(red, 0xFF0000FF) && abs(grey - 188) < 24 && Near(columns, 0xFF000000 | static_cast<UINT>(grey * 0x010101)),
+            "ready: a picture of another size, with its smaller levels, and a part of it");
+      Check(Near(again, 0xFF00FF00) && Near(whole, 0xFF00FF00), "ready: one that came while nothing was drawn");
+    }
+    // Two parts of slot 1's picture (8 x 4, x 96..121.6) come between two of the game's frames: both are drawn, and what
+    // did not change stays.
+    SetEvent(sp.part);
+    Sleep(300);
+    for (int i = 0; i < 3; ++i) frameDraw();
+    const UINT partLeft = Pixel(dev, ctx, rt, 98, 102), partRest = Pixel(dev, ctx, rt, 108, 102), partRight = Pixel(dev, ctx, rt, 119, 102);
+    std::printf("parts: left %08X, middle %08X, right %08X\n", partLeft, partRest, partRight);
+    Check(Near(partLeft, 0xFF0000FF) && Near(partRight, 0xFFFF0000), "parts: both changed parts of a picture are drawn");
+    Check(Near(partRest, 0xFF00FF00), "parts: the rest of it stays");
+    // A part of a picture of another size is not for this one: the DLL leaves the pipe, to be sent all of it.
+    SetEvent(sp.part);
+    UINT dropped = 0xFF00FF00;
+    for (const ULONGLONG t1 = GetTickCount64(); GetTickCount64() - t1 < kWaitMs && !Near(dropped, 0xFF000000); Sleep(20)) {
+      frameDraw();
+      dropped = Pixel(dev, ctx, rt, 108, 102);
+    }
+    Check(Near(dropped, 0xFF000000), "parts: one of a picture it does not have: it connects anew");
     SetEvent(sp.done);
     if (th) {
       WaitForSingleObject(th, 5000);
@@ -666,6 +924,9 @@ void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pip
     }
     CloseHandle(sp.pipe);
     CloseHandle(sp.size);
+    CloseHandle(sp.sweep);
+    CloseHandle(sp.part);
+    CloseHandle(sp.many);
     CloseHandle(sp.done);
     CloseHandle(sp.away);
     CloseHandle(sp.back);
@@ -711,7 +972,8 @@ void PanelModeTest(PackedPanel& rig, const std::wstring& dir, const wchar_t* pip
     rig.halves = false;
   }
 
-  BehindTest(rig, dir);
+  TwoSurfacesTest(rig, dir);
+  BehindTest(rig, dir, pipeName);
 
   // the texture mode again for what follows
   const char back[] = "overlay = 1\r\nsurface = 2200x1800\r\nrect = 0.25 0.25 0.5 0.5\r\nimage = test.bmp\r\n";
@@ -757,7 +1019,7 @@ void OtherTablesTest(HMODULE hud, PackedPanel& rig) {
   HUD first, so that every kind of object is there (shaders, picture, measurement, layer); then all of BehindTest's
   checks on a device of their own.
 */
-void DeviceAgainTest(HMODULE hud, PackedPanel& last, const std::wstring& dir) {
+void DeviceAgainTest(HMODULE hud, PackedPanel& last, const std::wstring& dir, const wchar_t* pipeName) {
   const char ini[] =
       "overlay = 1\r\nplace = panel\r\nsurface = 2200x1800\r\nrect = -0.25 0.25 0.5 0.5\r\nimage = test.bmp\r\nbehind = 1\r\n";
   WriteFileBytes(dir + L"\\edexo_hud.ini", ini, sizeof(ini) - 1);
@@ -794,7 +1056,7 @@ void DeviceAgainTest(HMODULE hud, PackedPanel& last, const std::wstring& dir) {
     Check(held() == before, "the device made again: the old one's things stay until the new one is drawn on");
     rig.Frame();  // a whole frame: a draw with no shader bound resets the graphics driver
     Check(held() < before, "the device made again: then they go");
-    BehindTest(rig, dir);
+    BehindTest(rig, dir, pipeName);
   }
   noCull->Release();
   clear->Release();
@@ -813,6 +1075,7 @@ int Count(const std::string& s, const std::string& what) {
 }
 
 #include "giants_test.h"
+#include "guicolour_test.h"
 #include "settings_test.h"
 #ifdef EDEXO_HUD_EXT
 #include "selftest_ext.h"
@@ -1038,6 +1301,7 @@ void TexFixTest(HMODULE hud, const std::wstring& dir) {
   readBoth(&left, &right);
   Check(left == 0x030000FFu, "texture fix off: the game's own picture read");
   if (vs && psRead && rs) GiantsTest({dev, ctx, vs, psRead, rs}, dir);
+  if (vs && rs) ColourTest({dev, ctx, vs, rs}, dir);
   if (point) point->Release();
   if (ost) ost->Release();
   if (ortv) ortv->Release();
@@ -1077,6 +1341,8 @@ int wmain(int argc, wchar_t** argv) {
   const std::wstring dir = argv[1];
   DeleteFileW((dir + L"\\surface-2200x1800.png").c_str());
   DeleteFileW((dir + L"\\texture_fix.ini").c_str());  // made again with the defaults
+  DeleteFileW((dir + L"\\game_colour.ini").c_str());
+  DeleteFileW((dir + L"\\game_colour.seen").c_str());
   DeleteFileW((dir + L"\\surface-2200x1800-opaque.png").c_str());
   const char ini[] = "overlay = 1\r\nsurface = 2200x1800\r\nrect = 0.25 0.25 0.5 0.5\r\nimage = test.bmp\r\n";
   WriteFileBytes(dir + L"\\edexo_hud.ini", ini, sizeof(ini) - 1);
@@ -1321,7 +1587,7 @@ int wmain(int argc, wchar_t** argv) {
   PanelModeTest(packed, dir, pipeName);
   if (auto dbg = reinterpret_cast<void(WINAPI*)(void*)>(GetProcAddress(hud, "EdexoHud_Debug"))) dbg(ctx);
   OtherTablesTest(hud, packed);
-  DeviceAgainTest(hud, packed, dir);
+  DeviceAgainTest(hud, packed, dir, pipeName);
   AaTest(hud, dir);      // a device of its own
   TexFixTest(hud, dir);  // one more device (with a swap chain): the DLL watches it from here on
   // Review 2026-12-18: a device made on another thread after the draws (an overlay's test device) is not watched; the
@@ -1371,7 +1637,7 @@ int wmain(int argc, wchar_t** argv) {
   FreeLibrary(hud);
 
   std::wstring logPath = std::wstring(argv[1]) + L"\\edexo_hud.log";
-  std::ifstream f(logPath);
+  std::ifstream f(logPath, std::ios::binary);
   std::stringstream ss;
   ss << f.rdbuf();
   const std::string log = ss.str();
@@ -1401,6 +1667,7 @@ int wmain(int argc, wchar_t** argv) {
                 std::string::npos,
         "log: the settings read, the picture's alpha counted once, its copy made for floor 8, floor 0 and island 8");
   SettingsLogTest(log);
+  ColourLogTest(log);
 #ifdef EDEXO_HUD_EXT
   ExtLogTest(log);
 #endif
@@ -1437,6 +1704,16 @@ int wmain(int argc, wchar_t** argv) {
   Check(log.find("slot 2's picture 8x4, 4 mip levels") != std::string::npos &&
             log.find("no mips for this format") == std::string::npos,
         "log: the pictures get a full mip chain (8x4: 4 levels), read anisotropically (owner 2026-12-15: 1 px lines)");
+  Check(log.find("slot 1's picture 64x32, 7 mip levels, made ahead\r\n") != std::string::npos &&
+            log.find("slot 1's picture 8x4, 4 mip levels\r\n") != std::string::npos,
+        "log: a picture made ahead for a slot that is drawn, and not for one that is not");
+  Check(Count(log, "behind the game's HUD: each of its draws made once, into the layer\r\n") >= 2 &&
+            Count(log, "each of its draws made twice again: a draw that is not laid over") >= 1 &&
+            Count(log, "each of its draws made twice again: the target copied on the way") >= 1 &&
+            Count(log, "each of its draws made twice again: a buffer beside the target") >= 1 &&
+            Count(log, "each of its draws made twice again: another way to draw into the target") >= 1 &&
+            log.find(" frames with its draws made once") != std::string::npos,
+        "log: when the game's draws are made once, when twice again, and why");
   Check(log.find("overlay: picture") != std::string::npos && log.find("8x8") != std::string::npos,
         "log: the picture was read");
   Check(log.find("overlay: drawing into a copy of surface 2200x1800") != std::string::npos,

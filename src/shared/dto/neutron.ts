@@ -31,6 +31,8 @@ export interface NeutronLiveDTO {
   /** At a refuel stop: how much to scoop (server/neutronFuelWindow.ts); null elsewhere or when unknown. */
   refuelWindow?: RefuelWindowDTO | null;
   superchargeHere: boolean;
+  /** The neutron star there is not where the ship arrives: star `body` ("B"), this far on (server/secondNeutrons.ts). */
+  superchargeAt?: { ls: number; body: string };
   /** The normal jumps to the next stop need a scoopable star on the way. */
   scoopOnWay: boolean;
   /** "Use Jumponium": FSD injections planned for the normal jumps to the next stop, one per jump. */
@@ -57,6 +59,43 @@ export interface NeutronLiveDTO {
   noNeutrons?: boolean;
   /** Jumps and destinations done (shared/routeProgress.ts); absent from an older server and once the route is done. */
   progress?: RouteProgressDTO;
+}
+
+/** A star between two stops of a route: one jump. */
+export interface BetweenStopDTO {
+  /** Null: nobody has reported a system there that fits (its place is the one on the straight line): not listed, its jump counts with the next. */
+  name: string | null;
+  x: number;
+  y: number;
+  z: number;
+  /** The jump to it (ly). */
+  ly: number;
+  /** Its main star's class ("K"), and whether it can be scooped; absent when unknown. */
+  star?: string;
+  scoop?: boolean;
+}
+
+/** `POST /api/neutron/between`: the jumps from one stop to the next (server/neutronBetween.ts). */
+export interface BetweenAskDTO {
+  from: { x: number; y: number; z: number };
+  to: { name: string; x: number; y: number; z: number };
+  /** All of them, the last one to the stop itself included; the first one supercharged. */
+  jumps: number;
+  boosted: boolean;
+  /** The unboosted range they are planned with (ly), and what a supercharge multiplies it by. */
+  rangeLy: number | null;
+  boost: number;
+  /** A star to scoop is needed on the way. */
+  scoop: boolean;
+  inject: { tier: "basic" | "standard" | "premium"; count: number } | null;
+}
+
+export interface BetweenAnswerDTO {
+  stops: BetweenStopDTO[];
+  /** Ask this next: the rest of a long stretch. Null: these are all. */
+  more: BetweenAskDTO | null;
+  /** False: EDEXO-API could not be asked for all of them. */
+  asked: boolean;
 }
 
 /** How far along a route is: jumps, destinations (the commander's waypoints) and stops (every hop), done and in all. */

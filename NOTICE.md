@@ -35,7 +35,9 @@ index from the `galaxy-index` release). Since 1.2.16 the galaxy map's stations (
 elements, from the materials in Spansh's galaxy dump) are built from Spansh's dumps too and downloaded from the
 same release. Since 1.4.5 `data/boxel/main-giants.bin` lists the systems whose main star is a giant or supergiant
 (262,943, from Spansh's galaxy dump), so the galaxy cards can name the giant the star-class index files under its
-letter. Since 1.4.7 `data/engineering/stations.json` lists the stations with a material trader or a technology
+letter. Since 1.4.12 `data/boxel/second-neutrons.json.gz` lists the systems with a neutron star as a second star
+within 500 ls of arrival (23,608, from Spansh's galaxy dump), for the neutron route planner.
+Since 1.4.7 `data/engineering/stations.json` lists the stations with a material trader or a technology
 broker (stations still being built left out) and the engineers' systems, from Spansh's `galaxy_stations.json.gz`;
 which kind each trader and broker is comes from the station's economies, checked against the owner's own trades.
 
@@ -212,7 +214,8 @@ data at a fixed version; the game data in all of them is Frontier's:
   Frontier's permission): materials, blueprints with their materials and modifier ranges per grade,
   experimental effects, module types and the modules' journal names; and (`shipstats.json`) each ship's hull
   values and each module's base values, from which the build comparison works out shields, armour, damage per
-  second and speed (the arithmetic is EDEXO's own).
+  second, speed and power (the arithmetic is EDEXO's own); and each ship's slots with their sizes
+  (`src/shared/shipSlots.ts`).
 - **[coriolis-data](https://github.com/EDCD/coriolis-data)** (EDCD, MIT): which engineers offer a
   blueprint, per module and grade.
 - **[EDDI](https://github.com/EDCD/EDDI)** (EDCD, Apache-2.0): the engineers' systems, bases and bodies.
@@ -235,8 +238,8 @@ The frame shift drive constants (`src/shared/fsdDrives.ts`) are as published in
 
 ## Species photographs
 
-`data/species/<genus>/<genus>_photos/` holds 219 images of Elite Dangerous exobiology (each also
-present as a cropped card, a thumbnail and a blurred backdrop, so 876 files). **215 of them were contributed by commanders
+`data/species/<genus>/<genus>_photos/` holds 227 images of Elite Dangerous exobiology (each also
+present as a cropped card, a thumbnail and a blurred backdrop, so 908 files). **223 of them were contributed by commanders
 of the Bahuckel clan, by The Stellar Exobiologists Guild and by CMDR Nimblor [TSEG]**; the remaining 4 are sourced from the ED-DSN community, are **not covered by
 this project's licences** and are not this project's to sublicense.
 
@@ -260,10 +263,10 @@ commander against each file:
 
 | commander                                     | images |
 | --------------------------------------------- | ------ |
-| Bahuckel — CMDR FALrenica (the project owner) | 175    |
+| Bahuckel — CMDR FALrenica (the project owner) | 178    |
 | Bahuckel — CMDR PhoEniXDFA                    | 7      |
 | Stellar Exobiologists Guild                   | 5      |
-| CMDR Nimblor [TSEG]                           | 28     |
+| CMDR Nimblor [TSEG]                           | 33     |
 
 Each contributor took the photographs themselves and gave them to this project knowingly. That is
 the difference from the ED-DSN set below, and it is the whole reason the manifest exists: an image

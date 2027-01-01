@@ -1,3 +1,4 @@
+import { parseBodyRoute, parseBodySort } from "../shared/bodySort.js";
 import { parseExoFilter } from "../shared/exoFilter.js";
 import type {
   BodyExoState,
@@ -178,6 +179,14 @@ export class GameStateStore extends GameStateSessionFields {
     this.exoFilter = parseExoFilter(raw);
   }
 
+  /** The order under "BODY" and its route's settings, each left alone when missing. Returns whether one changed. */
+  setBodySort(raw: { mode?: unknown; route?: unknown }): boolean {
+    const was = JSON.stringify([this.bodySort, this.bodyRoute]);
+    this.bodySort = parseBodySort(raw.mode) ?? this.bodySort;
+    if (raw.route !== undefined) this.bodyRoute = parseBodyRoute(raw.route);
+    return JSON.stringify([this.bodySort, this.bodyRoute]) !== was;
+  }
+
   /** Set the radar radius, clamped. Returns whether it moved, so a no-op writes no file. */
   setMinimapRadiusM(raw: unknown): boolean {
     return prefs.setMinimapRadiusM(this, raw);
@@ -191,10 +200,6 @@ export class GameStateStore extends GameStateSessionFields {
   /** Keep only the known keys, with sane bounds; anything else a client sends is dropped (hudPrefsSanitize.ts). */
   setHudPrefs(raw: unknown): HudPrefsDTO | null {
     return prefs.setHudPrefs(this, raw);
-  }
-
-  setEdsmAutoFetchEnabled(value: boolean): void {
-    this.edsmAutoFetchEnabled = value;
   }
 
   setCanonnUploadEnabled(value: boolean): void {
@@ -228,14 +233,6 @@ export class GameStateStore extends GameStateSessionFields {
 
   setContributePromptAnsweredIn(version: string | null): void {
     this.contributePromptAnsweredIn = version;
-  }
-
-  setEdsmUploadEnabled(value: boolean): void {
-    this.edsmUploadEnabled = value;
-  }
-
-  setEdsmLiveUploadEnabled(value: boolean): void {
-    this.edsmLiveUploadEnabled = value;
   }
 
   setEdsmUploadProgress(p: import("./edsmCatchUp.js").EdsmCatchUpProgress | null): void {

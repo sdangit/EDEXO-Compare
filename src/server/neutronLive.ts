@@ -13,10 +13,10 @@
  * destinations not reached yet (owner, 2026-10-13: "always taking into consideration your current location").
  */
 import { appendFileSync, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
-import type { NeutronLiveDTO } from "../shared/dto/neutron.js";
+import type { BetweenStopDTO, NeutronLiveDTO } from "../shared/dto/neutron.js";
 import { routeProgress } from "../shared/routeProgress.js";
 import { writeFileAtomic } from "./atomicWrite.js";
-import { distToSegment } from "./neutronRouteModel.js";
+import { distToSegment, type HopFuelT } from "./neutronRouteModel.js";
 
 export type { NeutronLiveDTO };
 
@@ -40,6 +40,10 @@ export interface LiveHop {
   /** The plan's fuel here in jumps, on arrival and on leaving (neutronRoute.ts NeutronHop); absent in older routes. */
   fuelArrive?: number;
   fuelLeave?: number;
+  /** The unboosted range the jumps to this stop are planned with (ly); absent on older routes. */
+  rangeLy?: number;
+  /** The stars on the way from the stop before, `jumps` - 1 of them: Spansh's, where it names them (spanshRoute.ts). */
+  way?: BetweenStopDTO[];
   /**
    * The plan's jumps of fuel left and the FSD's health there, and the system's address: shown in the Neutron drawer's
    * list of the stops ahead (review 2026-11-05: after a re-plot it had lost them). Absent on Spansh and older routes.
@@ -52,6 +56,10 @@ export interface LiveHop {
    * against the game's star class when he targets it or jumps to it ({@link NeutronLive.checkStar}).
    */
   chance?: number;
+  /** The neutron star here is not where the ship arrives: star `body`, this far on (secondNeutrons.ts). */
+  second?: { ls: number; body: string };
+  /** The plan's fuel here in tonnes (neutronRouteModel.ts); absent where the drive is not known. */
+  fuelT?: HopFuelT;
 }
 
 /** The commander's own stops (not the neutron stars between) and the ship the route was planned for. */
@@ -230,6 +238,30 @@ function parseInject(v: unknown): LiveHop["inject"] {
   return tier && count >= 1 && count <= 99 ? { tier, count } : null;
 }
 
+function parseSecond(raw: unknown): Pick<LiveHop, "second"> {
+  const { ls, body } = (raw ?? {}) as { ls?: unknown; body?: unknown };
+  if (typeof ls !== "number" || !(ls >= 0) || !Number.isFinite(ls) || typeof body !== "string" || !body.trim()) return {};
+  return { second: { ls, body: body.trim().slice(0, 8) } };
+}
+
+/** A stretch's stars: all of them, or none. */
+function parseWay(raw: unknown, jumps: number): Pick<LiveHop, "way"> {
+  if (!Array.isArray(raw) || !raw.length || raw.length !== jumps - 1) return {};
+  const way: BetweenStopDTO[] = [];
+  for (const r of raw as Partial<Record<keyof BetweenStopDTO, unknown>>[]) {
+    const [x, y, z, ly] = [r?.x, r?.y, r?.z, r?.ly];
+    if (typeof r?.name !== "string" || !r.name.trim() || ![x, y, z, ly].every((v) => typeof v === "number" && Number.isFinite(v))) return {};
+    way.push({ name: r.name.trim().slice(0, 80), x: x as number, y: y as number, z: z as number, ly: ly as number });
+  }
+  return { way };
+}
+
+function parseFuelT(raw: unknown): Pick<LiveHop, "fuelT"> {
+  const { left, used, jump } = (raw ?? {}) as Record<keyof HopFuelT, unknown>;
+  const ok = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  return ok(left) && ok(used) && ok(jump) ? { fuelT: { left, used, jump } } : {};
+}
+
 /** The stops a client sent, checked; null when they are not a route. */
 export function parseLiveHops(raw: unknown): LiveHop[] | null {
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > MAX_HOPS) return null;
@@ -249,13 +281,15 @@ export function parseLiveHops(raw: unknown): LiveHop[] | null {
     const fsdHealth = num(r.fsdHealth);
     const address = num(r.address);
     const chance = num(r.chance);
+    const rangeLy = num(r.rangeLy);
+    const jumps = Math.max(0, Math.round(num(r.jumps) ?? 0));
     out.push({
       name,
       x,
       y,
       z,
       kind,
-      jumps: Math.max(0, Math.round(num(r.jumps) ?? 0)),
+      jumps,
       boosted: num(r.boosted) ? 1 : 0,
       refuel: r.refuel === true,
       ...(r.refuelHalf === true ? { refuelHalf: true } : {}),
@@ -263,10 +297,14 @@ export function parseLiveHops(raw: unknown): LiveHop[] | null {
       scoopOnWay: r.scoopOnWay === true,
       inject: parseInject(r.inject),
       ...(fuelArrive != null && fuelArrive >= 0 && fuelLeave != null && fuelLeave >= 0 ? { fuelArrive, fuelLeave } : {}),
+      ...(rangeLy != null && rangeLy >= 1 && rangeLy <= 500 ? { rangeLy } : {}),
       ...(jumpsLeft != null && jumpsLeft >= 0 ? { jumpsLeft } : {}),
       ...(fsdHealth != null && fsdHealth >= 0 && fsdHealth <= 1 ? { fsdHealth } : {}),
       ...(address != null && Number.isSafeInteger(address) && address > 0 ? { address } : {}),
       ...(chance != null && chance > 0 && chance < 1 && kind === "neutron" ? { chance } : {}),
+      ...parseSecond(r.second),
+      ...parseFuelT(r.fuelT),
+      ...parseWay(r.way, jumps),
     });
   }
   return out;
@@ -576,6 +614,7 @@ export function createNeutronLive(opts: {
         refuelHalf: onStop && cur.refuel && cur.refuelHalf === true,
         scoopLs: onStop && cur.refuel ? cur.scoopLs : null,
         superchargeHere: onStop && !!next?.boosted,
+        ...(onStop && next?.boosted && cur.second ? { superchargeAt: cur.second } : {}),
         scoopOnWay: !!next?.scoopOnWay,
         done: false,
         replanning,

@@ -5,6 +5,7 @@
  * edexoBootstrap and the tests.
  */
 import type { ExoFilter } from "../shared/exoFilter.js";
+import type { ScanRoutes } from "./scanRoutePlan.js";
 import type { EddnCollector } from "./eddn/collector.js";
 import type { SpanshSystemHit } from "./spanshSystemHydration.js";
 import type { StarPredictionMode } from "../shared/starPredictions.js";
@@ -64,6 +65,7 @@ import type { WatchFeedPage, WatchFeedQuery } from "./eddn/watchFeed.js";
 import type { GalacticRecordsStatusDTO } from "./galacticRecords.js";
 import type { AppView } from "./appViews.js";
 import type { HudDllAutoDTO, HudDllFolderDTO } from "./hudDllInstall.js";
+import type { GameSettings } from "./gameSettings.js";
 
 export type { AppView } from "./appViews.js";
 
@@ -84,7 +86,7 @@ export interface HttpServerOptions {
   /** The journal folder in use, without building a snapshot for it. */
   getJournalDir?: () => string;
   /** The game's visited list beyond the journals (visitedCache.ts), placed; light — for Find. */
-  getImportedSystems?: () => readonly { addr: number; name: string; x: number; y: number; z: number }[];
+  getImportedSystems?: () => readonly { addr: number; name: string; x: number; y: number; z: number; code?: string }[];
   /** GET /api/status — launcher-sized status; must not rebuild the snapshot. */
   getStatus: () => AppStatusDTO;
   /** Whose data this run shows, who the game plays, every commander (per-commander profiles, 1.3.1). */
@@ -184,6 +186,10 @@ export interface HttpServerOptions {
   markWhatsNewSeen?: () => void;
   /** For GET /api/hud-dll: what the DLL's update by itself has to tell about a game folder (hudDllAutoUpdate.ts). */
   hudDllAuto?: (folder: HudDllFolderDTO) => HudDllAutoDTO | null;
+  /** The launcher's Uninstall took the DLL out of this game folder: the update by itself forgets it. */
+  hudDllUninstalled?: (dir: string) => void;
+  /** The game's graphics beyond its menu, and the copies of its settings (gameSettings.ts). */
+  gameSettings?: GameSettings;
   /** GET /api/app/diagnostics — Options' Copy diagnostics, plain text with nothing private (diagnostics.ts). */
   getDiagnostics?: () => Promise<string>;
   /**
@@ -259,6 +265,8 @@ export interface HttpServerOptions {
   ownGreenGiants?: () => readonly OwnGreenGiant[];
   /** A gas giant's cloud colours read from the game, by body key, for the scan route's pictures. */
   giantColours?: GreenGiantPictures["coloursOf"];
+  /** The Scan route's planner, shared with the bodies' order (bodyOrder.ts); made by its routes when missing. */
+  scanRoutes?: ScanRoutes;
   /** Where a system is, from the journals' StarPos, for a new bookmark. */
   systemPositionOf?: (systemAddress: number) => { x: number; y: number; z: number } | null;
   setNotifyPrefs?: (raw: unknown) => NotifySettingsDTO;
@@ -273,6 +281,8 @@ export interface HttpServerOptions {
   setCollectionFocus?: (raw: unknown) => CollectionFocusConfig;
   /** POST /api/settings/exo-filter — the exobiology filter (shared/exoFilter.ts); returns it as stored. */
   setExoFilter?: (raw: unknown) => ExoFilter;
+  /** POST /api/settings/body-sort — `{ mode?, route? }`, the order under "BODY" (shared/bodySort.ts); true when it changed. */
+  setBodySort?: (raw: { mode?: unknown; route?: unknown }) => boolean;
   setIncludeExplorationScanData?: (value: boolean) => void;
   /** POST /api/settings/pranav-antal-bonus — `{ value: boolean }`. */
   setPranavAntalBonus?: (value: boolean) => void;
@@ -343,6 +353,12 @@ export interface HttpServerOptions {
   setCanonnUploadEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
   /** POST /api/settings/eddn-upload — JSON { enabled }. The switch is the whole consent. */
   setEddnUploadEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
+  /** POST /api/settings/inara-key — JSON { apiKey }, stored for the commander the journals name. Never read back. */
+  setInaraKey?: (apiKey: string) => { ok: boolean; error?: string };
+  /** DELETE /api/settings/inara-key — also switches sending off. */
+  forgetInaraKey?: () => void;
+  /** POST /api/settings/inara-upload — JSON { enabled }. Refused without a stored key. */
+  setInaraUploadEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
   /** POST /api/settings/edexo-api-upload — JSON { enabled }. The switch is the whole consent. */
   setEdexoApiUploadEnabled?: (enabled: boolean) => { ok: boolean; error?: string };
   /** POST /api/settings/lookup-mode — JSON { mode }: Options' choice of three (review 2026-12-11 §1.5). */
@@ -383,8 +399,6 @@ export interface HttpServerOptions {
   setUiSelectedBodyKey?: (bodyKey: string | null, auto?: boolean) => boolean | void;
   /** Switch the main window's body tab to this body (a notice's or bookmark's Show; 1.2.19). */
   focusUiBody?: (bodyKey: string) => void;
-  /** POST /api/ui/body-order — JSON { keys: string[] }: the body tabs as the app orders them; true when it changed. */
-  setUiBodyOrder?: (keys: unknown) => boolean;
   /** POST /api/settings/journal-directory — JSON { journalDir: string }. `commander`: the server starts again for them. */
   setJournalDirectory?: (dir: string) => Promise<{ ok: boolean; error?: string; commander?: { fid: string; name: string } }>;
   /** POST /api/settings/journal-history — JSON { preset: JournalHistoryPreset } */

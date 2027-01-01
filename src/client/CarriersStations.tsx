@@ -16,7 +16,8 @@ import {
   type CarriersStationsTab,
 } from "./carriersStationsTab";
 
-type Point = { x: number; y: number; z: number };
+/** `name`: the system typed in (LookAround.tsx); a point picked on the galaxy map has none. */
+type Point = { x: number; y: number; z: number; name?: string };
 
 export {
   CARRIERS_STATIONS_TITLE,
@@ -81,7 +82,7 @@ export function CarriersStationsBody({
           onPick
             ? (r) => {
                 if (r.x != null && r.y != null && r.z != null)
-                  onPick({ at: { x: r.x, y: r.y, z: r.z }, kind: "station", stationSys: r.sys });
+                  onPick({ at: { x: r.x, y: r.y, z: r.z }, kind: "station", stationSys: r.sys != null && r.sys >= 0 ? r.sys : undefined });
               }
             : undefined
         }

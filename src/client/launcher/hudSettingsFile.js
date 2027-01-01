@@ -8,10 +8,10 @@
   of the game's), the gas giant scanner and the system map fix (what the DLL does besides the HUD).
 */
 import { sanitizeHudPrefs } from "../../shared/hudPrefsSanitize";
-import { activeSections, hudMergeOn, hudPaths, isHudPath, sectionsLine, showHudSet } from "./hudOverlays.js";
+import { activeSections, hudMergeOn, hudPaths, inHudQueue, isHudPath, mergedOpen, sectionsLine, showHudSet } from "./hudOverlays.js";
 import { MOST_SCHEMES, hudPrefsNow, loadHudSettingsIntoModal, readSchemes, setHudPrefs, writeSchemes } from "./hudSettings.js";
 import { cleanLook, readLook, setLook } from "./hudCockpitLook.js";
-import { load as loadCockpitTab } from "./hudCockpitTab.js";
+import { flush as flushCockpitTab, load as loadCockpitTab } from "./hudCockpitTab.js";
 import { saveJsonFile } from "./saveFile.js";
 
 const KIND = "edexo-hud-settings";
@@ -37,14 +37,17 @@ function pick(from, keys) {
 /** hudWindows.cjs setHudLayout checks each. */
 const layoutOf = (/** @type {unknown} */ v) => pick(v, ["corner", "order", "freeOn", "free", "freeEach", "hideUnfocused"]);
 /** hudCockpit.cjs cleanCockpitSettings checks each. */
-const d3dHudOf = (/** @type {unknown} */ v) => pick(v, ["enabled", "place", "colour", "slotMode", "hideFocus", "ownOrder", "slots"]);
+const d3dHudOf = (/** @type {unknown} */ v) => pick(v, ["enabled", "place", "colour", "slotMode", "hideFocus", "gameLight", "ownOrder", "slots"]);
 const markerBox = () => /** @type {HTMLInputElement | null} */ (el("hudAim"));
 const rangeBox = () => /** @type {HTMLInputElement | null} */ (el("radarRadiusM"));
 
-/** Both HUDs' settings as they are now. @returns {Promise<HudSettings>} */
-export async function settingsNow() {
+/** Both HUDs' settings as they are now: not in the middle of a change to the windows. @returns {Promise<HudSettings>} */
+export const settingsNow = () => inHudQueue(readNow);
+/** @returns {Promise<HudSettings>} */
+async function readNow() {
   const ee = window.edexoElectron;
   const { sections: _open, ...prefs } = hudPrefsNow();
+  const open = await hudPaths();
   /** @type {HudSettings} */
   const out = {
     electron: {
@@ -53,11 +56,12 @@ export async function settingsNow() {
       schemes: readSchemes(),
       screenMarker: markerBox()?.checked === true,
       radarRangeM: Number(rangeBox()?.value) || undefined, // the server's; empty until it has answered
-      merged: hudMergeOn(),
-      open: await hudPaths(),
+      merged: hudMergeOn() || mergedOpen(open), // what is open goes before what was chosen: as "separate" it would be closed
+      open,
       layout: layoutOf(await ee?.getHudLayout?.()),
     },
   };
+  await flushCockpitTab();
   const cockpit = await ee?.getCockpitHud?.();
   if (cockpit && !cockpit.unavailable) out.d3d11 = { look: readLook(), hud: d3dHudOf(cockpit) };
   return out;
@@ -92,7 +96,8 @@ export function readFileText(text) {
         layout: layoutOf(e.layout),
       };
     const d = raw.d3d11;
-    if (isObject(d)) out.d3d11 = { look: cleanLook(d.look), hud: d3dHudOf(d.hud) };
+    // A file from before the game's brightness could be taken has its own.
+    if (isObject(d)) out.d3d11 = { look: cleanLook(d.look), hud: { gameLight: false, ...d3dHudOf(d.hud) } };
   }
   if (!out.electron && !out.d3d11) throw new Error("This is not an EDEXO HUD settings file.");
   return out;
@@ -100,10 +105,10 @@ export function readFileText(text) {
 
 /**
  * @param {ElectronPart} p
- * @param {boolean} back  an Undo: the saved colours exactly as they were, none added
+ * @param {How} how
  * @returns {Promise<number>} colour schemes of the file there was no room for
  */
-async function useElectron(p, back) {
+async function useElectron(p, { back = false, quiet = false }) {
   const ee = window.edexoElectron;
   const names = new Set(p.schemes.map((s) => s.name.toLowerCase()));
   const schemes = back ? p.schemes : [...readSchemes().filter((s) => !names.has(s.name.toLowerCase())), ...p.schemes];
@@ -121,21 +126,26 @@ async function useElectron(p, back) {
   }
   if (Object.keys(p.layout).length) await ee?.setHudLayout?.(p.layout);
   await loadHudSettingsIntoModal(); // reads the card order too, which a merged panel opens with
-  await showHudSet(p.merged, p.open);
+  await showHudSet(p.merged, p.open, quiet);
   return Math.max(0, schemes.length - MOST_SCHEMES);
 }
 
 /** @param {D3dPart} p */
 async function useD3d(p) {
   setLook(p.look);
-  const r = await window.edexoElectron?.setCockpitHud?.(p.hud);
+  // With the Look as setLook has made it, which itself is sent a moment later: a page is not drawn in two steps.
+  const r = await window.edexoElectron?.setCockpitHud?.({ ...p.hud, look: readLook() });
   if (!r || !r.ok) throw new Error((r && r.error) || "The cockpit HUD is set from the EDEXO app.");
   await loadCockpitTab();
 }
 
-/** @param {HudSettings} s @param {boolean} [back] @returns {Promise<number>} as useElectron */
-export async function useSettings(s, back = false) {
-  const leftOut = s.electron ? await useElectron(s.electron, back) : 0;
+/**
+ * @typedef {{ back?: boolean, quiet?: boolean }} How  back: an Undo, the saved colours exactly as they were, none added;
+ *   quiet: a profile that came with the ship (hudProfiles.js), hidden HUDs stay hidden
+ */
+/** @param {HudSettings} s @param {How} [how] @returns {Promise<number>} as useElectron */
+export async function useSettings(s, how = {}) {
+  const leftOut = s.electron ? await useElectron(s.electron, how) : 0;
   if (s.d3d11) await useD3d(s.d3d11);
   return leftOut;
 }
@@ -173,6 +183,13 @@ export function start() {
     }
     use.disabled = !boxE.checked && !boxD.checked;
   };
+
+  // Another profile in use: what an import replaced was the last one's.
+  window.addEventListener("edexo:hud-profile", () => {
+    if (!before) return;
+    before = null;
+    say("");
+  });
 
   save.addEventListener("click", () =>
     run(async () => {
@@ -223,7 +240,7 @@ export function start() {
   undo.addEventListener("click", () =>
     run(async () => {
       if (!before) return;
-      await useSettings(before, true);
+      await useSettings(before, { back: true });
       before = null;
       say("Back to the settings before the import.");
     }),

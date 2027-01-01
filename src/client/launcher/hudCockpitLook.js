@@ -5,8 +5,11 @@
   Electron (setCockpitHud { look }), which hands it to each slot's page (hudCockpit.cjs, theme.ts serverPref). The first
   time, it starts from the window HUD's look; "Same as the HUD over the game" copies it again.
 */
-import { PRESETS } from "../hud/presets";
+import { PRESETS, schemeColours } from "../hud/presets";
+import { GAME_THEME, GAME_THEME_LABEL } from "../../shared/appThemes";
 import { sanitizeHudPrefs } from "../../shared/hudPrefsSanitize";
+import { askGameColour } from "../gameColour";
+import { apiUrl } from "./network.js";
 import { hudPrefsNow } from "./hudSettings.js";
 
 const LS_LOOK = "edexoCockpitLook";
@@ -22,7 +25,7 @@ const el = (/** @type {string} */ id) => document.getElementById(id);
 
 /**
  * @typedef {{ theme: { preset?: string, accent?: string, text?: string }, opacity: number,
- *   compact: boolean, hudType: string, credit: string, detail: number }} Look
+ *   compact: boolean, caps: boolean, hudType: string, credit: string, detail: number }} Look
  */
 
 /** The window HUD's look, in the same shape. @returns {Look} */
@@ -33,6 +36,7 @@ function fromElectron() {
     theme,
     opacity: typeof p.opacity === "number" ? p.opacity : 0.45,
     compact: p.compact === true,
+    caps: p.caps !== false,
     hudType: typeof p.hudType === "string" ? p.hudType : "original",
     credit: typeof p.credit === "string" ? p.credit : "off",
     detail: DETAIL_DEFAULT, // the cockpit's own (hudCockpit.cjs DETAIL_DEFAULT)
@@ -43,7 +47,7 @@ function fromElectron() {
 export function readLook() {
   try {
     const v = JSON.parse(localStorage.getItem(LS_LOOK) || "null");
-    if (v && typeof v === "object") return { ...fromElectron(), ...v };
+    if (v && typeof v === "object") return { ...fromElectron(), caps: true, ...v }; // caps: on in a Look kept before there was one
   } catch (e) {
     caught("read " + LS_LOOK, e);
   }
@@ -83,9 +87,10 @@ function render(look) {
   const detail = /** @type {HTMLSelectElement | null} */ (el("ckLookDetail"));
   const shade = /** @type {HTMLInputElement | null} */ (el("ckLookShade"));
   const compact = /** @type {HTMLInputElement | null} */ (el("ckLookCompact"));
+  const caps = /** @type {HTMLInputElement | null} */ (el("ckLookCaps"));
   const credit = /** @type {HTMLSelectElement | null} */ (el("ckLookCredit"));
-  const name = look.theme.preset && (look.theme.preset === "custom" || PRESETS[look.theme.preset]) ? look.theme.preset : "orange";
-  const scheme = name === "custom" ? null : PRESETS[name];
+  const scheme = schemeColours(look.theme.preset);
+  const name = look.theme.preset && (look.theme.preset === "custom" || scheme) ? look.theme.preset : "orange";
   if (type) type.value = look.hudType;
   if (preset) preset.value = name;
   if (accent) accent.value = (name === "custom" ? look.theme.accent : scheme && scheme.accent) || "#ff8a1f";
@@ -93,6 +98,7 @@ function render(look) {
   if (detail) detail.value = String(look.detail ?? DETAIL_DEFAULT);
   if (shade) shade.value = String(Math.round(look.opacity * 100));
   if (compact) compact.checked = look.compact;
+  if (caps) caps.checked = look.caps;
   if (credit) credit.value = look.credit;
   const ho = el("ckLookShadeOut");
   if (ho) ho.textContent = pct(look.opacity);
@@ -102,9 +108,9 @@ function render(look) {
 
 /** What is valid in a settings file's Look (hudSettingsFile.js). @param {any} v @returns {Partial<Look>} */
 export function cleanLook(v) {
-  const { theme, opacity, compact, hudType, credit } = sanitizeHudPrefs(v) ?? {};
+  const { theme, opacity, compact, caps, hudType, credit } = sanitizeHudPrefs(v) ?? {};
   const detail = v && DETAILS.includes(v.detail) ? v.detail : undefined;
-  const all = { theme, opacity, compact, hudType, credit, detail };
+  const all = { theme, opacity, compact, caps, hudType, credit, detail };
   return Object.fromEntries(Object.entries(all).filter(([, x]) => x !== undefined));
 }
 
@@ -122,14 +128,17 @@ export function start() {
     o.textContent = name.charAt(0).toUpperCase() + name.slice(1);
     preset.appendChild(o);
   }
-  const custom = document.createElement("option");
-  custom.value = "custom";
-  custom.textContent = "Custom accent";
-  preset.appendChild(custom);
+  for (const [value, label] of [[GAME_THEME, GAME_THEME_LABEL], ["custom", "Custom accent"]]) {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = label;
+    preset.appendChild(o);
+  }
 
   let look = readLook();
   render(look);
   send(look); // Electron keeps no copy of its own: it gets the Look at every start
+  void askGameColour(apiUrl("/api/game-colour")).then(() => render(look));
 
   update = (change) => {
     look = change(look);
@@ -157,6 +166,7 @@ export function start() {
   on("ckLookDetail", "change", (c) => update((l) => ({ ...l, detail: Number(c.value) })));
   on("ckLookShade", "input", (c) => update((l) => ({ ...l, opacity: Number(c.value) / 100 })));
   on("ckLookCompact", "change", (c) => update((l) => ({ ...l, compact: !!c.checked })));
+  on("ckLookCaps", "change", (c) => update((l) => ({ ...l, caps: !!c.checked })));
   on("ckLookCredit", "change", (c) => update((l) => ({ ...l, credit: c.value })));
   // the window HUD's look; the Detail is the cockpit's own and stays
   on("ckLookCopy", "click", () => update((l) => ({ ...fromElectron(), detail: l.detail })));

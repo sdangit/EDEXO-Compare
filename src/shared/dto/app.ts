@@ -4,6 +4,7 @@ import type { PollRatesDTO } from "../pollRates.js";
 import type { RadarRadiusDTO } from "../radarRadius.js";
 import type { ExoDataAlertDTO } from "./body.js";
 import type { JumpTargetSource } from "./scan.js";
+import type { HudVesselsDTO } from "../hudVessels.js";
 
 /** GET /api/app/update — the running version and the newest release on GitHub. */
 export interface UpdateInfoDTO {
@@ -157,6 +158,8 @@ export interface AppStatusDTO {
   journalBoot: JournalBootProgressDTO | null;
   /** The launcher hides the feeder's Spansh dump import unless this is on (1.2.20). */
   feederEnabled?: boolean;
+  /** As AppSnapshot.hudVessels. */
+  hudVessels?: HudVesselsDTO | null;
   /**
    * The launcher's live strip, cheap store reads only (no snapshot rebuild): where the commander
    * is and what is unsold. All optional so older status payloads still parse.
@@ -262,6 +265,8 @@ export interface HudPrefsDTO {
   audio?: boolean;
   /** Compact overlays: no explanatory lines, only the readings (guild tester, 2026-09-30). */
   compact?: boolean;
+  /** Every letter a capital, as on the game's own panels (default off). */
+  caps?: boolean;
   /** Only when relevant: HUD sections with nothing to show step aside (guild tester, 2026-09-30). */
   relevant?: boolean;
   /** HUD type (owner, 2026-10-04): Original (default), Title Background, Elite Style. */

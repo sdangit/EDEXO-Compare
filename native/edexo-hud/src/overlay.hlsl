@@ -18,18 +18,59 @@ Texture2D picture : register(t0);
 Texture2D<float4> hud : register(t1);  // the game's own HUD so far, on nothing (hudlayer.h); only with edge.w
 SamplerState linearClamp : register(s0);
 // x: brightness (colour times), y: opacity, z: 1 when the picture's colour is already multiplied by its alpha,
-// w: 1 when the target holds linear light (the game's 3D scene: a float or sRGB target), so the picture's screen
-// colours are turned linear first (else mid-tones come out too bright and too saturated, owner 2026-12-14).
+// w: 1 when the target holds linear light (the game's 3D scene: a float or sRGB target). The picture is read as light
+// (its view is sRGB, light.h), so for any other target it is turned back into screen colours.
 // edge: x 1 = the green dotted outline of the HUD slot being edited (owner 2026-12-15: "maybe marked with a green
 // dotted line so you know which one you are going to edit"), y = the picture's cut (its v at the bottom edge),
 // z = the shadow behind the picture, 0 (none) .. 1 (owner 2026-12-18: "Bright backgrounds make the d3d11 HUD a bit
 // unreadable ... a semi-transparent shadow behind the panel ... it's how the game does it"): black under the whole
 // quad at that alpha, soft over its last kShadowPx pixels, the picture drawn over it. w = 1: behind the game's HUD.
-cbuffer Look : register(b0) { float4 look; float4 edge; };
+// light.x: 1 = as bright as the game's own HUD, whatever look.x says.
+// The radar's sweep (overlay.cpp Sweep), none with sweepW.w 0: the xyz are the rows from the picture (x, y in its widths,
+// 1) to the radar's own x, y and w; sweepX.w and sweepY.w the cosine and sine of its turn; sweepW.w how solid it is at the
+// rim; sweepColour its screen colour, w the picture's height by its width.
+cbuffer Look : register(b0) { float4 look; float4 edge; float4 light; float4 sweepX; float4 sweepY; float4 sweepW; float4 sweepColour; };
+
+// What the game's draw of this panel left bound: the constants all its shaders share, and the panel's own.
+cbuffer Shared : register(b1) { float4 shared_[91]; };
+cbuffer Panel : register(b2) { float4 panel[9]; };
 
 static const float kOutlinePx = 4.0;  // thickness, in screen pixels
 static const float kDashPx = 8.0;     // dashes and gaps
 static const float kShadowPx = 10.0;  // the shadow's soft edge, in screen pixels
+
+float3 ScreenOf(float3 light) { return light <= 0.0031308 ? light * 12.92 : 1.055 * pow(abs(light), 1 / 2.4) - 0.055; }
+
+float3 LightOf(float3 s) { return s <= 0.04045 ? s / 12.92 : pow(abs(s + 0.055) / 1.055, 2.4); }
+
+// The picture's colour (light, multiplied by its alpha) with the sweep over it, as the page draws it (hud.css
+// .minimap-sweep): the quarter right of the top, clear on its upright edge, turned clockwise. Mixed as screen colours,
+// as a browser does: as light it would be far brighter.
+float4 WithSweep(float4 c, float2 uv) {
+  const float3 at = float3(uv.x, uv.y * sweepColour.w, 1);
+  const float2 p = float2(dot(sweepX.xyz, at), dot(sweepY.xyz, at)) / dot(sweepW.xyz, at);
+  const float2 q = float2(p.x * sweepX.w + p.y * sweepY.w, p.y * sweepX.w - p.x * sweepY.w);
+  const float px = max(max(length(ddx(p)), length(ddy(p))), 1e-6);  // a screen pixel here: its edges are soft over one
+  const float a = sweepW.w * saturate(q.x) * saturate(0.5 - q.y / px) * saturate(0.5 + (1 - length(q)) / px);
+  if (a <= 0) return c;
+  const float3 under = c.a > 0 ? ScreenOf(saturate(c.rgb / c.a)) : 0;
+  const float all = a + c.a * (1 - a);
+  return float4(LightOf((sweepColour.rgb * a + under * c.a * (1 - a)) / all) * all, all);
+}
+
+// How bright the panel's own shader draws white, in the light of the scene: the panel's gain and tint, the brightness set
+// in the game (row 84), and what it makes up for its exposure with (61, 90), which it applies to the finished frame, this
+// picture with it. The shared constants are known by the rows around the HUD's colour matrix, as in guicolour.cpp; without
+// them, and in a target of screen colours, look.x.
+float Brightness() {
+  const float4 a = shared_[82], b = shared_[88], c = shared_[89];
+  if (light.x > 0.5 && look.w > 0.5 && all(a == float4(0, 0, 0, -1)) && all(b == float4(0, 0, 0, 1)) && !any(c)) {
+    const float3 tint = panel[8].rgb;
+    const float game = panel[0].x * max(tint.r, max(tint.g, tint.b)) * shared_[84].z * shared_[61].y * shared_[90].y;
+    if (game > 0 && game < 10000) return game;
+  }
+  return look.x;
+}
 
 float4 PsMain(VsOut i) : SV_Target {
   // how far this pixel is from the quad's nearest edge, in screen pixels (the picture's own size does not matter)
@@ -44,11 +85,12 @@ float4 PsMain(VsOut i) : SV_Target {
     }
   }
   float4 c = picture.Sample(linearClamp, i.uv);
-  if (look.w > 0.5) {
-    if (look.z > 0.5) c.rgb = c.a > 0.0 ? pow(saturate(c.rgb / c.a), 2.2) * c.a : 0.0;
-    else c.rgb = pow(saturate(c.rgb), 2.2);
+  if (sweepW.w > 0) c = WithSweep(c, i.uv);
+  if (look.w < 0.5) {
+    if (look.z > 0.5) c.rgb = c.a > 0.0 ? ScreenOf(saturate(c.rgb / c.a)) * c.a : 0.0;
+    else c.rgb = ScreenOf(saturate(c.rgb));
   }
-  c.rgb *= look.x;
+  c.rgb *= Brightness();
   // Premultiplied from here (the picture over the shadow: black adds no colour, only cover).
   float4 p = look.z > 0.5 ? c : float4(c.rgb * c.a, c.a);
   const float sh = edge.z * saturate(d / kShadowPx);

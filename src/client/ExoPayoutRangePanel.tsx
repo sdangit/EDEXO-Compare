@@ -1,59 +1,9 @@
 import type { ExoPayoutRangeDTO } from "@shared/types";
-import { footfallCertainty, footfallValueNote, type FootfallCertainty } from "@shared/footfallValue";
+import { footfallValueNote } from "@shared/footfallValue";
+import { payoutHeadline } from "@shared/payoutHeadline";
 import { KvRow } from "./bodyDetailKv";
 import { fmtCrRangeExact, fmtCrRangeShort } from "@shared/format";
-
-function footfallMeta(pr: ExoPayoutRangeDTO): {
-  text: string;
-  tone: "yours" | "open" | "other";
-  hint: string;
-} {
-  if (pr.commanderFirstFootfall) {
-    return {
-      // ⬢ first footfall (a body), ◆ first discovery (the system): one glyph each (plan V4, 2026-10-04).
-      text: "⬢ FIRST FOOTFALL — YOURS",
-      tone: "yours",
-      hint: "Your commander is flagged for first-footfall organic bonus here (disembark / journal).",
-    };
-  }
-  if (pr.noFootfallSystemKind) {
-    const k = pr.noFootfallSystemKind;
-    const text: Record<typeof k, string> = {
-      bubble: "FOOTFALL — BUBBLE",
-      colony: "FOOTFALL — COLONY",
-      colonising: "FOOTFALL — COLONISING",
-      facility: "FOOTFALL — FACILITY",
-    };
-    const hint: Record<typeof k, string> = {
-      bubble:
-        "A system Frontier populated: its planets were walked long ago, so no first-footfall bonus is paid here.",
-      colony: "A player colony: no first-footfall bonus is paid in populated systems.",
-      colonising:
-        "Being colonised: builders have been on the ground, so no first-footfall bonus is expected here.",
-      facility:
-        "No residents, but something runs here (security or a controlling faction, e.g. a detention centre): no first-footfall bonus expected.",
-    };
-    return { text: text[k], tone: "other", hint: hint[k] };
-  }
-  if (pr.journalWasFootfalled === true) {
-    return {
-      text: "FOOTFALL — OTHER CMDR",
-      tone: "other",
-      hint: "Journal reports footfall; organics still pay ×1 until your run qualifies for the organic bonus where applicable.",
-    };
-  }
-  return {
-    text: "FOOTFALL — OPEN",
-    tone: "open",
-    hint:
-      pr.journalWasFootfalled === false
-        ? // A `false` is a claim about a moment, and it only ever gets staler. Saying when it was
-          // observed is the difference between a useful pill and one that sends a commander 400 ly
-          // to find boot prints.
-          `Not footfalled as of the last detailed scan${pr.footfallSeenLabel ? ` (${pr.footfallSeenLabel})` : ""} — the bonus was intact then.`
-        : "WasFootfalled not seen in merged journal yet; updates after DSS / surface lines.",
-  };
-}
+import { footfallStatus } from "./footfallStatus";
 
 /**
  * The target ladder of INCLUDE-BODY-IDS §2.7, as one line.
@@ -84,46 +34,6 @@ function rungLabel(pr: ExoPayoutRangeDTO): { text: string; hint: string } | null
     default:
       return null;
   }
-}
-
-/**
- * One price, the right one (WEBUI-REDESIGN 1.1).
- *
- * The panel used to draw the ×1 band and the ×5 band side by side on every body. The journal
- * usually knows which applies (`footfallCertainty`): when it does, only that figure is the price;
- * when it does not, the list price is the price and the ×5 is one small line underneath, worded as
- * the conditional it is. Nothing is lost — the detail modal keeps the full per-species table.
- */
-export function payoutHeadline(pr: ExoPayoutRangeDTO): {
-  certainty: FootfallCertainty;
-  mult: 1 | 5;
-  min: number;
-  max: number;
-  /** Tracked-uppercase tag beside the price. */
-  tag: string;
-  /** The conditional line under the price when the answer is unknown; null otherwise. */
-  alt: { label: string; min: number; max: number } | null;
-} {
-  const certainty = footfallCertainty({
-    journalWasFootfalled: pr.journalWasFootfalled,
-    commanderFirstFootfall: pr.commanderFirstFootfall,
-  });
-  const minList = pr.minTotalSpecies.reduce((s, r) => s + r.listCredits, 0);
-  const maxList = pr.maxTotalSpecies.reduce((s, r) => s + r.listCredits, 0);
-  if (certainty === "unwalked") {
-    return { certainty, mult: 5, min: minList * 5, max: maxList * 5, tag: "×5 first footfall", alt: null };
-  }
-  if (certainty === "walked") {
-    return { certainty, mult: 1, min: minList, max: maxList, tag: "×1 footfalled", alt: null };
-  }
-  return {
-    certainty,
-    mult: 1,
-    min: minList,
-    max: maxList,
-    tag: "×1 list · footfall unknown",
-    alt: { label: "if first footfall ×5", min: minList * 5, max: maxList * 5 },
-  };
 }
 
 const FURTHER_KINDS_HINT =
@@ -169,7 +79,7 @@ export function ExoPayoutRangePanel({
   const bandHint =
     "Band: k cheapest vs k priciest list prices, k = min(signals, candidates). Click for the table.";
 
-  const ff = footfallMeta(pr);
+  const ff = footfallStatus(pr);
 
   const wrapClass =
     variant === "main" ? "exo-payout-range-main" : "body-detail-callout body-detail-callout--exo-range";
@@ -241,7 +151,7 @@ export function ExoPayoutRangePanel({
             </div>
             <div className={`fact fact--tone-${ff.tone}`} title={`${ff.hint} Payout rule: ${multLabel}`}>
               <span className="fact-k">Footfall</span>
-              <span className="fact-v">{ff.text.replace("FOOTFALL — ", "")}</span>
+              <span className="fact-v">{ff.word}</span>
             </div>
           </div>
         </div>

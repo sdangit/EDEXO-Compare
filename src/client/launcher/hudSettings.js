@@ -6,7 +6,9 @@
 */
 import { btnOverlayMenu, launcherActionMsg } from "./status.js";
 import { apiUrl } from "./network.js";
-import { PRESETS } from "../hud/presets";
+import { PRESETS, schemeColours } from "../hud/presets";
+import { GAME_THEME, GAME_THEME_LABEL } from "../../shared/appThemes";
+import { askGameColour } from "../gameColour";
 import { HUD_MERGED, HUD_PATH_BY_SECTION, HUD_SECTION_BY_PATH, HUD_SECTION_ORDER, activeSections, hudMergeOn, hudPaths, hudPhoneSections, inHudQueue, pickOverlay, refreshPhoneSections, showSections } from "./hudOverlays.js";
 import { drawCardList } from "./cardList.js";
 
@@ -54,6 +56,7 @@ var HUD_BOXES = [
   { id: "hudCandActiveTop", ls: "edexoHudCandActiveTop", key: "candActiveTop", def: true },
   { id: "hudAudio", ls: "edexoHudAudio", key: "audio", def: false },
   { id: "hudCompact", ls: "edexoHudCompact", key: "compact", def: false },
+  { id: "hudCaps", ls: "edexoHudCaps", key: "caps", def: true },
   { id: "hudRelevant", ls: "edexoHudRelevant", key: "relevant", def: false },
   { id: "hudNextBoxel", ls: "edexoHudNextBoxel", key: "nextBoxel", def: false },
   { id: "hudNextDice", ls: "edexoHudNextDice", key: "nextDice", def: false },
@@ -177,7 +180,7 @@ function writeTheme(t) {
   } catch (e) { caught("save " + LS_HUD_THEME, e); }
   renderSwatches();
   syncHudPrefs();
-  // The game's HUD colour follows when it is set to (gameHudColour.js, "Same as this HUD").
+  // The game's HUD colour follows when it is set to (gameHudColour.js, "Same as EDEXO's HUD").
   try { window.dispatchEvent(new CustomEvent("edexo:hud-theme", { detail: t })); } catch (e) { caught("hud-theme event", e); }
 }
 const hudSwatches = /** @type {HTMLElement} */ (document.getElementById("hudSwatches"));
@@ -207,12 +210,13 @@ function renderSwatches() {
   var t = readTheme();
   var cur = t.preset || "orange";
   hudSwatches.innerHTML = "";
-  Object.keys(HUD_PRESETS).forEach(function (name) {
+  Object.keys(HUD_PRESETS).concat(GAME_THEME).forEach(function (name) {
+    var game = name === GAME_THEME;
     var b = document.createElement("button");
     b.type = "button";
     b.className = "hud-swatch";
-    b.title = name;
-    b.style.background = HUD_PRESETS[name];
+    b.title = game ? "The colour of the game's own HUD, EDHM's themes included. Changes with it." : name;
+    b.style.background = (schemeColours(name) || PRESETS.orange).accent;
     b.setAttribute("role", "radio");
     b.setAttribute("aria-pressed", cur === name ? "true" : "false");
     b.addEventListener("click", function () {
@@ -221,7 +225,19 @@ function renderSwatches() {
       var now = readTheme();
       writeTheme({ preset: name, accent: now.accent, text: now.text });
     });
-    hudSwatches.appendChild(b);
+    if (!game) {
+      hudSwatches.appendChild(b);
+      return;
+    }
+    // Its colour is no name: the words stand beside it.
+    b.setAttribute("aria-label", GAME_THEME_LABEL);
+    var wrap = document.createElement("span");
+    wrap.className = "hud-scheme";
+    var label = document.createElement("span");
+    label.textContent = GAME_THEME_LABEL;
+    wrap.appendChild(b);
+    wrap.appendChild(label);
+    hudSwatches.appendChild(wrap);
   });
   readSchemes().forEach(function (sc) {
     var wrap = document.createElement("span");
@@ -254,7 +270,8 @@ function renderSwatches() {
     hudSwatches.appendChild(wrap);
   });
   if (hudThemeAccent && t.accent) hudThemeAccent.value = t.accent;
-  if (hudThemeText) hudThemeText.value = t.text || (PRESETS[cur] && PRESETS[cur].text) || hudThemeText.value;
+  var scheme = schemeColours(cur);
+  if (hudThemeText) hudThemeText.value = t.text || (scheme && scheme.text) || hudThemeText.value;
   var reset = /** @type {HTMLButtonElement | null} */ (document.getElementById("hudThemeTextReset"));
   if (reset) {
     reset.disabled = !t.text;
@@ -451,6 +468,7 @@ function setHudVisibility(hidden) {
 const hudHideUnfocused = /** @type {HTMLInputElement} */ (document.getElementById("hudHideUnfocused"));
 export async function loadHudSettingsIntoModal() {
   renderSwatches();
+  void askGameColour(apiUrl("/api/game-colour")).then(renderSwatches);
   if (hudColourSel) hudColourSel.value = (function () { try { return localStorage.getItem(LS_HUD_COLOUR) === "xml" ? "xml" : "default"; } catch (e) { return "default"; } })();
   if (hudCandOrder) hudCandOrder.value = (function () { try { return localStorage.getItem(LS_HUD_CAND) || "likelihood"; } catch (e) { return "likelihood"; } })();
   if (hudCandScanned) hudCandScanned.value = (function () { try { var v = localStorage.getItem(LS_HUD_CAND_SCANNED); return v === "top" || v === "hidden" ? v : "place"; } catch (e) { return "place"; } })();

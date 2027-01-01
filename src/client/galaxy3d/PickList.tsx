@@ -83,6 +83,8 @@ export function PickList({
 
   const close = (refocus: boolean) => {
     setOpen(false);
+    // The next opening starts with an empty search, the caller's rows too.
+    onQuery?.("");
     if (refocus) valueRef.current?.focus({ preventScroll: true });
   };
   const pick = (o: PickOption | undefined) => {
@@ -93,7 +95,7 @@ export function PickList({
   const onSearchKey = (ev: KeyboardEvent<HTMLInputElement>) => {
     if (ev.key === "ArrowDown") {
       ev.preventDefault();
-      setActive((a) => Math.min(shown.length - 1, a + 1));
+      setActive((a) => Math.max(0, Math.min(shown.length - 1, a + 1)));
     } else if (ev.key === "ArrowUp") {
       ev.preventDefault();
       setActive((a) => Math.max(0, a - 1));

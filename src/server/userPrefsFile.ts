@@ -7,7 +7,7 @@ import type { GameStateStore } from "./gameState.js";
 import type { PhotoStampPrefs } from "../shared/types.js";
 import { parseJournalHistoryPreset } from "../shared/journalHistoryPreset.js";
 import { parseStarPredictionMode } from "../shared/starPredictions.js";
-import { readEdsmCredentials } from "./edsmCredentials.js";
+import { adoptEdsmSwitches } from "./edsmCredentials.js";
 import { writeFileAtomic } from "./atomicWrite.js";
 
 export function persistUserPreferences(store: GameStateStore, file: string): void {
@@ -17,6 +17,8 @@ export function persistUserPreferences(store: GameStateStore, file: string): voi
       `${JSON.stringify(
         {
           exoFilter: store.exoFilter,
+          bodySort: store.bodySort,
+          bodyRoute: store.bodyRoute,
           includeExplorationScanDataInDataValue: store.includeExplorationScanDataInDataValue,
           pranavAntalBonus: store.pranavAntalBonus,
           sellAtFleetCarrier: store.sellAtFleetCarrier,
@@ -27,9 +29,6 @@ export function persistUserPreferences(store: GameStateStore, file: string): voi
           exoMapTierPlusMinCr: store.exoMapTierPlusMinCr,
           exoMapTierPlusPlusMinCr: store.exoMapTierPlusPlusMinCr,
           journalHistoryPreset: store.journalHistoryPreset,
-          // The toggle only. The EDSM key lives in its own file (edsmCredentials.ts) precisely so
-          // it never lands in a settings JSON that gets pasted into bug reports.
-          edsmAutoFetchEnabled: store.edsmAutoFetchEnabled,
           canonnUploadEnabled: store.canonnUploadEnabled,
           eddnUploadEnabled: store.eddnUploadEnabled,
           edexoApiUploadEnabled: store.edexoApiUploadEnabled,
@@ -37,8 +36,6 @@ export function persistUserPreferences(store: GameStateStore, file: string): voi
           lookupMode: store.lookupMode,
           edsmLookupsEnabled: store.edsmLookupsEnabled,
           contributePromptAnsweredIn: store.contributePromptAnsweredIn,
-          edsmUploadEnabled: store.edsmUploadEnabled,
-          edsmLiveUploadEnabled: store.edsmLiveUploadEnabled,
           statusPollMs: store.statusPollMs,
           journalPollMs: store.journalPollMs,
           minimapRadiusM: store.minimapRadiusM,
@@ -60,6 +57,9 @@ export function persistUserPreferences(store: GameStateStore, file: string): voi
 export type PersistedUserPrefs = {
   /** The exobiology filter. The Bacterium switch before it (`includeBacteriumInSearch`) is not read: everyone starts with everything shown (owner, 2026-12-23). */
   exoFilter?: unknown;
+  /** The order under "BODY" and what its "Scan route" is planned with (shared/bodySort.ts). */
+  bodySort?: unknown;
+  bodyRoute?: unknown;
   includeExplorationScanDataInDataValue?: boolean;
   pranavAntalBonus?: boolean;
   sellAtFleetCarrier?: boolean;
@@ -105,6 +105,7 @@ export function applyPersistedUserPrefs(store: GameStateStore, j: PersistedUserP
   }
   if (typeof j.minimapRadiusM === "number") store.setMinimapRadiusM(j.minimapRadiusM);
   if (j.exoFilter && typeof j.exoFilter === "object") store.setExoFilter(j.exoFilter);
+  store.setBodySort({ mode: j.bodySort, route: j.bodyRoute });
   if (typeof j.includeExplorationScanDataInDataValue === "boolean") {
     store.setIncludeExplorationScanDataInDataValue(j.includeExplorationScanDataInDataValue);
   }
@@ -122,13 +123,16 @@ export function applyPersistedUserPrefs(store: GameStateStore, j: PersistedUserP
   if (typeof j.journalHistoryPreset === "string") {
     store.setJournalHistoryPreset(parseJournalHistoryPreset(j.journalHistoryPreset));
   }
-  // Restored only alongside a stored key: a settings file carried to a machine without one must
-  // not switch outbound traffic back on by itself.
-  if (j.edsmAutoFetchEnabled === true && readEdsmCredentials()) {
-    store.setEdsmAutoFetchEnabled(true);
+  // EDSM's switches from before they stood beside each commander's key (edsmCredentials.ts).
+  if ([j.edsmAutoFetchEnabled, j.edsmUploadEnabled, j.edsmLiveUploadEnabled].some((v) => typeof v === "boolean")) {
+    adoptEdsmSwitches({
+      autoFetch: j.edsmAutoFetchEnabled === true,
+      upload: j.edsmUploadEnabled === true,
+      live: j.edsmLiveUploadEnabled === true,
+    });
   }
-  // Restored as written. There is no second factor to check the way the EDSM key is checked —
-  // the switch is the whole consent — so a settings file that says on means the commander said on.
+  // Restored as written: these need no key, so the switch is the whole consent, and a settings file that says on means
+  // the commander said on.
   if (j.canonnUploadEnabled === true) store.setCanonnUploadEnabled(true);
   if (j.eddnUploadEnabled === true) store.setEddnUploadEnabled(true);
   if (j.edexoApiUploadEnabled === true) store.setEdexoApiUploadEnabled(true);
@@ -141,10 +145,6 @@ export function applyPersistedUserPrefs(store: GameStateStore, j: PersistedUserP
   if (typeof j.contributePromptAnsweredIn === "string") store.setContributePromptAnsweredIn(j.contributePromptAnsweredIn);
   // The flag from before it was asked once per update: answered in an earlier version, so a new one asks again.
   else if (j.contributePromptAnswered === true) store.setContributePromptAnsweredIn("before 1.4.6");
-  // As the look-up on jump above: only beside a stored key.
-  if (j.edsmUploadEnabled === true && readEdsmCredentials()) store.setEdsmUploadEnabled(true);
-  // Only meaningful with the upload on; a settings file saying otherwise is a file that was edited.
-  if (j.edsmLiveUploadEnabled === true && store.edsmUploadEnabled) store.setEdsmLiveUploadEnabled(true);
 }
 
 export function tryReadUserPrefs(file: string): PersistedUserPrefs | null {

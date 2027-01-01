@@ -1,7 +1,10 @@
+import type { BodySortMode } from "../bodySort.js";
 import type { ExoFilter } from "../exoFilter.js";
 import type { LanLink } from "../lanLinks.js";
 import type { ExoBodyLineDTO } from "../exoBodyLine.js";
+import type { InaraUploadDTO } from "./inara.js";
 import type { NspOutlookDTO } from "../nspOutlook.js";
+import type { HudVesselsDTO } from "../hudVessels.js";
 import type { ShipDamageState } from "../shipDamage.js";
 import type { StarPredictionMode } from "../starPredictions.js";
 import type { OwnCarrierJumpDTO } from "../ownAssets.js";
@@ -129,6 +132,8 @@ export interface AppSnapshot {
   colonizeHud?: ColonizeHudDTO | null;
   /** The ship's damage part by part, for the HUD's Ship section (shared/shipDamage.ts); null before a Loadout. */
   shipDamage?: ShipDamageState | null;
+  /** The launcher's HUD profiles: what the commander is in, and what they own (shared/hudVessels.ts); null while the journals load. */
+  hudVessels?: HudVesselsDTO | null;
   /** The HUD's Carrier section (shared/ownAssets.ts, owner 2026-11-02): his carrier's jump or cooldown; null when idle. */
   carrierJump?: OwnCarrierJumpDTO | null;
   /** Rows included in `organicDataValueCredits` (pending sales). */
@@ -139,6 +144,10 @@ export interface AppSnapshot {
   fssAllBodiesFoundNoBio: boolean;
   /** The exobiology filter: what the body tabs, the candidate list, the HUD and the map leave out (shared/exoFilter.ts). */
   exoFilter: ExoFilter;
+  /** The order picked under "BODY"; `bodies` comes in it. Null when none was picked yet: system order. */
+  bodySort?: BodySortMode | null;
+  /** In the "Scan route" order: the route's stops here, by body key, and whether its first plan is still out. */
+  bodyRoute?: { keys: readonly string[]; waiting: boolean };
   /**
    * The launcher's HUD settings, mirrored on the server so a phone (its own browser, its own
    * localStorage) renders the HUD in the same colours and order (owner, 2026-09-13, task 13).
@@ -157,6 +166,8 @@ export interface AppSnapshot {
   canonnUpload: { enabled: boolean; sent: number; failed: number };
   /** Sending live events to EDDN. `sent` / `failed` are this session's tally. See `eddnUpload.ts`. */
   eddnUpload: { enabled: boolean; sent: number; failed: number };
+  /** Sending to Inara, with the commander's own key (inaraUpload.ts). */
+  inaraUpload: InaraUploadDTO;
   /**
    * Sending the same live events to EDEXO-API (no CMDR name). `pending`: waiting for the service. `down`: the
    * service is not answering right now (asked again every 2 minutes); the switch is shown greyed out and `enabled` is
@@ -373,16 +384,15 @@ export interface AppSnapshot {
   uiAutoSelectByHand?: boolean;
 
   /**
-   * Web UI body tab focus (`systemAddress:bodyId`), mirrored from the client for HUD overlays.
-   * May be null until the user opens the app or changes tabs.
+   * The body that is open (`systemAddress:bodyId`): the tab in the app, or the server's own pick while the app is
+   * closed (server/bodyFocus.ts). Null while the system has no body with life.
    */
   uiSelectedBodyKey: string | null;
-  /** The body tabs in the app's order (POST /api/ui/body-order), for the HUD's body line. */
+  /** The body tabs in their order, for the HUD's body line (server/bodyOrder.ts). */
   uiBodyOrder?: string[];
 
   /**
-   * Resolved focus for the Exo-Candidates overlay: same body as foot-distance tracking when that session is
-   * active (after first `ScanOrganic`), otherwise {@link uiSelectedBodyKey}, else last touchdown.
+   * The body the HUD's species list is about: {@link uiSelectedBodyKey}, else the one landed on.
    */
   exoOverlayFocusBodyKey: string | null;
 

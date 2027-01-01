@@ -138,6 +138,7 @@ module.exports = {
     "electron/hudGeometry.cjs",
     "electron/hudWindowOptions.cjs",
     "electron/hudCockpit.cjs",
+    "electron/gameHudLight.cjs",
     // Loaded into the cockpit's pages by hudCockpit.cjs, not required: list it by hand.
     "electron/cockpitPreload.cjs",
     "electron/aimWindow.cjs",
@@ -149,6 +150,7 @@ module.exports = {
     "electron/foregroundHost.cjs",
     "electron/windowGuards.cjs",
     "electron/keybinds.cjs",
+    "electron/keyHold.cjs",
     "electron/screenshots.cjs",
     "electron/tabWindows.cjs",
     // The EDEXO browser (plan 9).

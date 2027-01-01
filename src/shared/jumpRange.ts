@@ -127,3 +127,53 @@ export function fullJumpRange(st: JumpRangeState): number | null {
     .slice(0, Math.max(1, Math.round(TOP_SHARE * st.long.length)));
   return top.reduce((a, b) => a + b, 0) / top.length;
 }
+
+/**
+ * What each jump after a trip's first covers of the full range, on average: the game jumps from star to star, and no
+ * star stands exactly where a full jump ends. Counted at the full range, EDEXO said a jump less than the game's plot
+ * (GitHub issue 4). Fitted on half of the owner's 576 plotted routes of two jumps and more (flown to the end) and
+ * tried on the other half: right on 87.8 % of those (83.3 % at the full range), too few on 31 of 288 (45).
+ */
+export const NEXT_JUMP_SHARE = 0.96;
+
+/** How far `jumps` normal jumps go in the game (ly): the first the full range, each other {@link NEXT_JUMP_SHARE} of it. */
+export function jumpsCoverLy(jumps: number, rangeLy: number): number {
+  return jumps < 1 ? 0 : rangeLy * (1 + (jumps - 1) * NEXT_JUMP_SHARE);
+}
+
+/** The normal jumps the game takes for `ly`: the least whose {@link jumpsCoverLy} is that far. */
+export function jumpsForLy(ly: number, rangeLy: number): number {
+  if (ly <= 0) return 0;
+  return 1 + Math.max(0, Math.ceil((ly / rangeLy - 1) / NEXT_JUMP_SHARE - 1e-9));
+}
+
+/**
+ * The share of a supercharge's reach a plan leaves unused: a way within this of the reach is a supercharge and a normal
+ * jump. The drive's law is exact (68 of a tester's supercharges to 0.000 %), but the ship flown is not always the ship
+ * planned: cargo taken on, a fuel level misread, a module swapped.
+ */
+export const SUPERCHARGE_MARGIN = 0.02;
+
+/** How far one supercharge is planned to go: its reach, less the margin. */
+export function superchargeReach(rangeLy: number, boost: number): number {
+  return boost * rangeLy * (1 - SUPERCHARGE_MARGIN);
+}
+
+/**
+ * The jumps a way of `ly` takes, the first one supercharged from a neutron star. Normal jumps as the game plots them,
+ * star to star ({@link jumpsForLy}); the one after a supercharge may be a full one: the supercharge's margin already
+ * leaves room for the star between.
+ */
+export function jumpsFrom(fromNeutron: boolean, ly: number, rangeLy: number, boost: number): { jumps: number; boosted: number } {
+  if (ly <= 0) return { jumps: 0, boosted: 0 };
+  if (!fromNeutron) return { jumps: jumpsForLy(ly, rangeLy), boosted: 0 };
+  const reach = superchargeReach(rangeLy, boost);
+  if (ly <= reach) return { jumps: 1, boosted: 1 };
+  return { jumps: 1 + jumpsForLy(ly - reach, rangeLy), boosted: 1 };
+}
+
+/** The jumps to a place that is flown to: one at least, however near. The one count behind every "per jump". */
+export const jumpsToReach = (ly: number, rangeLy: number): number => Math.max(1, jumpsForLy(ly, Math.max(1, rangeLy)));
+
+/** A jump range as the game writes it: to the hundredth. A tenth said more than the ship has (43.06 as 43.1). */
+export const rangeText = (ly: number): string => ly.toFixed(2);

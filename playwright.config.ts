@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,9 +17,12 @@ const fixtureJournal = path.resolve(here, "tests", "fixtures", "journal-smoke");
 /*
   A fake Elite Options tree whose DisplaySettings.xml says Fullscreen, so the HUD menu's
   "switch to Borderless" warning has something real to react to. Pointing at the commander's own
-  settings would make the assertion depend on how he happens to have the game configured tonight.
+  settings would make the assertion depend on how he happens to have the game configured tonight. A copy of it: the
+  launcher's Settings, Game writes there.
 */
-const fixtureEliteOptions = path.resolve(here, "tests", "fixtures", "elite-options-fullscreen");
+const eliteOptions = path.join(os.tmpdir(), "edexo-e2e-elite-options");
+rmSync(eliteOptions, { recursive: true, force: true });
+cpSync(path.resolve(here, "tests", "fixtures", "elite-options-fullscreen"), eliteOptions, { recursive: true });
 /*
   Its own user-data folder, emptied each run (code review, 2026-09-28). Without it the dev server wrote
   into the commander's real profile: one fixture body ("Smoke Test 1") had sat in his predictions log
@@ -43,6 +46,9 @@ export default defineConfig({
     baseURL: "http://localhost:5199",
     channel: "chrome",
     headless: true,
+    // Drawn in software: on the real graphics card the 3D map's tests froze the desktop, once for 14 s. And no
+    // page put on a low priority: with all cores busy it never gets one, and what it holds then holds up the desktop.
+    launchOptions: { args: ["--use-angle=swiftshader", "--disable-gpu-compositing", "--disable-renderer-priority-management"] },
     viewport: { width: 1500, height: 950 },
     screenshot: "off",
     trace: "retain-on-failure",
@@ -59,7 +65,9 @@ export default defineConfig({
       EDEXO_DEV_PORT: "5199",
       EDEXO_DEV_API_PORT: "7119",
       ED_JOURNAL_DIR: fixtureJournal,
-      EDEXO_ELITE_OPTIONS_DIR: fixtureEliteOptions,
+      EDEXO_ELITE_OPTIONS_DIR: eliteOptions,
+      EDEXO_HUD_DLL_DIR: path.join(e2eUserData, "hud-dll"),
+      EDEXO_HUD_GAME_DIR: path.join(e2eUserData, "no-game"), // not what lies in this PC's game folder (EDHM, the DLL)
       EDEXO_DISABLE_JOURNAL_CACHE: "1",
       EDEXO_USER_DATA_DIR: e2eUserData,
       // Colonize's Inara folders, which default to the commander's own Documents and Downloads.

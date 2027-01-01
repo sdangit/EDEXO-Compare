@@ -20,6 +20,7 @@ import { flushPendingOrganicSampleSession } from "./organicSampleSessionFile.js"
 import { resolveUpdateDir } from "./appUpdater.js";
 import { logFatal } from "./startupChecks.js";
 import { warmBoxelsAfterBoot } from "./boxelWarmup.js";
+import { warmPlayAfterBoot } from "./playWarmup.js";
 import { checkDataAtLaunch } from "./dataDownloads.js";
 import { createStatusTick } from "./statusTick.js";
 import { errorText } from "./errorText.js";
@@ -51,6 +52,8 @@ export function startBootRun(ctx: BootContext): { ready: Promise<void>; booted: 
   // the journal boot: its first answer is the whole export (43 MB on the owner's PC).
   startEddnLedgerWatch(getProjectRoot(), booted);
   // The Boxels screen's replaced-stars table and disk index, readied after the boot for a commander with saved boxels.
+  const { notices, noticesContext, achievementWatch } = ctx;
+  warmPlayAfterBoot({ booted, store, root: getProjectRoot(), notices, noticesContext, achievementWatch, beingRead: () => ctx.journal.bootProgress() != null });
   warmBoxelsAfterBoot({ booted, root: getProjectRoot(), hasSavedBoxels: () => savedBoxels.list([]).length > 0 });
 
   /** Must await `listening` immediately — if it rejects before a consumer attaches, devEntry's
@@ -85,7 +88,10 @@ export function startBootRun(ctx: BootContext): { ready: Promise<void>; booted: 
       if (shouldOpenMainUI) openUrlInBrowser(url);
 
       readyResolve();
-      if (process.platform !== "darwin") ctx.hudDllAuto.start((cb) => ctx.gamePresence.onChange(cb));
+      if (process.platform !== "darwin") {
+        ctx.hudDllAuto.start((cb) => ctx.gamePresence.onChange(cb));
+        ctx.gameSettings.start((cb) => ctx.gamePresence.onChange(cb));
+      }
 
       await journal.restart();
 
@@ -176,6 +182,8 @@ export function edexoRuntime(ctx: BootContext, ready: Promise<void>, booted: Pro
 
   const shutdown = async () => {
     if (ctx.warmUpTimer != null) clearTimeout(ctx.warmUpTimer);
+    // Beside the rest: the desktop app ends this process after a few seconds.
+    const inaraSent = ctx.uploads?.inaraUploader.close();
     // Closed while the journals were being read: what waited for the end of it first, the newer states below after it.
     releaseReplayWrites();
     // The foot catalog writes at most once a second; closing must not drop the last second. Nor the other
@@ -191,6 +199,7 @@ export function edexoRuntime(ctx: BootContext, ready: Promise<void>, booted: Pro
     ctx.eddnCollector.flush();
     procgenChecks.stop();
     ctx.hudDllAuto.stop();
+    ctx.gameSettings.stop();
     gamePresence.dispose();
     dataAutoRefresh.stop();
     (await ctx.stopOwnerExtra)();
@@ -207,6 +216,7 @@ export function edexoRuntime(ctx: BootContext, ready: Promise<void>, booted: Pro
     await new Promise<void>((res) => {
       server.close(() => res());
     });
+    await inaraSent;
   };
 
   return {
@@ -229,7 +239,10 @@ export function edexoRuntime(ctx: BootContext, ready: Promise<void>, booted: Pro
       return () => ctx.rhinoListeners.delete(cb);
     },
     flushNow: () => flushFootScannedCatalog(),
-    uiCommand: (cmd) => ctx.broadcastUiCommand(cmd),
+    uiCommand: (cmd) => {
+      const pages = ctx.broadcastUiCommand(cmd);
+      if (cmd.cmd === "bodyTab") ctx.bodyKeys.pressed(cmd.dir, pages);
+    },
     clearNotices: () => {
       const n = notices.markRead("all") + notices.clearRead();
       if (n) push();

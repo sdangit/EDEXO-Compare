@@ -14,6 +14,7 @@ export type ApiServiceId =
   | "edsm"
   | "eddn"
   | "canonn"
+  | "inara"
   | "frontier"
   | "edastro"
   | "github"
@@ -35,14 +36,14 @@ export const API_SERVICES: readonly ApiService[] = [
     id: "edexo-api",
     name: "EDEXO-API",
     hosts: ["api.bahuckel.com"],
-    receives: "Look-ups asked first: systems, bodies, boxels, your route's values, names, markets and Find Tritium",
+    receives: "Look-ups asked first: systems, bodies, boxels, your route's values and the jumps between its stops, names, markets and Find Tritium",
     sends: "Your live events, when Send to EDEXO-API is on (never your commander name)",
   },
   {
     id: "spansh",
     name: "Spansh",
     hosts: ["spansh.co.uk", "www.spansh.co.uk"],
-    receives: "Look-ups when EDEXO-API can't answer or is still thin, Spansh routes, Colonize searches and station markets",
+    receives: "Look-ups when EDEXO-API can't answer or is still thin, routes you read or have planned there, Colonize searches and station markets",
   },
   {
     id: "edsm",
@@ -62,6 +63,12 @@ export const API_SERVICES: readonly ApiService[] = [
     name: "Canonn",
     hosts: ["us-central1-canonn-api-236217.cloudfunctions.net"],
     sends: "Codex and biology finds, when Send to Canonn is on",
+  },
+  {
+    id: "inara",
+    name: "Inara",
+    hosts: ["inara.cz"],
+    sends: "Your flight log, ranks, ships, stores and missions, when Send to Inara is on (your Inara profile)",
   },
   {
     id: "frontier",
@@ -139,7 +146,7 @@ export function apiServiceOfHost(host: string): ApiServiceId | null {
 export function apiCallSends(id: ApiServiceId, method: string, path: string): boolean {
   const m = method.toUpperCase();
   if (m === "GET" || m === "HEAD") return false;
-  if (id === "eddn" || id === "canonn") return true;
+  if (id === "eddn" || id === "canonn" || id === "inara") return true;
   if (id === "edexo-api") return path.startsWith("/v1/upload") || path.startsWith("/v1/install");
   if (id === "edsm") return path.startsWith("/api-journal-v1") && !path.startsWith("/api-journal-v1/discard");
   return false;

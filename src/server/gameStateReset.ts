@@ -24,7 +24,7 @@ const LIVE = [
   "pendingUiAutoSelectBodyKey",
   "pendingUiAutoSelectByHand",
   "uiSelectedBodyKey",
-  "uiBodyOrder",
+  "uiSelectedByHand",
   "targetLeads",
   "jetConeBoost",
   "liveStatusFuelMainT",
@@ -104,7 +104,7 @@ export function resetAll(s: GameStateStore): void {
   s.pendingUiAutoSelectBodyKey = null;
   s.pendingUiAutoSelectByHand = false;
   s.uiSelectedBodyKey = null;
-  s.uiBodyOrder = [];
+  s.uiSelectedByHand = false;
   s.targetLeads = false;
   s.overlayTouchdownBodyKey = null;
   s.currentBodyKey = null;

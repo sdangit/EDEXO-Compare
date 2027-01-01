@@ -23,6 +23,7 @@ import { registerRouteSystemRoutes } from "./routes/routeSystemRoutes.js";
 import { registerSpanshRouteRoutes } from "./routes/spanshRouteRoutes.js";
 import { registerFinderRoutes } from "./routes/finderRoutes.js";
 import { registerColonizeRoutes } from "./routes/colonizeRoutes.js";
+import { registerGameSettingsRoutes } from "./routes/gameSettingsRoutes.js";
 import { registerSystemInfoRoutes } from "./routes/systemInfoRoutes.js";
 import { registerScreenshotRoutes } from "./routes/screenshotRoutes.js";
 import { registerTraderRoutes } from "./routes/traderRoutes.js";
@@ -55,7 +56,7 @@ export function createHttpServer(opts: HttpServerOptions): {
   /** The radar's own frame, straight to the HUD sockets. See {@link ExoLiveDTO}. */
   broadcastExoLive: (live: ExoLiveDTO) => void;
   /** A command for the app pages (key binds: previous / next body tab), to every app-channel socket. */
-  broadcastUiCommand: (cmd: UiCommand) => void;
+  broadcastUiCommand: (cmd: UiCommand) => number;
   listening: Promise<void>;
   /** Routes registered without a row in routeReach.ts (served to this PC only); tests require none. */
   unclassifiedRoutes: () => string[];
@@ -174,6 +175,7 @@ export function createHttpServer(opts: HttpServerOptions): {
     is registered where its first route was; none of their paths is matched by a route registered in between.
   */
   registerSystemInfoRoutes(app, opts, routeCtx);
+  registerGameSettingsRoutes(app, opts);
   registerScreenshotRoutes(app, opts, routeCtx);
   registerTraderRoutes(app, opts, routeCtx);
 

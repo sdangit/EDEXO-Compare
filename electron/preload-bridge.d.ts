@@ -85,6 +85,8 @@ interface CockpitHudSettings {
   giants: boolean;
   /** Faded out while the game shows a panel, a map or a menu (Status.json GuiFocus); on by default. */
   hideFocus: boolean;
+  /** Every slot as bright as the game's own HUD, which the DLL takes from the game as it draws it; off by default. */
+  gameLight: boolean;
   /** Each slot shows its sections in the order they are listed (since 1.4.10; before, all by the one card order). */
   ownOrder: boolean;
   slots: CockpitHudSlot[];
@@ -108,7 +110,8 @@ interface EdexoBridge {
     on(cb: (event: BridgeAnswer) => void): () => void;
   };
   toggleHudOverlay(opts: { pathname: string; width?: number; height?: number }): Promise<EdexoHudOpenResult>;
-  setHudOverlay(opts: { pathname: string; width?: number; height?: number }): Promise<EdexoHudOpenResult>;
+  /** `quiet`: hidden HUDs stay hidden (a HUD profile that came with the ship). */
+  setHudOverlay(opts: { pathname: string; width?: number; height?: number; quiet?: boolean }): Promise<EdexoHudOpenResult>;
   closeHudOverlay(opts: { pathname: string }): Promise<{ closed: boolean; paths?: string[] }>;
   /** Where the HUD stack sits, in what order, and its states (hudWindows.cjs `layout`). */
   getHudLayout(): Promise<BridgeAnswer>;
@@ -125,13 +128,18 @@ interface EdexoBridge {
   onHudChainOffers: EdexoListen;
   /** Close to tray: `{ enabled, available, reason? }`. */
   getTrayPref(): Promise<BridgeAnswer>;
-  /** The cockpit HUD's settings (electron/hudCockpit.cjs; the launcher's Overlay > d3d11 tab). */
+  /**
+   * The cockpit HUD's settings (electron/hudCockpit.cjs; the launcher's Overlay > d3d11 tab). Not in the file: `look`,
+   * and `screen`, the scanner (its GuiFocus) whose own profile is in use, 0 none (hudProfiles.js). `hold`: out of sight
+   * while a profile changes; the answer's `wait` is how many ms it takes to fade.
+   */
   getCockpitHud?(): Promise<CockpitHudSettings & { unavailable?: boolean }>;
   setCockpitHud?(patch: Record<string, unknown>): Promise<{
     ok: boolean;
     settings?: CockpitHudSettings;
     error?: string;
     unavailable?: boolean;
+    wait?: number;
   }>;
   /** Closing the app window (plan-1.4.5.md §4f): `{ choice: "ask" | "both" | "app" }`. */
   getCloseAppPref?(): Promise<{ choice: "ask" | "both" | "app" }>;
@@ -157,13 +165,20 @@ interface EdexoBridge {
   openColonizeWindow(): Promise<{ opened: boolean; focused?: boolean; error?: string }>;
   /** EDEXO Trader's window (plan-1.4.8 item 21); from the launcher only. */
   openTraderWindow(): Promise<{ opened: boolean; focused?: boolean; error?: string }>;
-  getHudOverlayState(): Promise<{ paths: string[] }>;
+  /** `restoring`: the last run's HUDs are still coming back, `paths` is not all of them yet. */
+  getHudOverlayState(): Promise<{ paths: string[]; restoring?: boolean }>;
   resizeHudOverlay(opts: { height: number; idle?: boolean; scale?: number }): Promise<{ ok: boolean }>;
   saveTextFile(opts: { defaultName: string; text: string }): Promise<{ saved: boolean; path?: string; error?: string }>;
   pickFolder(opts?: { defaultPath?: string }): Promise<{ path: string | null }>;
   /** Screenshots (plan-1.4.8 item 14; electron/screenshots.cjs). Launcher only. */
-  setScreenshotPrefs(p: { highRes?: boolean; convertF10?: boolean; gameDir?: string }): Promise<{ highRes: boolean; convertF10: boolean; gameDir: string }>;
-  onScreenshotReady(cb: (shot: { path: string; name: string; bytes: number; mtimeMs: number; ours: boolean }) => void): () => void;
+  setScreenshotPrefs(p: {
+    highRes?: boolean;
+    convertF10?: boolean;
+    gameDir?: string;
+    /** Held with F10 for a plant shot (electron/keyHold.cjs HOLD_KEY); "" for none. */
+    plantKey?: string;
+  }): Promise<{ highRes: boolean; convertF10: boolean; gameDir: string; plantKey: string; plantShots?: boolean }>;
+  onScreenshotReady(cb: (shot: { path: string; name: string; bytes: number; mtimeMs: number; ours: boolean; plant: boolean }) => void): () => void;
   /** What went wrong with the screenshot key (no helper, the folder missing, no shot within 30 s). */
   onScreenshotNote(cb: (text: string) => void): () => void;
   trashFile(path: string): Promise<{ ok: boolean; error?: string }>;

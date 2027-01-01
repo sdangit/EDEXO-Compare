@@ -21,7 +21,7 @@
 
       <main class="site-main">
         <h1 class="legal-hed">Privacy Policy</h1>
-        <p class="legal-updated">Last updated: 26 December 2026 · applies to version 1.3.0 and later (the EDDN watch: 1.4.2; its collector: 1.4.4; EDEXO-API: 1.4.6; the data check and Trader: 1.4.8; the gas giant scanner: 1.4.9; the Wolf-Rayet check: 1.4.10)</p>
+        <p class="legal-updated">Last updated: 31 December 2026 · applies to version 1.3.0 and later (the EDDN watch: 1.4.2; its collector: 1.4.4; EDEXO-API: 1.4.6; the data check and Trader: 1.4.8; the gas giant scanner: 1.4.9; the Wolf-Rayet check: 1.4.10; the live stations, a route&rsquo;s jumps and Plan on Spansh: 1.4.12)</p>
 
         <div class="legal-box">
           <p>
@@ -84,7 +84,7 @@
           <em>Ask EDSM when the wing changes</em>, and sending to EDSM, which first fetches EDSM&rsquo;s list of the
           events it does not want, about once a day. What only
           <strong>Spansh</strong> can answer is asked of it whatever its switch says: the Wolf-Rayet check, the carrier
-          check, a pasted Spansh route, the ships and modules under <em>Looking for</em>, and Colonize's sellers,
+          check, a route you paste from it or have it plan, the ships and modules under <em>Looking for</em>, and Colonize's sellers,
           carriers and sites.
         </p>
 
@@ -170,12 +170,28 @@
             minutes.
           </li>
           <li>
+            <strong>Nearest stations &mdash; EDEXO-API</strong> (api.bahuckel.com). The <em>Stations</em> tab in
+            Carriers &amp; Stations and the galaxy map sends the services, pad size and distance you set with a position
+            &mdash; the system you picked, or your ship&rsquo;s current coordinates &mdash; when you open it, change
+            what it looks for, or jump. Where Engineering shows the nearest material traders or technology brokers, it
+            sends your ship&rsquo;s coordinates, again after a jump. Nothing about you is sent; answers are kept for a
+            minute (Engineering: 10 minutes). Along a route, the stations come from the downloaded file: nothing is
+            sent. For the mark &ldquo;in deployment&rdquo; the list of those stations is fetched, at most every 5 minutes
+            while you use these lists, with nothing sent either.
+          </li>
+          <li>
             <strong>Boxels, route lists and Known bodies &mdash; EDEXO-API</strong> (Spansh as
             <em>Look-ups</em> say). <em>Look up</em> in the Boxels screen sends the boxel's name (adding a boxel
             asks once for its highest system number); the answer is kept for 30 days, and asking again fetches only
             the systems that changed. An open route list fetches its systems by number (up to 1,000 per request) to
             value them. The Expedition drawer's <em>Known bodies</em> sends its filters and a position with a radius
             (up to 5,000 ly), kept for 10 minutes, then the systems found by number. Nothing about you is sent.
+          </li>
+          <li>
+            <strong>Jumps between a route's stops &mdash; EDEXO-API</strong> (api.bahuckel.com). When the
+            Neutron or the Spansh route drawer shows a route with several jumps between two stops, it asks for the systems within
+            40 light years of places along the straight line between them, one place per jump, to list each jump. Only
+            those places are sent, nothing about you.
           </li>
           <li>
             <strong>Wolf-Rayet check &mdash; EDSM and Spansh</strong> (www.edsm.net, spansh.co.uk). While the
@@ -192,7 +208,9 @@
           </li>
           <li>
             <strong>Routes &mdash; Spansh.</strong> Reading a Spansh route you pasted a link of asks Spansh for that
-            one result. A stop you add to a neutron route that your PC knows only by name is looked up by that name: at
+            one result. <em>Plan on Spansh</em> sends the systems you picked (your ship's, when the route starts there)
+            and your jump range; for the Galaxy plotter your ship's drive, mass, tank and cargo instead of the range.
+            Never your commander or ship name. A stop you add to a neutron route that your PC knows only by name is looked up by that name: at
             EDEXO-API, or at Spansh and EDSM as <em>Look-ups</em> say.
           </li>
           <li>
